@@ -199,7 +199,6 @@ function useRecordingsPage(params: {
 function RecordingsPage() {
   const tr = useT();
   const lang = useLang();
-  const vi = lang === "vi";
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
   const { isAdmin } = useCurrentUser();
@@ -354,18 +353,14 @@ function RecordingsPage() {
       toast.success(
         isAdmin
           ? `Đã nhận yêu cầu xoá ${ids.length} bản ghi (202 accepted)`
-          : vi
-            ? `Đã xoá ${ids.length} bản ghi`
-            : `Deleted ${ids.length} recordings`,
+          : tr("recordings.deletedToast", { n: ids.length }),
         isAdmin
           ? { description: "Backend xoá bất đồng bộ; tiến trình hiện ngay trên từng dòng." }
           : undefined,
       );
     } else {
       toast.error(
-        vi
-          ? `${failures.length}/${ids.length} yêu cầu xoá thất bại`
-          : `${failures.length}/${ids.length} delete requests failed`,
+        tr("recordings.deleteFailedToast", { failed: failures.length, total: ids.length }),
         {
           description: failures.slice(0, 3).join(" · "),
         },
@@ -398,9 +393,7 @@ function RecordingsPage() {
                 ? tr("recordings.subtitle")
                     .replace("{n}", String(pageLength))
                     .replace("{o}", String(offset))
-                : vi
-                  ? `${pageLength} bản ghi đã lưu`
-                  : `${pageLength} saved recordings`
+                : tr("recordings.savedCount", { n: pageLength })
         }
         actions={
           <div className="flex items-center gap-2">
@@ -425,7 +418,7 @@ function RecordingsPage() {
                   setView("grid");
                   saveRecordingsUiPrefs({ view: "grid" });
                 }}
-                aria-label={vi ? "Xem dạng lưới" : "Grid view"}
+                aria-label={tr("recordings.gridViewAria")}
                 className={cn(
                   "touch-44 grid h-9 w-9 place-items-center transition-colors lg:h-8 lg:w-8",
                   view === "grid"
@@ -442,7 +435,7 @@ function RecordingsPage() {
                   setView("list");
                   saveRecordingsUiPrefs({ view: "list" });
                 }}
-                aria-label={vi ? "Xem dạng danh sách" : "List view"}
+                aria-label={tr("recordings.listViewAria")}
                 className={cn(
                   "touch-44 grid h-9 w-9 place-items-center transition-colors lg:h-8 lg:w-8",
                   view === "list"

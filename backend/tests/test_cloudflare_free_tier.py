@@ -135,7 +135,7 @@ def test_csp_parity_across_cloudflare_headers_pingora_and_fastapi():
     rust_static = (REPO_ROOT / "gateway/src/static_files.rs").read_text(encoding="utf-8")
 
     required_tokens = (
-        "'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs='",
+        "'sha256-u+9ehonuB70bPZasgq7niUF2BFH7p+z+sJHPExBB3ls='",
         "https://challenges.cloudflare.com",
         "https://static.cloudflareinsights.com",
         "https://cloudflareinsights.com",

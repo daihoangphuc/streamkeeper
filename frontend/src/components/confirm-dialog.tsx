@@ -10,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -22,8 +23,8 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
-  confirmLabel = "Xác nhận",
-  cancelLabel = "Huỷ",
+  confirmLabel,
+  cancelLabel,
   destructive = false,
   loading = false,
   onConfirm,
@@ -38,6 +39,10 @@ export function ConfirmDialog({
   loading?: boolean;
   onConfirm: () => void;
 }) {
+  const tr = useT();
+  const resolvedConfirm = confirmLabel ?? tr("common.confirm");
+  const resolvedCancel = cancelLabel ?? tr("common.cancel");
+
   return (
     <AlertDialog open={open} onOpenChange={(next) => (loading ? null : onOpenChange(next))}>
       <AlertDialogContent>
@@ -50,7 +55,7 @@ export function ConfirmDialog({
           ) : null}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={loading}>{cancelLabel}</AlertDialogCancel>
+          <AlertDialogCancel disabled={loading}>{resolvedCancel}</AlertDialogCancel>
           <AlertDialogAction
             disabled={loading}
             onClick={(event) => {
@@ -63,11 +68,11 @@ export function ConfirmDialog({
             )}
           >
             {loading ? (
-              <span className="sk-spinner mr-1.5 inline-flex" aria-hidden="true">
+              <span className="sk-spinner me-1.5 inline-flex" aria-hidden="true">
                 <Loader2 className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
             ) : null}
-            {confirmLabel}
+            {resolvedConfirm}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

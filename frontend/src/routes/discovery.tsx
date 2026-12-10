@@ -159,7 +159,7 @@ function DiscoveryPage() {
                 {isAdmin || enabledPlatforms.length > 1 ? (
                   <Select value={platform} onValueChange={setPlatform}>
                     <SelectTrigger
-                      aria-label={vi ? "Nền tảng" : "Platform"}
+                      aria-label={tr("page.discovery.platformLabel")}
                       className="w-full bg-surface sm:w-[140px]"
                     >
                       <SelectValue />
@@ -178,7 +178,7 @@ function DiscoveryPage() {
                 ) : null}
                 <div className="relative flex-1">
                   <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                    className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                     aria-hidden="true"
                   />
                   <Input
@@ -197,12 +197,12 @@ function DiscoveryPage() {
                       }
                     }}
                     placeholder={tr("page.discovery.inputPlaceholder")}
-                    className="h-10 bg-surface pl-9 pr-10 font-mono"
-                    aria-label={vi ? "Tìm kiếm kênh" : "Discovery query"}
+                    className="h-10 bg-surface ps-9 pe-10 font-mono"
+                    aria-label={tr("page.discovery.queryAria")}
                   />
                   {searchState.loading ? (
                     <Loader2
-                      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-primary"
+                      className="pointer-events-none absolute end-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-primary"
                       aria-hidden="true"
                     />
                   ) : q ? (
@@ -212,8 +212,8 @@ function DiscoveryPage() {
                         setQ("");
                         setDebouncedQ("");
                       }}
-                      className="touch-44 absolute right-1 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:text-foreground"
-                      aria-label={vi ? "Xoá từ khoá" : "Clear query"}
+                      className="touch-44 absolute end-1 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:text-foreground"
+                      aria-label={tr("page.discovery.clearQuery")}
                     >
                       <X className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -264,11 +264,7 @@ function DiscoveryPage() {
 
         {!activeQuery ? (
           <div className="panel p-14 text-center text-sm text-muted-foreground">
-            {q.trim().length === 1
-              ? vi
-                ? "Nhập tối thiểu 2 ký tự để tìm kiếm…"
-                : "Enter at least 2 characters to search…"
-              : tr("page.discovery.empty")}
+            {q.trim().length === 1 ? tr("page.discovery.minChars") : tr("page.discovery.empty")}
           </div>
         ) : searchState.loading && !result ? (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -297,17 +293,10 @@ function DiscoveryPage() {
           <div className="space-y-4">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>
-                {vi ? (
-                  <>
-                    Tìm thấy <strong className="text-foreground">{result.results.length}</strong>{" "}
-                    kết quả cho “{activeQuery}”
-                  </>
-                ) : (
-                  <>
-                    Found <strong className="text-foreground">{result.results.length}</strong>{" "}
-                    results for “{activeQuery}”
-                  </>
-                )}
+                {tr("page.discovery.foundResults", {
+                  n: result.results.length,
+                  q: activeQuery,
+                })}
               </span>
             </div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -339,7 +328,8 @@ function SuggestionCard({
   isAdmin?: boolean;
   onTracked: () => void;
 }) {
-  const vi = useLang() !== "en";
+  const tr = useT();
+  const vi = useLang() === "vi";
   const navigate = useNavigate();
   const [state, setState] = useState<"idle" | "adding" | "added">("idle");
   const [error, setError] = useState<unknown>(null);
@@ -356,23 +346,18 @@ function SuggestionCard({
         display_name: p.display_name,
       });
       setState("added");
-      toast.success(
-        vi ? `Đã thêm @${p.username} vào danh sách theo dõi` : `Added @${p.username} to watchlist`,
-        {
-          action: {
-            label: isAdmin
-              ? vi
-                ? "Xem Targets"
-                : "View Targets"
-              : vi
-                ? "Xem kênh theo dõi"
-                : "View channels",
-            onClick: () => {
-              void navigate({ to: "/targets" });
-            },
+      toast.success(tr("page.discovery.addedToast", { username: p.username }), {
+        action: {
+          label: isAdmin
+            ? vi
+              ? "Xem Targets"
+              : "View Targets"
+            : tr("page.discovery.viewChannels"),
+          onClick: () => {
+            void navigate({ to: "/targets" });
           },
         },
-      );
+      });
       onTracked();
     } catch (err) {
       setError(err);
@@ -401,7 +386,7 @@ function SuggestionCard({
             )}
           </div>
           <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-            <PlatformDot platform={p.platform} /> @{p.username}
+            <PlatformDot platform={p.platform} /> <span dir="ltr">@{p.username}</span>
           </div>
         </div>
         <LiveBadge live={p.is_live} friendly={!isAdmin} />
@@ -424,7 +409,7 @@ function SuggestionCard({
         </div>
       ) : (
         <div className="flex items-center justify-between gap-2 border-t border-border pt-3 text-xs">
-          <span className="text-muted-foreground">{vi ? "Người theo dõi" : "Followers"}</span>
+          <span className="text-muted-foreground">{tr("page.discovery.followers")}</span>
           <span className="font-semibold tabular-nums text-foreground">
             {fmtNumber(p.follower_count)}
           </span>
@@ -443,7 +428,7 @@ function SuggestionCard({
             href={safeExternalHttpUrl(p.profile_url) ?? undefined}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label={vi ? `Mở profile của @${p.username}` : `Open @${p.username} profile`}
+            aria-label={tr("page.discovery.openProfileAria", { username: p.username })}
             className="touch-expand grid h-8 w-8 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -459,7 +444,7 @@ function SuggestionCard({
         {isTracked ? (
           <Button type="button" size="sm" variant="secondary" className="flex-1" disabled>
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-            {vi ? "Đang theo dõi" : "Tracked"}
+            {tr("page.discovery.tracked")}
           </Button>
         ) : (
           <Button
@@ -474,7 +459,7 @@ function SuggestionCard({
             ) : (
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             )}{" "}
-            {vi ? "Theo dõi" : "Track"}
+            {tr("page.discovery.track")}
           </Button>
         )}
       </div>

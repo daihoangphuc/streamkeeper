@@ -14,13 +14,15 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError, describeApiError } from "@/lib/api-error";
-import { useLang } from "@/lib/i18n";
+import { fmtDate } from "@/lib/format";
+import { interpolate, useLang, useLocaleBundle } from "@/lib/i18n";
+import { enPricing, PRICING_LOADERS, type PricingCopy } from "@/lib/i18n/pricing/index";
 import { qk } from "@/lib/queries";
 import {
   cancelBillingOrder,
@@ -46,8 +48,6 @@ type PricingSearch = {
 };
 
 const VALID_CYCLES: readonly BillingCycle[] = ["monthly", "quarterly", "yearly"];
-const DATE_FMT_VI = new Intl.DateTimeFormat("vi-VN");
-const DATE_FMT_EN = new Intl.DateTimeFormat("en-US");
 
 function notifyToast(kind: "success" | "error" | "info", message: string) {
   void import("sonner").then(({ toast }) => toast[kind](message));
@@ -70,33 +70,27 @@ function isSafeBillingRedirectUrl(raw: string | null | undefined): string | null
   }
 }
 
-function fmtOrderDate(iso: string, vi: boolean): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return (vi ? DATE_FMT_VI : DATE_FMT_EN).format(d);
-}
-
-function formatPlanName(tier: string): string {
+function formatPlanName(tier: string, copy: PricingCopy): string {
   const norm = tier.toLowerCase();
-  if (norm === "studio") return "Studio";
-  if (norm === "pro") return "Pro";
+  if (norm === "studio") return copy.tiers.studio.name;
+  if (norm === "pro") return copy.tiers.pro.name;
   if (norm === "unlimited") return "Unlimited";
-  if (norm === "expired") return "Expired";
-  return "Free Trial";
+  if (norm === "expired") return copy.expiredBadge;
+  return copy.tiers.free.name;
 }
 
-function formatOrderStatus(status: string, vi: boolean): string {
+function formatOrderStatus(status: string, copy: PricingCopy): string {
   switch (status) {
     case "paid":
-      return vi ? "Đã thanh toán" : "Paid";
+      return copy.orderStatus.paid;
     case "pending":
-      return vi ? "Chờ thanh toán" : "Pending";
+      return copy.orderStatus.pending;
     case "expired":
-      return vi ? "Hết hạn" : "Expired";
+      return copy.orderStatus.expired;
     case "refunded":
-      return vi ? "Đã hoàn tiền" : "Refunded";
+      return copy.orderStatus.refunded;
     case "cancelled":
-      return vi ? "Đã huỷ" : "Cancelled";
+      return copy.orderStatus.cancelled;
     default:
       return status;
   }
@@ -173,6 +167,7 @@ function getMonthlyEquivalentCents(cents: number, cycle: BillingCycle): number {
 function PricingPage() {
   const lang = useLang();
   const vi = lang === "vi";
+  const copy = useLocaleBundle("pricing", PRICING_LOADERS, enPricing);
   const navigate = useNavigate();
   const routeNavigate = Route.useNavigate();
   const routeSearch = Route.useSearch();
@@ -226,13 +221,11 @@ function PricingPage() {
     paidToastCodeRef.current = order.order_code;
     notifyToast(
       "success",
-      vi
-        ? `Thanh toán thành công! Gói ${formatPlanName(order.plan_tier)} của bạn đã được kích hoạt.`
-        : `Payment confirmed! Your ${formatPlanName(order.plan_tier)} plan is now active.`,
+      interpolate(copy.toastPaidConfirmed, { plan: formatPlanName(order.plan_tier, copy) }),
     );
     void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
     void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
-  }, [returnOrderQuery.data, queryClient, vi]);
+  }, [returnOrderQuery.data, queryClient, copy]);
 
   const openPortalMutation = useMutation({
     mutationFn: () => createBillingPortalSession(),
@@ -242,12 +235,7 @@ function PricingPage() {
         window.location.assign(safeUrl);
         return;
       }
-      notifyToast(
-        "error",
-        vi
-          ? "Không nhận được liên kết Polar Customer Portal. Vui lòng thử lại sau."
-          : "Could not open Polar Customer Portal. Please try again shortly.",
-      );
+      notifyToast("error", copy.toastPortalError);
     },
     onError: (err) => {
       notifyToast("error", describeApiError(err).message);
@@ -258,10 +246,7 @@ function PricingPage() {
     mutationFn: (orderCode: string) => cancelBillingOrder(orderCode),
     onSuccess: (order) => {
       void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
-      notifyToast(
-        "success",
-        vi ? `Đã huỷ đơn ${order.order_code}.` : `Cancelled pending order ${order.order_code}.`,
-      );
+      notifyToast("success", interpolate(copy.toastOrderCancelled, { code: order.order_code }));
     },
     onError: (err) => {
       notifyToast("error", describeApiError(err).message);
@@ -282,12 +267,7 @@ function PricingPage() {
         window.location.assign(safeUrl);
         return;
       }
-      notifyToast(
-        "error",
-        vi
-          ? "Không nhận được liên kết thanh toán Polar. Vui lòng thử lại sau."
-          : "Checkout link was not returned by Polar. Please try again shortly.",
-      );
+      notifyToast("error", copy.toastCheckoutError);
     },
     onError: (err) => {
       if (err instanceof ApiError && err.status === 409) {
@@ -336,12 +316,7 @@ function PricingPage() {
       return;
     }
     if (isSuspendedAccount) {
-      notifyToast(
-        "error",
-        vi
-          ? "Tài khoản của bạn đang bị tạm ngưng nên không thể mua hoặc nâng cấp gói."
-          : "Your account is currently suspended and cannot purchase or upgrade plans.",
-      );
+      notifyToast("error", copy.toastSuspendedError);
       return;
     }
     if (planId === "free") {
@@ -364,9 +339,9 @@ function PricingPage() {
     label: string;
     badge?: string;
   }> = [
-    { id: "monthly", label: vi ? "1 tháng" : "Monthly" },
-    { id: "quarterly", label: vi ? "3 tháng" : "Quarterly", badge: "-17%" },
-    { id: "yearly", label: vi ? "1 năm" : "Yearly", badge: "-30%" },
+    { id: "monthly", label: copy.cycles.monthly },
+    { id: "quarterly", label: copy.cycles.quarterly, badge: "-17%" },
+    { id: "yearly", label: copy.cycles.yearly, badge: "-30%" },
   ];
 
   const tiers: ReadonlyArray<{
@@ -376,197 +351,40 @@ function PricingPage() {
     badge?: string;
     highlight?: boolean;
     icon: typeof Zap;
-    features: string[];
+    features: readonly string[];
   }> = [
     {
       id: "free",
-      name: vi ? "Dùng thử 7 ngày" : "7-Day Free Trial",
-      tagline: vi
-        ? "Trải nghiệm ghi hình livestream tự động 24/7 trong 7 ngày miễn phí, không cần thẻ."
-        : "Try automated 24/7 livestream recording free for 7 days, no card required.",
-      badge: vi ? "7 ngày" : "7 days",
+      name: copy.tiers.free.name,
+      tagline: copy.tiers.free.tagline,
+      badge: copy.tiers.free.badge,
       icon: Zap,
-      features: vi
-        ? [
-            "Dùng thử đầy đủ 7 ngày kể từ khi đăng ký",
-            "Tối đa 2 kênh theo dõi tự động",
-            "Ghi hình 24/7 chất lượng gốc",
-            "Xem lại trực tuyến mượt mà trên trình duyệt",
-            "Đăng nhập nhanh bằng Google, không cần thẻ",
-          ]
-        : [
-            "Full 7-day trial starting from sign-up",
-            "Up to 2 automated monitored channels",
-            "24/7 original-quality recording",
-            "Smooth online browser playback",
-            "Instant Google sign-in, no card required",
-          ],
+      features: copy.tiers.free.features,
     },
     {
       id: "pro",
-      name: "Pro",
-      tagline: vi
-        ? "Cân bằng hoàn hảo cho Creator, Reviewer và Editor cần tải MP4."
-        : "Ideal for Creators, Reviewers, and Editors who download MP4s.",
-      badge: vi ? "Phổ biến nhất" : "Most popular",
+      name: copy.tiers.pro.name,
+      tagline: copy.tiers.pro.tagline,
+      badge: copy.tiers.pro.badge,
       highlight: true,
       icon: Radio,
-      features: vi
-        ? [
-            "Tối đa 10 kênh theo dõi đồng thời",
-            "Xuất và tải video MP4 không giới hạn",
-            "Ưu tiên ghi hình chất lượng gốc 1080p60",
-            "Lưu trữ đám mây tự động hoàn toàn",
-            "Hóa đơn tự động & thanh toán toàn cầu qua Polar",
-          ]
-        : [
-            "Up to 10 concurrent monitored channels",
-            "Unlimited MP4 downloads",
-            "Prioritized 1080p60 original-quality capture",
-            "Automatic cloud storage",
-            "Global checkout & tax invoices via Polar",
-          ],
+      features: copy.tiers.pro.features,
     },
     {
       id: "studio",
-      name: "Studio",
-      tagline: vi
-        ? "Dành cho Agency, Team biên tập và kho lưu trữ quy mô lớn ổn định."
-        : "Built for Agencies, MCN teams, and reliable high-volume archives.",
+      name: copy.tiers.studio.name,
+      tagline: copy.tiers.studio.tagline,
       icon: Crown,
-      features: vi
-        ? [
-            "Tối đa 35 kênh theo dõi đồng thời (hạn mức bảo vệ ổn định)",
-            "Toàn bộ quyền lợi của gói Pro",
-            "Ưu tiên hàng đợi xuất & tải file MP4 nhanh",
-            "Không gian dữ liệu tách biệt, riêng tư theo tài khoản",
-            "Hỗ trợ kỹ thuật ưu tiên từ quản trị viên",
-          ]
-        : [
-            "Up to 35 concurrent monitored channels (dedicated stability cap)",
-            "Everything included in Pro",
-            "High-priority MP4 download queue",
-            "Dedicated private account isolation",
-            "Priority administrator technical support",
-          ],
+      features: copy.tiers.studio.features,
     },
   ];
 
-  const comparisonRows = useMemo<
-    ReadonlyArray<{
-      label: string;
-      free: string | boolean;
-      pro: string | boolean;
-      studio: string | boolean;
-    }>
-  >(
-    () => [
-      {
-        label: vi ? "Thời hạn sử dụng" : "Plan duration",
-        free: vi ? "7 ngày dùng thử" : "7-day trial",
-        pro: vi ? "Theo chu kỳ đăng ký" : "Active subscription",
-        studio: vi ? "Theo chu kỳ đăng ký" : "Active subscription",
-      },
-      {
-        label: vi ? "Số kênh theo dõi tự động" : "Monitored channels",
-        free: vi ? "2 kênh" : "2 channels",
-        pro: vi ? "10 kênh" : "10 channels",
-        studio: vi ? "35 kênh" : "35 channels",
-      },
-      {
-        label: vi ? "Chất lượng ghi hình" : "Capture quality",
-        free: vi ? "Bản gốc (HD/FHD)" : "Original (HD/FHD)",
-        pro: vi ? "Bản gốc 1080p60" : "Original 1080p60",
-        studio: vi ? "Bản gốc 1080p60" : "Original 1080p60",
-      },
-      {
-        label: vi ? "Xem lại trực tuyến trên trình duyệt" : "Online browser playback",
-        free: true,
-        pro: true,
-        studio: true,
-      },
-      {
-        label: vi ? "Xuất và tải file MP4" : "MP4 export and download",
-        free: false,
-        pro: true,
-        studio: true,
-      },
-      {
-        label: vi ? "Lưu trữ đám mây tự động" : "Automatic cloud archiving",
-        free: true,
-        pro: true,
-        studio: true,
-      },
-      {
-        label: vi ? "Ưu tiên hàng đợi ghi & xuất MP4" : "Priority recording & MP4 queue",
-        free: false,
-        pro: true,
-        studio: true,
-      },
-      {
-        label: vi ? "Hỗ trợ ưu tiên" : "Priority support",
-        free: false,
-        pro: false,
-        studio: true,
-      },
-    ],
-    [vi],
-  );
-
-  const faqs = useMemo<ReadonlyArray<{ q: string; a: string }>>(
-    () =>
-      vi
-        ? [
-            {
-              q: "Hỗ trợ những phương thức thanh toán nào?",
-              a: "Mọi giao dịch nâng cấp được xử lý an toàn qua Polar.sh (Merchant of Record toàn cầu) bằng USD — hỗ trợ thẻ Visa, Mastercard, Apple Pay, Google Pay cùng hóa đơn thuế tự động cho cả khách Việt Nam và quốc tế.",
-            },
-            {
-              q: "Gói sẽ được kích hoạt trong bao lâu sau khi thanh toán?",
-              a: "Ngay lập tức. Hệ thống xác nhận giao dịch tự động ngay sau khi Polar hoàn tất thanh toán và kích hoạt đầy đủ quyền lợi trên tài khoản của bạn mà không cần chờ duyệt thủ công.",
-            },
-            {
-              q: "Tại sao gói Studio giới hạn 35 kênh thay vì không giới hạn?",
-              a: "Giới hạn 35 kênh giúp đảm bảo tốc độ bắt live, băng thông ghi 1080p60 và chất lượng ổn định 24/7 cho mọi người dùng mà không bị quá tải máy chủ. Nếu Agency/Team cần theo dõi trên 35 kênh, bạn có thể liên hệ để mở hạn mức riêng.",
-            },
-            {
-              q: "Khi hết 7 ngày dùng thử hoặc gói Pro / Studio hết hạn thì sao?",
-              a: "Hệ thống tự động tạm dừng theo dõi và ghi hình mới để tiết kiệm tài nguyên, nhưng toàn bộ bản ghi đã lưu vẫn giữ nguyên để bạn xem lại trực tuyến trong thời hạn lưu trữ. Chỉ cần nâng cấp hoặc gia hạn để bật lại ghi hình ngay lập tức.",
-            },
-          ]
-        : [
-            {
-              q: "Which payment methods are supported?",
-              a: "All upgrades are securely processed in USD through Polar.sh (our global Merchant of Record), supporting Visa, Mastercard, Apple Pay, Google Pay, and automatic global tax invoices worldwide.",
-            },
-            {
-              q: "How fast is my plan activated after checkout?",
-              a: "Instantly. Payments confirmed by Polar are verified automatically and activate your upgraded plan entitlements right away without manual approval.",
-            },
-            {
-              q: "Why does Studio cap at 35 channels instead of Unlimited?",
-              a: "A clear 35-channel cap guarantees consistent 24/7 live detection, 1080p60 capture throughput, and fast MP4 exports for every workspace. Agencies requiring higher volume can request a custom quota override.",
-            },
-            {
-              q: "What happens when my 7-day trial or paid plan expires?",
-              a: "Automated channel monitoring and new recordings pause automatically, while your existing recordings remain viewable online within the retention window. Upgrade or renew anytime to resume recording.",
-            },
-          ],
-    [vi],
-  );
-
   const cycleSuffix =
     cycle === "monthly"
-      ? vi
-        ? "/tháng"
-        : "/mo"
+      ? copy.cycleSuffix.monthly
       : cycle === "quarterly"
-        ? vi
-          ? "/3 tháng"
-          : "/3 mo"
-        : vi
-          ? "/năm"
-          : "/yr";
+        ? copy.cycleSuffix.quarterly
+        : copy.cycleSuffix.yearly;
 
   if (!canAccessPricingPage) {
     if (!visibilityResolved) {
@@ -642,28 +460,22 @@ function PricingPage() {
               <div className="space-y-1">
                 <div className="text-sm font-semibold text-foreground">
                   {returnOrderQuery.data?.status === "paid"
-                    ? vi
-                      ? `Nâng cấp gói ${formatPlanName(returnOrderQuery.data.plan_tier)} thành công!`
-                      : `Upgraded to ${formatPlanName(returnOrderQuery.data.plan_tier)}!`
-                    : vi
-                      ? `Đang xác nhận thanh toán cho đơn ${returningOrderCode}…`
-                      : `Confirming your Polar payment for order ${returningOrderCode}…`}
+                    ? interpolate(copy.returnPaidTitle, {
+                        plan: formatPlanName(returnOrderQuery.data.plan_tier, copy),
+                      })
+                    : interpolate(copy.returnPendingTitle, { code: returningOrderCode })}
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {returnOrderQuery.data?.status === "paid"
-                    ? vi
-                      ? "Quyền lợi mới đã được kích hoạt ngay trên tài khoản của bạn."
-                      : "Your upgraded channel quota and MP4 export access are active now."
-                    : vi
-                      ? "Hệ thống đang đồng bộ giao dịch từ Polar. Trang sẽ tự động cập nhật sau vài giây."
-                      : "Syncing your confirmed checkout from Polar. This banner will update automatically in a few seconds."}
+                    ? copy.returnPaidDesc
+                    : copy.returnPendingDesc}
                 </p>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {returnOrderQuery.data?.status === "paid" ? (
                 <Button type="button" size="sm" onClick={() => void navigate({ to: "/targets" })}>
-                  {vi ? "Vào quản lý kênh" : "Go to Channels"}
+                  {copy.goToChannels}
                 </Button>
               ) : null}
               <Button
@@ -672,7 +484,7 @@ function PricingPage() {
                 size="sm"
                 onClick={() => void routeNavigate({ search: {}, replace: true })}
               >
-                {vi ? "Đóng" : "Dismiss"}
+                {copy.dismiss}
               </Button>
             </div>
           </section>
@@ -681,24 +493,18 @@ function PricingPage() {
         {/* Header + Billing cycle switcher */}
         <section className="flex flex-col justify-between gap-6 border-b border-border pb-8 lg:flex-row lg:items-end">
           <div className="max-w-2xl space-y-2.5">
-            <p className="text-xs font-medium text-primary">
-              {vi ? "Bảng giá minh bạch · Thanh toán toàn cầu" : "Transparent global USD pricing"}
-            </p>
+            <p className="text-xs font-medium text-primary">{copy.headerEyebrow}</p>
             <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl lg:text-4xl">
-              {vi
-                ? "Ghi hình livestream 24/7, trả phí đúng nhu cầu"
-                : "Automated 24/7 livestream archiving at fair pricing"}
+              {copy.headerTitle}
             </h1>
             <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
-              {vi
-                ? "Bắt đầu với 7 ngày dùng thử miễn phí không cần thẻ. Nâng cấp lên Pro hoặc Studio bất cứ lúc nào để ghi hình liên tục nhiều kênh hơn và tải video MP4 không giới hạn — thanh toán an toàn qua Polar."
-                : "Start with a 7-day free trial — no card required. Upgrade to Pro or Studio anytime for continuous recording, higher channel quotas, and unlimited MP4 downloads via Polar."}
+              {copy.headerDesc}
             </p>
           </div>
 
           <div
             role="group"
-            aria-label={vi ? "Chọn chu kỳ thanh toán" : "Choose billing cycle"}
+            aria-label={copy.chooseCycleAria}
             className="inline-flex w-fit shrink-0 flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1"
           >
             {cycles.map((item) => {
@@ -725,6 +531,7 @@ function PricingPage() {
                   <span>{item.label}</span>
                   {item.badge ? (
                     <span
+                      dir="ltr"
                       className={cn(
                         "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
                         active
@@ -744,14 +551,12 @@ function PricingPage() {
         {/* Real Current Plan Status Bar */}
         {isAuthenticated && currentUser.user ? (
           <section
-            aria-label={vi ? "Trạng thái gói hiện tại" : "Current subscription status"}
+            aria-label={copy.statusSectionAria}
             className="panel flex flex-col justify-between gap-4 bg-surface-2/40 p-4 sm:p-5 lg:flex-row lg:items-center"
           >
             <div className="grid flex-1 grid-cols-2 gap-4 sm:grid-cols-4">
               <div>
-                <div className="text-[11px] text-muted-foreground">
-                  {vi ? "Gói đang sử dụng" : "Active plan"}
-                </div>
+                <div className="text-[11px] text-muted-foreground">{copy.activePlanLabel}</div>
                 <div className="mt-1 flex items-center gap-2">
                   <Badge
                     variant="secondary"
@@ -763,49 +568,33 @@ function PricingPage() {
                     )}
                   >
                     {currentUser.isPlanExpired
-                      ? vi
-                        ? "Đã hết hạn"
-                        : "Expired"
+                      ? copy.expiredBadge
                       : currentUser.isTrial && currentUser.trialDaysRemaining
-                        ? vi
-                          ? `Dùng thử · còn ${currentUser.trialDaysRemaining} ngày`
-                          : `Free Trial · ${currentUser.trialDaysRemaining}d left`
-                        : formatPlanName(currentUser.planTier)}
+                        ? interpolate(copy.trialDaysLeft, { days: currentUser.trialDaysRemaining })
+                        : formatPlanName(currentUser.planTier, copy)}
                   </Badge>
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-muted-foreground">
-                  {vi ? "Hạn mức kênh" : "Channel quota"}
-                </div>
+                <div className="text-[11px] text-muted-foreground">{copy.channelQuotaLabel}</div>
                 <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
                   {currentUser.targetsUsed} /{" "}
                   {currentUser.isUnlimited ? "∞" : currentUser.maxTargets}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-muted-foreground">
-                  {vi ? "Xuất & tải MP4" : "MP4 export"}
-                </div>
+                <div className="text-[11px] text-muted-foreground">{copy.mp4ExportLabel}</div>
                 <div
                   className={cn(
                     "mt-1 text-sm font-semibold",
                     currentUser.canExportMp4 ? "text-success" : "text-muted-foreground",
                   )}
                 >
-                  {currentUser.canExportMp4
-                    ? vi
-                      ? "Đã mở khóa"
-                      : "Unlocked"
-                    : vi
-                      ? "Chưa mở khóa"
-                      : "Locked"}
+                  {currentUser.canExportMp4 ? copy.unlocked : copy.locked}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-muted-foreground">
-                  {vi ? "Hạn sử dụng gói" : "Plan expiration"}
-                </div>
+                <div className="text-[11px] text-muted-foreground">{copy.planExpirationLabel}</div>
                 <div
                   className={cn(
                     "mt-1 font-mono text-sm font-medium tabular-nums",
@@ -813,7 +602,7 @@ function PricingPage() {
                   )}
                 >
                   {currentUser.planExpiresAt
-                    ? fmtOrderDate(currentUser.planExpiresAt, vi)
+                    ? fmtDate(currentUser.planExpiresAt)
                     : currentUser.isUnlimited
                       ? "∞"
                       : "—"}
@@ -830,7 +619,7 @@ function PricingPage() {
                   className="w-full lg:w-auto"
                 >
                   <ShieldCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  {vi ? "Bảng điều khiển Admin" : "Admin Console"}
+                  {copy.adminConsoleBtn}
                 </Button>
               </div>
             ) : hasActivePolarSubscription ? (
@@ -848,7 +637,7 @@ function PricingPage() {
                   ) : (
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  {vi ? "Quản lý / Đổi gói" : "Manage / Switch Plan"}
+                  {copy.manageSwitchPlanBtn}
                 </Button>
               </div>
             ) : null}
@@ -860,14 +649,14 @@ function PricingPage() {
             role="alert"
             className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive"
           >
-            {vi
-              ? `Tài khoản của bạn đang bị tạm ngưng${currentUser.suspendedReason ? ` (${currentUser.suspendedReason})` : ""}. Chức năng nâng cấp gói tạm thời bị vô hiệu hóa.`
-              : `Your account is suspended${currentUser.suspendedReason ? ` (${currentUser.suspendedReason})` : ""}. Plan upgrades are disabled.`}
+            {interpolate(copy.suspendedBanner, {
+              reason: currentUser.suspendedReason ? ` (${currentUser.suspendedReason})` : "",
+            })}
           </section>
         ) : null}
 
         {/* Pricing Panels */}
-        <section aria-label={vi ? "Các gói dịch vụ" : "Subscription plans"} className="space-y-5">
+        <section aria-label={copy.plansSectionAria} className="space-y-5">
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-3 lg:items-stretch">
             {tiers.map((tier) => {
               const Icon = tier.icon;
@@ -903,7 +692,7 @@ function PricingPage() {
                         {isCurrent ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success">
                             <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                            {vi ? "Gói hiện tại" : "Current plan"}
+                            {copy.currentPlanLabel}
                           </span>
                         ) : null}
                       </div>
@@ -924,29 +713,28 @@ function PricingPage() {
 
                   <div className="mt-5 border-b border-border pb-5">
                     <div className="flex items-baseline gap-1.5">
-                      <span className="font-display text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
+                      <span
+                        dir="ltr"
+                        className="font-display text-3xl font-bold tracking-tight tabular-nums sm:text-4xl"
+                      >
                         {formatUsdCents(totalCents)}
                       </span>
                       {totalCents > 0 ? (
                         <span className="text-sm text-muted-foreground">{cycleSuffix}</span>
                       ) : (
                         <span className="text-sm text-muted-foreground">
-                          {vi ? "/ 7 ngày" : "/ 7 days"}
+                          {copy.cycleSuffix.trial7d}
                         </span>
                       )}
                     </div>
                     <p className="mt-1.5 min-h-[1.25rem] text-xs text-muted-foreground">
                       {totalCents === 0
-                        ? vi
-                          ? "Dùng thử 7 ngày miễn phí, không cần thẻ"
-                          : "7-day free trial, no card required"
+                        ? copy.trialSubnote
                         : cycle === "monthly"
-                          ? vi
-                            ? "Thanh toán USD linh hoạt · Hủy bất cứ lúc nào"
-                            : "Flexible monthly USD billing · Cancel anytime"
-                          : vi
-                            ? `Chỉ tương đương ~${formatUsdCents(monthlyEqCents)}/tháng`
-                            : `Equivalent to ~${formatUsdCents(monthlyEqCents)}/mo`}
+                          ? copy.monthlySubnote
+                          : interpolate(copy.equivMonthlySubnote, {
+                              price: formatUsdCents(monthlyEqCents),
+                            })}
                     </p>
                   </div>
 
@@ -981,67 +769,37 @@ function PricingPage() {
                       {isCreating ? (
                         <>
                           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                          {hasActivePolarSubscription
-                            ? vi
-                              ? "Đang mở Polar Portal…"
-                              : "Opening Polar Portal…"
-                            : vi
-                              ? "Đang chuyển đến Polar…"
-                              : "Opening Polar checkout…"}
+                          {hasActivePolarSubscription ? copy.openingPortal : copy.openingCheckout}
                         </>
                       ) : isAdminAccount ? (
                         tier.id === "free" ? (
-                          vi ? (
-                            "Vào Bảng điều khiển Admin"
-                          ) : (
-                            "Open Admin Console"
-                          )
+                          copy.openAdminConsole
                         ) : (
                           <>
                             <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
-                            {vi ? "Đã bao gồm (Quyền Admin)" : "Included in Admin"}
+                            {copy.includedInAdmin}
                           </>
                         )
                       ) : tier.id === "free" ? (
                         isAuthenticated ? (
                           currentUser.isPlanExpired ? (
-                            vi ? (
-                              "Đã hết 7 ngày dùng thử"
-                            ) : (
-                              "7-day trial ended"
-                            )
-                          ) : vi ? (
-                            "Vào quản lý kênh"
+                            copy.trialEndedBtn
                           ) : (
-                            "Go to Channels"
+                            copy.goToChannels
                           )
-                        ) : vi ? (
-                          "Dùng thử 7 ngày miễn phí"
                         ) : (
-                          "Start 7-day free trial"
+                          copy.startTrialBtn
                         )
                       ) : hasActivePolarSubscription ? (
                         isCurrent ? (
-                          vi ? (
-                            `Quản lý gói ${tier.name}`
-                          ) : (
-                            `Manage ${tier.name}`
-                          )
-                        ) : vi ? (
-                          `Chuyển sang ${tier.name}`
+                          interpolate(copy.managePlanBtn, { plan: tier.name })
                         ) : (
-                          `Switch to ${tier.name}`
+                          interpolate(copy.switchToPlanBtn, { plan: tier.name })
                         )
                       ) : isCurrent ? (
-                        vi ? (
-                          `Gia hạn gói ${tier.name}`
-                        ) : (
-                          `Renew ${tier.name}`
-                        )
-                      ) : vi ? (
-                        `Nâng cấp lên ${tier.name}`
+                        interpolate(copy.renewPlanBtn, { plan: tier.name })
                       ) : (
-                        `Upgrade to ${tier.name}`
+                        interpolate(copy.upgradeToPlanBtn, { plan: tier.name })
                       )}
                     </Button>
                   </div>
@@ -1055,26 +813,18 @@ function PricingPage() {
             <div className="flex items-start gap-3">
               <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
               <div className="space-y-0.5 text-xs">
-                <p className="font-semibold text-foreground">
-                  {vi
-                    ? "Cần theo dõi trên 35 kênh cho Agency hoặc MCN?"
-                    : "Need more than 35 monitored channels for an Agency or MCN?"}
-                </p>
-                <p className="text-muted-foreground">
-                  {vi
-                    ? "Liên hệ quản trị viên để thiết lập gói Custom kèm hạn mức kênh riêng và tài nguyên ghi hình tách biệt."
-                    : "Contact an administrator for a dedicated custom quota tailored to high-volume recording teams."}
-                </p>
+                <p className="font-semibold text-foreground">{copy.customQuotaTitle}</p>
+                <p className="text-muted-foreground">{copy.customQuotaDesc}</p>
               </div>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
               <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground">
                 <CreditCard className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                {vi ? "Visa · Mastercard · Apple Pay" : "Cards · Apple Pay · Google Pay"}
+                {copy.paymentMethodsBadge}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground">
                 <ShieldCheck className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                {vi ? "Bảo mật bởi Polar.sh" : "Secured by Polar.sh"}
+                {copy.securedByPolarBadge}
               </span>
             </div>
           </div>
@@ -1088,9 +838,7 @@ function PricingPage() {
                 ? vi
                   ? "Cổng thanh toán Polar.sh đang chờ quản trị viên hoàn tất cấu hình mã sản phẩm (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."
                   : "Polar.sh checkout is awaiting administrator product configuration (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."
-                : vi
-                  ? "Cổng thanh toán nâng cấp đang tạm bảo trì. Vui lòng quay lại sau ít phút."
-                  : "Upgrade checkout is temporarily unavailable. Please check back shortly."}
+                : copy.checkoutUnavailableUser}
             </div>
           ) : null}
         </section>
@@ -1100,40 +848,43 @@ function PricingPage() {
           <section className="cv-section space-y-4">
             <div className="space-y-1">
               <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-                {vi ? "Đơn hàng gần đây" : "Recent orders"}
+                {copy.recentOrdersTitle}
               </h2>
-              <p className="text-sm text-muted-foreground">
-                {vi
-                  ? "Lịch sử các giao dịch nâng cấp gói gần nhất của bạn."
-                  : "Your most recent upgrade orders and payment status."}
-              </p>
+              <p className="text-sm text-muted-foreground">{copy.recentOrdersDesc}</p>
             </div>
 
             <div className="panel overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[560px] text-left text-sm">
-                  <caption className="sr-only">
-                    {vi ? "Lịch sử đơn hàng của bạn" : "Your recent billing orders"}
-                  </caption>
+                <table className="w-full min-w-[560px] text-start text-sm">
+                  <caption className="sr-only">{copy.recentOrdersCaption}</caption>
                   <thead>
                     <tr className="border-b border-border bg-surface-2/60">
-                      <th scope="col" className="px-5 py-3 font-semibold text-foreground">
-                        {vi ? "Mã đơn" : "Order code"}
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold text-foreground">
-                        {vi ? "Gói" : "Plan"}
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold text-foreground">
-                        {vi ? "Số tiền" : "Amount"}
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold text-foreground">
-                        {vi ? "Trạng thái" : "Status"}
+                      <th
+                        scope="col"
+                        className="px-5 py-3 text-start font-semibold text-foreground"
+                      >
+                        {copy.colOrderCode}
                       </th>
                       <th
                         scope="col"
-                        className="px-4 py-3 text-right font-semibold text-foreground"
+                        className="px-4 py-3 text-start font-semibold text-foreground"
                       >
-                        {vi ? "Thao tác" : "Action"}
+                        {copy.colPlan}
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-4 py-3 text-start font-semibold text-foreground"
+                      >
+                        {copy.colAmount}
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-4 py-3 text-start font-semibold text-foreground"
+                      >
+                        {copy.colStatus}
+                      </th>
+                      <th scope="col" className="px-4 py-3 text-end font-semibold text-foreground">
+                        {copy.colAction}
                       </th>
                     </tr>
                   </thead>
@@ -1141,16 +892,20 @@ function PricingPage() {
                     {myOrdersQuery.data.slice(0, 8).map((order) => (
                       <tr key={order.id} className="hover:bg-muted/30">
                         <td
+                          dir="ltr"
                           translate="no"
-                          className="px-5 py-3 font-mono text-xs font-semibold text-foreground"
+                          className="px-5 py-3 text-start font-mono text-xs font-semibold text-foreground"
                         >
                           {order.order_code}
                         </td>
                         <td className="px-4 py-3 text-xs text-muted-foreground">
-                          {formatPlanName(order.plan_tier)} ({order.duration_days}{" "}
-                          {vi ? "ngày" : "days"})
+                          {formatPlanName(order.plan_tier, copy)} (
+                          {interpolate(copy.daysUnit, { days: order.duration_days })})
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs font-semibold tabular-nums text-foreground">
+                        <td
+                          dir="ltr"
+                          className="px-4 py-3 text-start font-mono text-xs font-semibold tabular-nums text-foreground"
+                        >
                           {formatOrderAmount(order)}
                         </td>
                         <td className="px-4 py-3">
@@ -1164,10 +919,10 @@ function PricingPage() {
                                   : "bg-muted text-muted-foreground",
                             )}
                           >
-                            {formatOrderStatus(order.status, vi)}
+                            {formatOrderStatus(order.status, copy)}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-4 py-3 text-end">
                           {order.status === "pending" ? (
                             <div className="inline-flex items-center justify-end gap-2">
                               {!isAdminAccount &&
@@ -1180,7 +935,7 @@ function PricingPage() {
                                   size="sm"
                                   onClick={() => window.location.assign(order.checkout_url!)}
                                 >
-                                  {vi ? "Tiếp tục thanh toán" : "Resume checkout"}
+                                  {copy.resumeCheckout}
                                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                                 </Button>
                               ) : null}
@@ -1202,12 +957,12 @@ function PricingPage() {
                                     aria-hidden="true"
                                   />
                                 ) : null}
-                                {vi ? "Huỷ đơn" : "Cancel"}
+                                {copy.cancelOrder}
                               </Button>
                             </div>
                           ) : (
                             <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                              {fmtOrderDate(order.paid_at || order.created_at, vi)}
+                              {fmtDate(order.paid_at || order.created_at)}
                             </span>
                           )}
                         </td>
@@ -1223,32 +978,27 @@ function PricingPage() {
         {/* Feature Comparison Table */}
         <section className="cv-section-lg space-y-4">
           <div className="space-y-1">
-            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-              {vi ? "So sánh chi tiết các gói" : "Detailed plan comparison"}
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {vi
-                ? "Mọi gói đều bảo mật dữ liệu riêng tư theo từng tài khoản và hỗ trợ xem lại trên nhiều thiết bị."
-                : "Every plan keeps your account private and supports smooth playback across all your devices."}
-            </p>
+            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">{copy.comparisonTitle}</h2>
+            <p className="text-sm text-muted-foreground">{copy.comparisonDesc}</p>
           </div>
 
           <div className="panel overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[540px] text-left text-sm">
-                <caption className="sr-only">
-                  {vi ? "So sánh chi tiết các gói dịch vụ" : "Detailed plan comparison"}
-                </caption>
+              <table className="w-full min-w-[540px] text-start text-sm">
+                <caption className="sr-only">{copy.comparisonCaption}</caption>
                 <thead>
                   <tr className="border-b border-border bg-surface-2/60">
-                    <th scope="col" className="px-5 py-3.5 font-semibold text-foreground">
-                      {vi ? "Tính năng" : "Feature"}
+                    <th
+                      scope="col"
+                      className="px-5 py-3.5 text-start font-semibold text-foreground"
+                    >
+                      {copy.colFeature}
                     </th>
                     <th
                       scope="col"
                       className="px-4 py-3.5 text-center font-semibold text-foreground"
                     >
-                      {vi ? "Dùng thử (7 ngày)" : "Free Trial (7d)"}
+                      {copy.colFreeTrial}
                     </th>
                     <th scope="col" className="px-4 py-3.5 text-center font-semibold text-primary">
                       Pro
@@ -1262,9 +1012,12 @@ function PricingPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
-                  {comparisonRows.map((row) => (
+                  {copy.comparisonRows.map((row) => (
                     <tr key={row.label} className="transition-colors hover:bg-muted/30">
-                      <th scope="row" className="px-5 py-3.5 font-medium text-foreground">
+                      <th
+                        scope="row"
+                        className="px-5 py-3.5 text-start font-medium text-foreground"
+                      >
                         {row.label}
                       </th>
                       {(["free", "pro", "studio"] as const).map((col) => {
@@ -1278,7 +1031,7 @@ function PricingPage() {
                                     className="mx-auto h-4 w-4 text-success"
                                     aria-hidden="true"
                                   />
-                                  <span className="sr-only">{vi ? "Có hỗ trợ" : "Included"}</span>
+                                  <span className="sr-only">{copy.includedSr}</span>
                                 </>
                               ) : (
                                 <>
@@ -1286,9 +1039,7 @@ function PricingPage() {
                                     className="mx-auto h-4 w-4 text-muted-foreground/45"
                                     aria-hidden="true"
                                   />
-                                  <span className="sr-only">
-                                    {vi ? "Không bao gồm" : "Not included"}
-                                  </span>
+                                  <span className="sr-only">{copy.notIncludedSr}</span>
                                 </>
                               )
                             ) : (
@@ -1315,18 +1066,12 @@ function PricingPage() {
         {/* FAQ */}
         <section className="cv-section-lg space-y-4">
           <div className="space-y-1">
-            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-              {vi ? "Câu hỏi thường gặp" : "Frequently asked questions"}
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {vi
-                ? "Giải đáp nhanh về thanh toán quốc tế qua Polar, hạn mức kênh và lưu trữ."
-                : "Quick answers about global Polar checkout, channel caps, and recording storage."}
-            </p>
+            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">{copy.faqTitle}</h2>
+            <p className="text-sm text-muted-foreground">{copy.faqDesc}</p>
           </div>
 
           <div className="panel divide-y divide-border overflow-hidden">
-            {faqs.map((item, idx) => {
+            {copy.faqs.map((item, idx) => {
               const isOpen = openFaq === idx;
               const triggerId = `faq-trigger-${idx}`;
               const panelId = `faq-panel-${idx}`;
@@ -1338,7 +1083,7 @@ function PricingPage() {
                     aria-expanded={isOpen}
                     aria-controls={panelId}
                     onClick={() => setOpenFaq(isOpen ? null : idx)}
-                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-semibold text-foreground transition-colors hover:bg-muted/40 sm:px-6"
+                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-start text-sm font-semibold text-foreground transition-colors hover:bg-muted/40 sm:px-6"
                   >
                     <span>{item.q}</span>
                     <ChevronDown

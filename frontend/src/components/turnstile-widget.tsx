@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { getTurnstileLang, useT, type Lang } from "@/lib/i18n";
 
 type TurnstileRenderOptions = {
   sitekey: string;
@@ -72,10 +73,12 @@ export function TurnstileWidget({
   onToken,
 }: {
   siteKey: string;
-  lang: "vi" | "en";
+  lang: Lang;
   resetNonce: number;
   onToken: (token: string | null) => void;
 }) {
+  const tr = useT();
+  const turnstileLang = getTurnstileLang(lang);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
   const onTokenRef = useRef(onToken);
@@ -93,7 +96,7 @@ export function TurnstileWidget({
         widgetIdRef.current = api.render(containerRef.current, {
           sitekey: siteKey,
           theme: isDark ? "dark" : "light",
-          language: lang,
+          language: turnstileLang,
           callback: (token: string) => onTokenRef.current(token),
           "expired-callback": () => onTokenRef.current(null),
           "error-callback": () => onTokenRef.current(null),
@@ -115,7 +118,7 @@ export function TurnstileWidget({
         widgetIdRef.current = null;
       }
     };
-  }, [lang, siteKey]);
+  }, [turnstileLang, siteKey]);
 
   useEffect(() => {
     if (resetNonce === 0) return;
@@ -134,11 +137,7 @@ export function TurnstileWidget({
     <div
       ref={containerRef}
       role="group"
-      aria-label={
-        lang === "vi"
-          ? "Xác minh bảo mật Cloudflare Turnstile"
-          : "Cloudflare Turnstile verification"
-      }
+      aria-label={tr("page.login.turnstileAria")}
       className="flex min-h-[65px] items-center justify-center"
     />
   );

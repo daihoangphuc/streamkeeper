@@ -42,7 +42,7 @@ _SECURITY_HEADERS = (
 )
 _STRICT_CSP = (
     "default-src 'self'; "
-    "script-src 'self' 'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs=' "
+    "script-src 'self' 'sha256-u+9ehonuB70bPZasgq7niUF2BFH7p+z+sJHPExBB3ls=' "
     "https://challenges.cloudflare.com https://static.cloudflareinsights.com; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob: https:; "

@@ -1,10 +1,11 @@
-import { formatDistanceToNowStrict } from "date-fns";
-import { enUS } from "date-fns/locale/en-US";
-import { vi } from "date-fns/locale/vi";
 import { getLang } from "@/lib/i18n";
+import { getIntlLocale } from "@/lib/i18n-config";
 
 const timeFormatters = new Map<string, Intl.DateTimeFormat>();
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+const numberFormatters = new Map<string, Intl.NumberFormat>();
 const compactNumberFormatters = new Map<string, Intl.NumberFormat>();
+const relativeTimeFormatters = new Map<string, Intl.RelativeTimeFormat>();
 
 function getTimeFormatter(locale: string): Intl.DateTimeFormat {
   let fmt = timeFormatters.get(locale);
@@ -20,6 +21,24 @@ function getTimeFormatter(locale: string): Intl.DateTimeFormat {
   return fmt;
 }
 
+function getDateFormatter(locale: string): Intl.DateTimeFormat {
+  let fmt = dateFormatters.get(locale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale);
+    dateFormatters.set(locale, fmt);
+  }
+  return fmt;
+}
+
+function getNumberFormatter(locale: string): Intl.NumberFormat {
+  let fmt = numberFormatters.get(locale);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(locale);
+    numberFormatters.set(locale, fmt);
+  }
+  return fmt;
+}
+
 function getCompactFormatter(locale: string): Intl.NumberFormat {
   let fmt = compactNumberFormatters.get(locale);
   if (!fmt) {
@@ -28,6 +47,15 @@ function getCompactFormatter(locale: string): Intl.NumberFormat {
       maximumFractionDigits: 1,
     });
     compactNumberFormatters.set(locale, fmt);
+  }
+  return fmt;
+}
+
+function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
+  let fmt = relativeTimeFormatters.get(locale);
+  if (!fmt) {
+    fmt = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+    relativeTimeFormatters.set(locale, fmt);
   }
   return fmt;
 }
@@ -56,21 +84,46 @@ export function fmtDuration(sec: number | null | undefined): string {
 
 export function fmtNumber(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—";
-  const locale = getLang() === "vi" ? "vi-VN" : "en-US";
+  const locale = getIntlLocale(getLang());
   if (Math.abs(n) >= 1_000) {
     return getCompactFormatter(locale).format(n);
   }
-  return new Intl.NumberFormat(locale).format(n);
+  return getNumberFormatter(locale).format(n);
 }
+
+const RELATIVE_TIME_DIVISIONS: ReadonlyArray<{
+  readonly maxSec: number;
+  readonly unit: Intl.RelativeTimeFormatUnit;
+  readonly divisor: number;
+}> = [
+  { maxSec: 60, unit: "second", divisor: 1 },
+  { maxSec: 3600, unit: "minute", divisor: 60 },
+  { maxSec: 86400, unit: "hour", divisor: 3600 },
+  { maxSec: 86400 * 7, unit: "day", divisor: 86400 },
+  { maxSec: 86400 * 30, unit: "week", divisor: 86400 * 7 },
+  { maxSec: 86400 * 365, unit: "month", divisor: 86400 * 30 },
+  { maxSec: Infinity, unit: "year", divisor: 86400 * 365 },
+];
 
 export function fmtAgo(iso: string): string {
   try {
-    // Khoang thoi gian phai theo dung ngon ngu dang chon: truoc day luon dung
-    // locale mac dinh (English) nen UI tieng Viet hien "5 minutes ago".
-    return formatDistanceToNowStrict(new Date(iso), {
-      addSuffix: true,
-      locale: getLang() === "vi" ? vi : enUS,
-    });
+    const d = new Date(iso);
+    const ms = d.getTime();
+    if (Number.isNaN(ms)) return iso;
+    const diffSec = Math.round((ms - Date.now()) / 1000);
+    const absSec = Math.abs(diffSec);
+    const locale = getIntlLocale(getLang());
+    const rtf = getRelativeTimeFormatter(locale);
+    if (absSec < 5) {
+      return rtf.format(0, "second");
+    }
+    for (const div of RELATIVE_TIME_DIVISIONS) {
+      if (absSec < div.maxSec) {
+        const value = Math.round(diffSec / div.divisor);
+        return rtf.format(value, div.unit);
+      }
+    }
+    return iso;
   } catch {
     return iso;
   }
@@ -79,8 +132,15 @@ export function fmtAgo(iso: string): string {
 export function fmtTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const locale = getLang() === "vi" ? "vi-VN" : "en-US";
+  const locale = getIntlLocale(getLang());
   return getTimeFormatter(locale).format(d);
+}
+
+export function fmtDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  const locale = getIntlLocale(getLang());
+  return getDateFormatter(locale).format(d);
 }
 
 export function fmtUptime(seconds?: number | null, isVi = false): string {

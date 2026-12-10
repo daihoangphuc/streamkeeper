@@ -51,7 +51,6 @@ export const RecordingCard = memo(function RecordingCard({
 }) {
   const tr = useT();
   const lang = useLang();
-  const vi = lang !== "en";
   const r = row.recording;
   const deleting = isDeleting(r) || Boolean(progress && progress.state !== "deleted");
   const watchedPct = getWatchProgressPct(r.id, r.duration_seconds);
@@ -97,15 +96,18 @@ export const RecordingCard = memo(function RecordingCard({
           ) : null}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 to-transparent" />
           {isAdmin ? (
-            <span className="absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-white/90 backdrop-blur">
+            <span className="absolute start-2 top-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-white/90 backdrop-blur">
               {r.format}
             </span>
           ) : null}
-          <span className="absolute bottom-2 right-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+          <span
+            dir="ltr"
+            className="absolute bottom-2 end-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+          >
             {fmtDuration(r.duration_seconds)}
           </span>
           {r.state !== "active" ? (
-            <span className="absolute right-2 top-10">
+            <span className="absolute end-2 top-10">
               <StatusPill status={isDeleting(r) ? "deleting" : r.state} friendly={!isAdmin} />
             </span>
           ) : null}
@@ -118,11 +120,11 @@ export const RecordingCard = memo(function RecordingCard({
             </span>
           ) : null}
         </Link>
-        <div className="touch-expand absolute right-2 top-2 rounded bg-background/85 p-1.5 backdrop-blur">
+        <div className="touch-expand absolute end-2 top-2 rounded bg-background/85 p-1.5 backdrop-blur">
           <Checkbox
             checked={selected}
             onCheckedChange={() => onToggle(r.id)}
-            aria-label={vi ? `Chọn ${title}` : `Select ${title}`}
+            aria-label={tr("recordings.selectItemAria", { title })}
           />
         </div>
       </div>

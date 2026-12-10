@@ -1,0 +1,15 @@
+{
+  "app.tagline": "Çoklu platform canlı yayın otomatik kayıt hizmeti",
+  "error.unauthorized": "Geçersiz veya eksik API anahtarı.",
+  "error.platform_not_found": "'{platform}' platformu kullanılamıyor.",
+  "error.target_not_found": "Kanal bulunamadı.",
+  "error.session_not_found": "Kayıt oturumu bulunamadı.",
+  "error.recording_not_found": "Kayıt bulunamadı.",
+  "error.thumbnail_not_found": "Önizleme resmi kullanılamıyor.",
+  "error.webhook_not_found": "Webhook bulunamadı.",
+  "target.deleted": "Kanal izleme listenizden kaldırıldı.",
+  "target.stop_requested": "Kayıt durduruldu. Şimdiye kadarki görüntüler kaydedildi ve kanal duraklatıldı.",
+  "status.recordings": "Kayıtlar",
+  "error.target_username_required": "Kullanıcı adı gereklidir.",
+  "error.unsafe_webhook_url": "Geçersiz veya güvenli olmayan webhook URL'si."
+}

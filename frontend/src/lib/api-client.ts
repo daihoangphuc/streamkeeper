@@ -13,15 +13,17 @@
 
 import {
   ApiError,
+  apiErrorText,
   describeApiError,
   extractDetail,
   formatIssues,
-  STATUS_FALLBACK,
+  getStatusFallback,
   type ApiErrorKind,
   type ValidationIssue,
 } from "@/lib/api-error";
 import { getEffectiveAuthToken, setExplicitAuthToken } from "@/lib/auth-token";
 import { initBffSession, isBffChecked, isBffEnabled, markBffUnauthorized } from "@/lib/bff-auth";
+import { getLang } from "@/lib/i18n";
 import { purgeGlobalQueryCache } from "@/lib/query-client";
 
 export { ApiError, describeApiError, type ApiErrorKind, type ValidationIssue };
@@ -175,13 +177,16 @@ export async function apiRequest<T = unknown>(
       kind: "config",
       method,
       url: path,
-      message: "Chưa khai báo VITE_API_BASE_URL nên không biết gọi backend ở đâu.",
-      hint: "Thêm VITE_API_BASE_URL vào file .env (xem .env.example) rồi khởi động lại dev server.",
+      message: apiErrorText("apiError.msgConfig"),
+      hint: "Configure VITE_API_BASE_URL in .env (see .env.example) and restart the dev server.",
     });
   }
 
   const url = buildUrl(path, options.query);
-  const headers = new Headers({ Accept: "application/json" });
+  const headers = new Headers({
+    Accept: "application/json",
+    "Accept-Language": getLang(),
+  });
 
   if (!options.skipAuth) {
     if (!isBffChecked()) {
@@ -232,7 +237,7 @@ export async function apiRequest<T = unknown>(
         method,
         url,
         cause,
-        message: "Yêu cầu đã bị huỷ.",
+        message: apiErrorText("apiError.msgCancelled"),
       });
     }
     const timedOut = didTimeout;
@@ -242,11 +247,11 @@ export async function apiRequest<T = unknown>(
       url,
       cause,
       message: timedOut
-        ? `Backend không phản hồi trong ${Math.round(timeoutMs / 1000)}s.`
-        : "Request không tới được backend — lỗi mạng, sai base URL, hoặc CORS chặn ở trình duyệt.",
+        ? apiErrorText("apiError.msgTimeout", { seconds: Math.round(timeoutMs / 1000) })
+        : apiErrorText("apiError.msgNetwork"),
       hint: timedOut
-        ? "Kiểm tra backend có đang chạy và không bị treo ở tầng proxy."
-        : `Mở DevTools → Network → ${method} ${url}. Nếu status là (failed) và Console báo "blocked by CORS policy" thì backend/Caddy chưa trả Access-Control-Allow-Origin — tài liệu §3 xác nhận app FastAPI KHÔNG cài CORSMiddleware.`,
+        ? "Check that the backend is running and not stalled behind the proxy."
+        : `Open DevTools → Network → ${method} ${url} to inspect network/CORS status.`,
     });
   } finally {
     clearTimeout(timer);
@@ -278,8 +283,8 @@ export async function apiRequest<T = unknown>(
             status: response.status,
             correlationId,
             cause,
-            message: "Backend trả 200 nhưng body không phải JSON hợp lệ.",
-            hint: "Có thể đang bị proxy/HTML error page chặn giữa đường.",
+            message: apiErrorText("apiError.msgParse"),
+            hint: "An upstream proxy or HTML error page may have intercepted the response.",
           });
         }
         parsed = undefined;
@@ -311,13 +316,11 @@ export async function apiRequest<T = unknown>(
     const message =
       (issues && issues.length ? formatIssues(issues) : undefined) ??
       detail ??
-      STATUS_FALLBACK[response.status] ??
-      `Backend trả về HTTP ${response.status}.`;
+      getStatusFallback(response.status) ??
+      apiErrorText("apiError.httpGeneric", { status: response.status });
 
     const hintParts = [
-      response.status === 401
-        ? "Phiên làm việc đã hết hạn hoặc không có quyền truy cập. Vui lòng đăng nhập lại."
-        : null,
+      response.status === 401 ? apiErrorText("apiError.hint401") : null,
       cfRay ? `Cloudflare Ray ID: ${cfRay}` : null,
     ].filter(Boolean);
 

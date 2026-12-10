@@ -259,7 +259,7 @@ const content = {
 
 function GuidePage() {
   const lang = useLang();
-  const t = content[lang] || content.vi;
+  const t = lang === "vi" ? content.vi : content.en;
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const [activeTab, setActiveTab] = useState<GuideTab>(search.tab ?? "nodes");

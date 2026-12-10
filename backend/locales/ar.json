@@ -1,0 +1,15 @@
+{
+  "app.tagline": "خدمة التسجيل التلقائي للبث المباشر عبر منصات متعددة",
+  "error.unauthorized": "مفتاح API غير صالح أو مفقود.",
+  "error.platform_not_found": "المنصة «{platform}» غير متاحة.",
+  "error.target_not_found": "لم يتم العثور على القناة.",
+  "error.session_not_found": "لم يتم العثور على جلسة التسجيل.",
+  "error.recording_not_found": "لم يتم العثور على التسجيل.",
+  "error.thumbnail_not_found": "الصورة المصغرة غير متاحة.",
+  "error.webhook_not_found": "لم يتم العثور على الويب هوك.",
+  "target.deleted": "تمت إزالة القناة من قائمة المتابعة الخاصة بك.",
+  "target.stop_requested": "تم إيقاف التسجيل. تم حفظ المقطع المسجّل حتى الآن وتم إيقاف متابعة القناة مؤقتاً.",
+  "status.recordings": "التسجيلات",
+  "error.target_username_required": "اسم المستخدم مطلوب.",
+  "error.unsafe_webhook_url": "رابط الويب هوك غير صالح أو غير آمن."
+}

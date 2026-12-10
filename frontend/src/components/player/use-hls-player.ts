@@ -7,6 +7,7 @@ import {
   type StoryData,
 } from "@/components/video-storyboard";
 import { api, apiUrl, describeApiError } from "@/lib/api-client";
+import { translate } from "@/lib/i18n";
 import {
   type BufferCodecsLike,
   detectCodecTrackMode,
@@ -871,7 +872,7 @@ export function useHlsPlayer({
             setError(
               isAdminRef.current
                 ? "Trình duyệt này không hỗ trợ phát HLS."
-                : "Trình duyệt của bạn không hỗ trợ định dạng phát video này.",
+                : translate("player.errUnsupported"),
             );
             return;
           }
@@ -1151,7 +1152,7 @@ export function useHlsPlayer({
                         failPlayback(
                           isAdminRef.current
                             ? `Không tải được video (403, ${data.details ?? "network error"}). Link phát hết hạn hoặc segment không còn khả dụng. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
-                            : "Liên kết phát đã hết hạn hoặc video tạm thời không khả dụng. Bấm Thử lại để tiếp tục tại vị trí hiện tại.",
+                            : translate("player.errLinkExpired"),
                         );
                       });
                     return;
@@ -1166,7 +1167,7 @@ export function useHlsPlayer({
                   failPlayback(
                     isAdminRef.current
                       ? `Không tải được video (${status || "Network"}, ${data.details ?? "network error"}). ${reason} Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
-                      : "Không tải được video lúc này. Bấm Thử lại để tiếp tục tại vị trí hiện tại.",
+                      : translate("player.errLoadFailed"),
                     data.frag &&
                       Number.isFinite(data.frag.start) &&
                       Number.isFinite(data.frag.duration)
@@ -1193,7 +1194,7 @@ export function useHlsPlayer({
                   failPlayback(
                     isAdminRef.current
                       ? `Lỗi giải mã video (${data.details ?? "media error"}): đã thử phục hồi ${mediaErrors} lần. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
-                      : "Video gặp sự cố phát lại tạm thời. Bấm Thử lại để tiếp tục tại vị trí hiện tại.",
+                      : translate("player.errMediaPlayback"),
                   );
                 }
               } else {
@@ -1201,7 +1202,7 @@ export function useHlsPlayer({
                 failPlayback(
                   isAdminRef.current
                     ? `Lỗi phát HLS: ${data.details ?? "unknown"}. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
-                    : "Không thể tiếp tục phát video lúc này. Bấm Thử lại để tiếp tục tại vị trí hiện tại.",
+                    : translate("player.errGeneric"),
                 );
               }
             });
@@ -1324,7 +1325,7 @@ export function useHlsPlayer({
             setError(
               isAdminRef.current
                 ? "Không nạp được module trình phát video (hls.js)."
-                : "Không thể khởi tạo trình phát video. Vui lòng tải lại trang.",
+                : translate("player.errInitFailed"),
             );
           }
         }
@@ -1439,7 +1440,7 @@ export function useHlsPlayer({
         if (err instanceof DOMException && err.name === "NotSupportedError") {
           retryPositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
           resumeAfterRecoveryRef.current = true;
-          setError("Luồng video bị gián đoạn. Bấm Thử lại để phát tiếp tại vị trí hiện tại.");
+          setError(translate("player.errStreamInterrupted"));
           setIsPlaying(false);
           setIsBuffering(false);
         }
@@ -1551,7 +1552,7 @@ export function useHlsPlayer({
             setError(
               isAdminRef.current
                 ? "Backend không trả về URL phát."
-                : "Không thể tải nguồn phát video lúc này. Vui lòng thử lại.",
+                : translate("player.errNoSource"),
             );
             return;
           }

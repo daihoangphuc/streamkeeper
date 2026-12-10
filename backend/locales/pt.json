@@ -1,0 +1,15 @@
+{
+  "app.tagline": "Gravador automático de transmissões ao vivo multiplataforma",
+  "error.unauthorized": "Chave de API inválida ou ausente.",
+  "error.platform_not_found": "A plataforma '{platform}' não está disponível.",
+  "error.target_not_found": "Canal não encontrado.",
+  "error.session_not_found": "Sessão de gravação não encontrada.",
+  "error.recording_not_found": "Gravação não encontrada.",
+  "error.thumbnail_not_found": "Miniatura não disponível.",
+  "error.webhook_not_found": "Webhook não encontrado.",
+  "target.deleted": "Canal removido da sua lista de monitoramento.",
+  "target.stop_requested": "Gravação interrompida. O trecho capturado até agora foi salvo e o canal foi pausado.",
+  "status.recordings": "Gravações",
+  "error.target_username_required": "É obrigatório informar um nome de usuário.",
+  "error.unsafe_webhook_url": "URL de webhook inválida ou insegura."
+}

@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { TargetOut } from "@/lib/api-types";
-import { useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { RECORDINGS_PAGE_SIZES, type RecordingsPageSize } from "@/lib/player-prefs";
 
 const ALL = "__all__";
@@ -51,16 +51,15 @@ export function RecordingsToolbar({
   showLimitSelector?: boolean;
 }) {
   const tr = useT();
-  const vi = useLang() !== "en";
 
   return (
     <section className="panel grid grid-cols-1 gap-3 p-4 sm:flex sm:flex-wrap sm:items-end">
       <div className="relative w-full sm:min-w-[220px] sm:flex-1">
         <label htmlFor="rec-filter-query" className="mb-1 block data-label">
-          {vi ? "tìm kiếm" : "search"}
+          {tr("recordings.searchLabel")}
         </label>
         <Search
-          className="pointer-events-none absolute left-3 top-[30px] h-4 w-4 text-muted-foreground"
+          className="pointer-events-none absolute start-3 top-[30px] h-4 w-4 text-muted-foreground"
           aria-hidden="true"
         />
         <Input
@@ -74,18 +73,16 @@ export function RecordingsToolbar({
           placeholder={
             isAdmin
               ? tr("page.recordings.filterPlaceholder")
-              : vi
-                ? "Tìm theo tên kênh hoặc tiêu đề…"
-                : "Search by channel or title…"
+              : tr("recordings.searchUserPlaceholder")
           }
-          className="bg-surface pl-9 font-mono"
+          className="bg-surface ps-9 font-mono"
         />
       </div>
 
       {showChannelFilter ? (
         <div className="w-full sm:w-auto sm:min-w-[180px]">
           <label htmlFor="rec-filter-target" className="mb-1 block data-label">
-            {isAdmin ? "target" : vi ? "Kênh" : "Channel"}
+            {isAdmin ? "target" : tr("recordings.channelLabel")}
           </label>
           <Select
             value={targetId ?? ALL}
@@ -93,18 +90,18 @@ export function RecordingsToolbar({
           >
             <SelectTrigger
               id="rec-filter-target"
-              aria-label={isAdmin ? "Target" : vi ? "Kênh" : "Channel"}
+              aria-label={isAdmin ? "Target" : tr("recordings.channelLabel")}
               className="bg-surface"
             >
               <SelectValue
                 placeholder={
-                  isAdmin ? tr("page.recordings.allTargets") : vi ? "Tất cả kênh" : "All channels"
+                  isAdmin ? tr("page.recordings.allTargets") : tr("recordings.allChannels")
                 }
               />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL}>
-                {isAdmin ? tr("recordings.allTargets") : vi ? "Tất cả kênh" : "All channels"}
+                {isAdmin ? tr("recordings.allTargets") : tr("recordings.allChannels")}
               </SelectItem>
               {targets.map((t) => (
                 <SelectItem key={t.id} value={t.id}>
@@ -169,7 +166,7 @@ export function RecordingsToolbar({
             <SelectContent>
               {RECORDINGS_PAGE_SIZES.map((n) => (
                 <SelectItem key={n} value={String(n)}>
-                  {n} / {vi ? "trang" : "page"}
+                  {tr("recordings.perPageOption", { n })}
                 </SelectItem>
               ))}
             </SelectContent>

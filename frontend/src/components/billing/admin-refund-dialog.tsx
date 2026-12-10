@@ -45,7 +45,7 @@ export function AdminRefundDialog({
   loading: boolean;
   onSubmit: (payload: AdminRefundPayload) => void;
 }) {
-  const vi = lang !== "en";
+  const vi = lang === "vi";
   const [issueRefund, setIssueRefund] = useState(Boolean(target?.hasPaidOrder));
   const [cancelSub, setCancelSub] = useState(true);
   const [suspendUser, setSuspendUser] = useState(false);

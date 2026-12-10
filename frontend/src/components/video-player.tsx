@@ -7,7 +7,7 @@ import { getPlayerLabels, type RecordingPlayerProps } from "@/components/player/
 import { useHlsPlayer } from "@/components/player/use-hls-player";
 import { usePlayerShortcuts } from "@/components/player/use-player-shortcuts";
 import { usePlayerUi } from "@/components/player/use-player-ui";
-import { useLang } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -30,8 +30,8 @@ export function RecordingPlayer({
   onDurationResolved,
   className,
 }: RecordingPlayerProps) {
-  const lang = useLang();
-  const labels = useMemo(() => getPlayerLabels(lang), [lang]);
+  const tr = useT();
+  const labels = useMemo(() => getPlayerLabels(tr), [tr]);
   const playerRef = useRef<HTMLDivElement | null>(null);
 
   // Ref proxies break the mutual recursion between useHlsPlayer (needs UI feedback)
@@ -103,6 +103,7 @@ export function RecordingPlayer({
   return (
     <div
       ref={playerRef}
+      dir="ltr"
       onPointerMove={ui.revealControls}
       onPointerDown={ui.revealControls}
       onMouseLeave={() => {

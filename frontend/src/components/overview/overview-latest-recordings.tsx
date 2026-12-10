@@ -19,7 +19,7 @@ export function OverviewLatestRecordings({
 }) {
   const tr = useT();
   const lang = useLang();
-  const vi = lang !== "en";
+  const vi = lang === "vi";
 
   return (
     <section className="panel">

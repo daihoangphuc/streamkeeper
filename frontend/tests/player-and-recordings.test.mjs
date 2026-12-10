@@ -294,6 +294,37 @@ await test("player and recordings regressions", async () => {
     });
     assert.match(fallbackTargetDetailEn, /^Livestream · /);
 
+    const fallbackJa = recDisplay.formatRecordingTitle({
+      recording: {
+        storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+        created_at: "2026-11-30T13:15:00Z",
+      },
+      target: { username: "hana_live", display_name: "Hana" },
+      lang: "ja",
+    });
+    assert.match(fallbackJa, /^Hana のライブ · /);
+
+    const fallbackAr = recDisplay.formatRecordingTitle({
+      recording: {
+        storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+        created_at: "2026-11-30T13:15:00Z",
+      },
+      target: { username: "ali_stream", display_name: "Ali" },
+      lang: "ar",
+      includeCreator: false,
+    });
+    assert.match(fallbackAr, /^بث مباشر · /);
+
+    const fallbackTw = recDisplay.formatRecordingTitle({
+      recording: {
+        storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+        created_at: "2026-11-30T13:15:00Z",
+      },
+      target: { username: "taipei_stream", display_name: "小美" },
+      lang: "zh-TW",
+    });
+    assert.match(fallbackTw, /^小美 的直播 · /);
+
     // 9) Non-sensitive UI boot hint helpers read/write/clear safely in SSR & browser
     assert.equal(bootHint.readUiBootHint(), null);
     const memHintStore = makeMemoryStorage();
@@ -354,7 +385,16 @@ await test("player and recordings regressions", async () => {
     assert.equal(cfExtracted.rayId, "a652c423f805a990");
     assert.ok(cfExtracted.detail && !cfExtracted.detail.includes("<html"));
     assert.doesNotMatch(cfExtracted.detail, /Cloudflare/i);
-    assert.match(cfExtracted.detail, /tường lửa bảo mật/);
+    assert.match(cfExtracted.detail, /security firewall/i);
+
+    apiError.registerApiErrorTranslator((key) =>
+      key === "apiError.waf403" ? "Yêu cầu tạm thời bị chặn bởi tường lửa bảo mật." : key,
+    );
+    const cfExtractedVi = apiError.extractDetail(cfBlockHtml, {
+      contentType: "text/html; charset=UTF-8",
+      status: 403,
+    });
+    assert.match(cfExtractedVi.detail, /tường lửa bảo mật/);
 
     const genericHtml = "<!DOCTYPE html><html><body><h1>502 Bad Gateway</h1></body></html>";
     assert.deepEqual(

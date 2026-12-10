@@ -84,7 +84,7 @@ function maskProxyCredentials(rawUrl: string): { masked: string; hasSecret: bool
 
 function ProxiesPage() {
   const lang = useLang();
-  const vi = lang !== "en";
+  const vi = lang === "vi";
   const queryClient = useQueryClient();
   const [newProxiesText, setNewProxiesText] = useState("");
   const [addError, setAddError] = useState<string | null>(null);

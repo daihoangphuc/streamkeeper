@@ -186,46 +186,36 @@ function TargetsPage() {
         : planTier === "unlimited"
           ? "Unlimited"
           : planExpired
-            ? vi
-              ? "Hết hạn"
-              : "Expired"
+            ? tr("shell.planExpiredShort")
             : isTrial && trialDaysRemaining
-              ? vi
-                ? `Dùng thử (${trialDaysRemaining} ngày)`
-                : `Trial (${trialDaysRemaining}d)`
-              : vi
-                ? "Dùng thử 7 ngày"
-                : "7-day Trial";
+              ? tr("shell.planTrialDays", { days: trialDaysRemaining })
+              : tr("shell.planTrial7d");
   const subtitle = targetsState.initialLoading
     ? isAdmin
       ? vi
         ? "Đang tải targets…"
         : "Loading targets…"
-      : vi
-        ? "Đang tải danh sách kênh…"
-        : "Loading channels…"
+      : tr("targets.loadingChannels")
     : targetsState.error
       ? isAdmin
         ? vi
           ? "Không tải được danh sách targets"
           : "Could not load targets"
-        : vi
-          ? "Không tải được danh sách kênh"
-          : "Could not load channels"
+        : tr("targets.loadChannelsError")
       : isAdmin
         ? tr("targets.subtitlePage")
             .replace("{total}", String(targets.length))
             .replace("{live}", String(liveCount))
             .replace("{p}", String(safePage + 1))
             .replace("{pages}", String(pageCount))
-        : vi
-          ? `${targets.length} kênh${liveCount > 0 ? ` · ${liveCount} đang live` : ""}`
-          : `${targets.length} channels${liveCount > 0 ? ` · ${liveCount} live` : ""}`;
+        : liveCount > 0
+          ? tr("targets.channelsSubtitleLive", { total: targets.length, live: liveCount })
+          : tr("targets.channelsSubtitle", { total: targets.length });
 
   return (
     <>
       <Topbar
-        title={isAdmin ? tr("page.targets.title") : vi ? "Kênh theo dõi" : "Channels"}
+        title={isAdmin ? tr("page.targets.title") : tr("targets.channelsTitle")}
         subtitle={subtitle}
         actions={
           <div className="flex items-center gap-2">
@@ -268,7 +258,7 @@ function TargetsPage() {
             <>
               <div className="relative w-full sm:min-w-[200px] sm:max-w-sm sm:flex-1">
                 <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                   aria-hidden="true"
                 />
                 <Input
@@ -283,7 +273,7 @@ function TargetsPage() {
                   }}
                   placeholder={tr("page.targets.filterPlaceholder")}
                   aria-label={tr("page.targets.filterPlaceholder")}
-                  className="bg-surface pl-9 font-mono"
+                  className="bg-surface ps-9 font-mono"
                 />
               </div>
               <div className="flex w-full items-center gap-2 sm:w-auto">
@@ -338,7 +328,7 @@ function TargetsPage() {
             </div>
           ) : null}
           <div
-            className={`inline-flex w-full shrink-0 items-center justify-between gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1.5 text-xs sm:ml-auto sm:w-auto sm:justify-start ${
+            className={`inline-flex w-full shrink-0 items-center justify-between gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1.5 text-xs sm:ms-auto sm:w-auto sm:justify-start ${
               isAdmin ? "font-mono " : ""
             }${
               atQuotaLimit
@@ -358,7 +348,7 @@ function TargetsPage() {
             <span>·</span>
             <span className="tabular-nums">
               {targets.length} / {isUnlimited ? "∞" : maxTargets}{" "}
-              {isAdmin ? "targets" : vi ? "kênh" : "channels"}
+              {isAdmin ? "targets" : tr("userMenu.channelsUnit")}
             </span>
           </div>
         </div>
@@ -380,10 +370,10 @@ function TargetsPage() {
             <div
               className={`${gridClass} hidden border-b border-border px-5 py-2.5 data-label lg:grid`}
             >
-              <span>{vi ? "Kênh theo dõi" : "Channel"}</span>
-              <span>{vi ? "Trạng thái" : "Status"}</span>
-              <span>{vi ? "Lên sóng gần nhất" : "Last live"}</span>
-              <span className="text-right">{vi ? "Thao tác" : "Actions"}</span>
+              <span>{tr("targets.colChannel")}</span>
+              <span>{tr("targets.colStatus")}</span>
+              <span>{tr("targets.colLastLive")}</span>
+              <span className="text-end">{tr("targets.colActions")}</span>
             </div>
           )}
 
@@ -433,7 +423,8 @@ function TargetsPage() {
                 disabled={safePage === 0}
                 onClick={() => setPage(safePage - 1)}
               >
-                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("common.previous")}
+                <ChevronLeft className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />{" "}
+                {tr("common.previous")}
               </Button>
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                 {safePage + 1}/{pageCount}
@@ -445,7 +436,8 @@ function TargetsPage() {
                 disabled={safePage >= pageCount - 1}
                 onClick={() => setPage(safePage + 1)}
               >
-                {tr("common.next")} <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                {tr("common.next")}{" "}
+                <ChevronRight className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </div>
           </div>
@@ -503,7 +495,7 @@ const TargetRow = memo(function TargetRow({
             .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
         });
       } else {
-        toast.success(vi ? `Đã xoá kênh @${target.username}` : `Removed @${target.username}`);
+        toast.success(tr("targets.removedChannelToast", { username: target.username }));
       }
       setConfirmOpen(false);
       onChanged();
@@ -529,13 +521,11 @@ const TargetRow = memo(function TargetRow({
           title={
             isAdmin
               ? tr("page.target.deleteTitle").replace("{username}", target.username)
-              : vi
-                ? `Xoá kênh @${target.username}?`
-                : `Remove @${target.username}?`
+              : tr("targets.removeChannelTitle", { username: target.username })
           }
           description={tr("page.target.deleteDescription")}
           confirmLabel={
-            isAdmin ? tr("page.target.deleteConfirm") : vi ? "Xoá kênh" : "Remove channel"
+            isAdmin ? tr("page.target.deleteConfirm") : tr("targets.removeChannelConfirm")
           }
           destructive
           loading={busy === "delete"}
@@ -560,12 +550,12 @@ const TargetRow = memo(function TargetRow({
               {target.display_name ? (
                 <>
                   {target.display_name}{" "}
-                  <span className="font-mono text-[11px] text-muted-foreground">
+                  <span dir="ltr" className="font-mono text-[11px] text-muted-foreground">
                     @{target.username}
                   </span>
                 </>
               ) : (
-                <>@{target.username}</>
+                <span dir="ltr">@{target.username}</span>
               )}
             </Link>
             <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
@@ -581,7 +571,7 @@ const TargetRow = memo(function TargetRow({
         </div>
 
         <div className={CELL}>
-          <span className={LABEL}>{isAdmin ? "status" : vi ? "Trạng thái" : "Status"}</span>
+          <span className={LABEL}>{isAdmin ? "status" : tr("targets.colStatus")}</span>
           <StatusPill status={target.status} friendly={!isAdmin} />
         </div>
         {isAdmin ? (
@@ -605,13 +595,9 @@ const TargetRow = memo(function TargetRow({
           </>
         ) : (
           <div className={CELL}>
-            <span className={LABEL}>{vi ? "Lên sóng gần nhất" : "Last live"}</span>
+            <span className={LABEL}>{tr("targets.colLastLive")}</span>
             <span className="truncate font-mono text-xs text-muted-foreground">
-              {target.last_live_at
-                ? fmtAgo(target.last_live_at)
-                : vi
-                  ? "Chưa phát sóng"
-                  : "Not live yet"}
+              {target.last_live_at ? fmtAgo(target.last_live_at) : tr("targets.notLiveYet")}
             </span>
           </div>
         )}
@@ -627,33 +613,21 @@ const TargetRow = memo(function TargetRow({
             disabled={busy !== null}
             aria-label={
               paused
-                ? vi
-                  ? `Tiếp tục theo dõi @${target.username}`
-                  : `Resume @${target.username}`
+                ? tr("targets.resumeAria", { username: target.username })
                 : isError
-                  ? vi
-                    ? `Thử lại @${target.username}`
-                    : `Retry @${target.username}`
-                  : vi
-                    ? `Tạm dừng @${target.username}`
-                    : `Pause @${target.username}`
+                  ? tr("targets.retryAria", { username: target.username })
+                  : tr("targets.pauseAria", { username: target.username })
             }
             title={
               paused
-                ? vi
-                  ? "Tiếp tục theo dõi"
-                  : "Resume"
+                ? tr("common.resume")
                 : isError
                   ? isAdmin
                     ? vi
                       ? "Thử lại target (xoá lỗi)"
                       : "Retry target"
-                    : vi
-                      ? "Thử lại theo dõi"
-                      : "Retry monitoring"
-                  : vi
-                    ? "Tạm dừng"
-                    : "Pause"
+                    : tr("targets.retryMonitoring")
+                  : tr("common.pause")
             }
             className="touch-expand text-muted-foreground"
           >
@@ -673,7 +647,7 @@ const TargetRow = memo(function TargetRow({
             size="iconSm"
             onClick={() => setConfirmOpen(true)}
             disabled={busy !== null}
-            aria-label={vi ? `Xoá @${target.username}` : `Delete @${target.username}`}
+            aria-label={tr("targets.deleteAria", { username: target.username })}
             className="touch-expand text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
           >
             {busy === "delete" ? (

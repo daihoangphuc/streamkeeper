@@ -42,6 +42,7 @@ export function AddTargetDialog({
   maxTargets?: number;
   targetsCount?: number;
 }) {
+  const tr = useT();
   const vi = useLang() === "vi";
   const { isAdmin, isUnlimited, canRecord, isPlanExpired } = useCurrentUser();
   const { billingVisible } = useBillingVisibility();
@@ -88,87 +89,44 @@ export function AddTargetDialog({
       <DialogTrigger asChild>
         <Button type="button" size="sm">
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-          {isAdmin ? (vi ? "Thêm target" : "Add target") : vi ? "Thêm kênh" : "Add channel"}
+          {isAdmin ? (vi ? "Thêm target" : "Add target") : tr("targetDialog.addChannel")}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {isAdmin
-              ? vi
-                ? "Thêm target mới"
-                : "Add target"
-              : vi
-                ? "Thêm kênh mới"
-                : "Add channel"}
+            {isAdmin ? (vi ? "Thêm target mới" : "Add target") : tr("targetDialog.addChannelTitle")}
           </DialogTitle>
-          <DialogDescription>
-            {vi
-              ? "Nhập trực tiếp username của streamer để thêm ngay vào danh sách theo dõi."
-              : "Enter the streamer's handle directly to start monitoring."}
-          </DialogDescription>
+          <DialogDescription>{tr("targetDialog.addDesc")}</DialogDescription>
         </DialogHeader>
         <div className="flex items-center justify-between gap-2 rounded-md border border-primary/20 bg-primary/5 p-2.5 text-[11px] text-muted-foreground">
-          <span>
-            {vi
-              ? "Chưa biết username chính xác? Bạn có thể tìm kiếm theo từ khóa."
-              : "Unsure of the exact handle? Search by keyword instead."}
-          </span>
+          <span>{tr("targetDialog.unsureHandle")}</span>
           <Link
             to="/discovery"
             className="flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
             onClick={() => setOpen(false)}
           >
-            <span>{vi ? "Sang Khám phá" : "Open Discovery"}</span>
+            <span>{tr("targetDialog.openDiscovery")}</span>
             <Compass className="h-3 w-3" aria-hidden="true" />
           </Link>
         </div>
         {atQuotaLimit ? (
           <div className="flex items-center justify-between gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
             <span>
-              {planExpired ? (
-                billingVisible ? (
-                  vi ? (
-                    "Gói dùng thử / đăng ký của bạn đã hết hạn. Vui lòng nâng cấp lên Pro hoặc Studio để thêm kênh mới."
-                  ) : (
-                    "Your trial or subscription has expired. Upgrade to Pro or Studio to add channels."
-                  )
-                ) : vi ? (
-                  "Thời gian trải nghiệm 7 ngày của bạn đã hết hạn. Vui lòng liên hệ quản trị viên nếu bạn cần gia hạn để tiếp tục thêm kênh."
-                ) : (
-                  "Your 7-day free trial has expired. Please contact the administrator if you need an extension to add channels."
-                )
-              ) : billingVisible ? (
-                vi ? (
-                  <>
-                    Đã đạt giới hạn {targetsCount}/{maxTargets} {isAdmin ? "targets" : "kênh"} của
-                    gói{" "}
-                    <span className="font-semibold uppercase">
-                      {planTier === "free" ? "Trial" : planTier}
-                    </span>
-                    . Hãy xoá bớt {isAdmin ? "target" : "kênh"} hoặc nâng cấp gói để thêm mới.
-                  </>
-                ) : (
-                  <>
-                    Reached limit of {targetsCount}/{maxTargets} {isAdmin ? "targets" : "channels"}{" "}
-                    on the{" "}
-                    <span className="font-semibold uppercase">
-                      {planTier === "free" ? "Trial" : planTier}
-                    </span>{" "}
-                    plan. Remove a {isAdmin ? "target" : "channel"} or upgrade to add more.
-                  </>
-                )
-              ) : vi ? (
-                <>
-                  Đã đạt giới hạn {targetsCount}/{maxTargets} {isAdmin ? "targets" : "kênh"}. Hãy
-                  xoá bớt {isAdmin ? "target" : "kênh"} để thêm mới.
-                </>
-              ) : (
-                <>
-                  Reached limit of {targetsCount}/{maxTargets} {isAdmin ? "targets" : "channels"}.
-                  Remove a {isAdmin ? "target" : "channel"} to add a new one.
-                </>
-              )}
+              {planExpired
+                ? billingVisible
+                  ? tr("targetDialog.expiredBilling")
+                  : tr("targetDialog.expiredNoBilling")
+                : billingVisible
+                  ? tr("targetDialog.quotaBilling", {
+                      used: targetsCount,
+                      max: maxTargets,
+                      plan: (planTier === "free" ? "TRIAL" : planTier).toUpperCase(),
+                    })
+                  : tr("targetDialog.quotaNoBilling", {
+                      used: targetsCount,
+                      max: maxTargets,
+                    })}
             </span>
             {billingVisible ? (
               <Link
@@ -176,7 +134,7 @@ export function AddTargetDialog({
                 onClick={() => setOpen(false)}
                 className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80"
               >
-                {vi ? "Xem bảng giá" : "View pricing"}
+                {tr("targetDialog.viewPricing")}
               </Link>
             ) : null}
           </div>
@@ -190,7 +148,7 @@ export function AddTargetDialog({
         >
           {isAdmin || enabledPlatforms.length > 1 ? (
             <div className="space-y-1.5">
-              <Label htmlFor="add-target-platform">{vi ? "Nền tảng" : "Platform"}</Label>
+              <Label htmlFor="add-target-platform">{tr("targetDialog.platform")}</Label>
               <Select value={platform} onValueChange={setPlatform}>
                 <SelectTrigger id="add-target-platform">
                   <SelectValue />
@@ -209,10 +167,11 @@ export function AddTargetDialog({
             </div>
           ) : null}
           <div className="space-y-1.5">
-            <Label htmlFor="add-target-username">Username</Label>
+            <Label htmlFor="add-target-username">{tr("targetDialog.username")}</Label>
             <Input
               id="add-target-username"
               name="username"
+              dir="ltr"
               autoComplete="off"
               spellCheck={false}
               value={username}
@@ -220,11 +179,7 @@ export function AddTargetDialog({
               placeholder="luna.streams"
               className="font-mono"
             />
-            <p className="text-[11px] text-muted-foreground">
-              {vi
-                ? "Nhập @username của kênh cần theo dõi tự động 24/7."
-                : "Enter the creator's @username to monitor 24/7."}
-            </p>
+            <p className="text-[11px] text-muted-foreground">{tr("targetDialog.usernameHelp")}</p>
           </div>
           {isAdmin ? (
             <div className="grid gap-3 sm:grid-cols-2">
@@ -273,13 +228,13 @@ export function AddTargetDialog({
               onClick={() => setOpen(false)}
               disabled={submitting}
             >
-              {vi ? "Huỷ" : "Cancel"}
+              {tr("common.cancel")}
             </Button>
             <Button type="submit" disabled={submitting || !username.trim() || atQuotaLimit}>
               {submitting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : null}{" "}
-              {isAdmin ? (vi ? "Thêm target" : "Add target") : vi ? "Thêm kênh" : "Add channel"}
+              {isAdmin ? (vi ? "Thêm target" : "Add target") : tr("targetDialog.addChannel")}
             </Button>
           </DialogFooter>
         </form>
@@ -319,7 +274,6 @@ export function BulkAddTargetDialog({
   targetsCount?: number;
 }) {
   const tr = useT();
-  const vi = useLang() === "vi";
   const { isAdmin, isUnlimited, canRecord, isPlanExpired } = useCurrentUser();
   const { billingVisible } = useBillingVisibility();
   const [open, setOpen] = useState(false);
@@ -356,9 +310,10 @@ export function BulkAddTargetDialog({
           ? tr("targets.bulkSuccess")
               .replace("{created}", String(res.created_count))
               .replace("{existing}", String(res.existing_count))
-          : vi
-            ? `Đã thêm ${res.created_count} kênh mới (${res.existing_count} kênh đã có).`
-            : `Added ${res.created_count} new channels (${res.existing_count} already tracked).`,
+          : tr("targetDialog.bulkSuccessChannels", {
+              created: res.created_count,
+              existing: res.existing_count,
+            }),
       );
       setOpen(false);
       setRawText("");
@@ -380,11 +335,7 @@ export function BulkAddTargetDialog({
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {isAdmin
-              ? tr("targets.bulkTitle")
-              : vi
-                ? "Thêm nhiều kênh cùng lúc"
-                : "Add multiple channels"}
+            {isAdmin ? tr("targets.bulkTitle") : tr("targetDialog.bulkTitle")}
           </DialogTitle>
           <DialogDescription>{tr("targets.bulkDescription")}</DialogDescription>
         </DialogHeader>
@@ -397,7 +348,7 @@ export function BulkAddTargetDialog({
         >
           {isAdmin || enabledPlatforms.length > 1 ? (
             <div className="space-y-1.5">
-              <Label htmlFor="bulk-target-platform">{vi ? "Nền tảng" : "Platform"}</Label>
+              <Label htmlFor="bulk-target-platform">{tr("targetDialog.platform")}</Label>
               <Select value={platform} onValueChange={setPlatform}>
                 <SelectTrigger id="bulk-target-platform">
                   <SelectValue />
@@ -417,15 +368,12 @@ export function BulkAddTargetDialog({
           ) : null}
           <div className="space-y-1.5">
             <Label htmlFor="bulk-target-usernames">
-              {isAdmin
-                ? "Handles / URLs"
-                : vi
-                  ? "Danh sách @username hoặc liên kết TikTok"
-                  : "Handles or TikTok URLs"}
+              {isAdmin ? "Handles / URLs" : tr("targetDialog.bulkHandlesLabel")}
             </Label>
             <textarea
               id="bulk-target-usernames"
               name="handles"
+              dir="ltr"
               rows={6}
               spellCheck={false}
               value={rawText}
@@ -436,24 +384,23 @@ export function BulkAddTargetDialog({
             <p className="text-[11px] tabular-nums text-muted-foreground">
               {isAdmin
                 ? tr("targets.bulkCount").replace("{n}", String(parsedHandles.length))
-                : vi
-                  ? `Đã nhận diện ${parsedHandles.length} tên kênh hợp lệ`
-                  : `Detected ${parsedHandles.length} valid handles`}
+                : tr("targetDialog.bulkDetected", { n: parsedHandles.length })}
               {remainingSlots !== null
-                ? vi
-                  ? ` · Còn ${remainingSlots}/${maxTargets} kênh trống`
-                  : ` · ${remainingSlots}/${maxTargets} remaining`
+                ? ` · ${tr("targetDialog.bulkRemaining", { n: remainingSlots, max: maxTargets })}`
                 : ""}
             </p>
             {atQuotaLimit ? (
               <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
                 {billingVisible
-                  ? vi
-                    ? `Đã đạt giới hạn ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "kênh"} của gói ${planTier.toUpperCase()}.`
-                    : `Reached limit of ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "channels"} on the ${planTier.toUpperCase()} plan.`
-                  : vi
-                    ? `Đã đạt giới hạn ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "kênh"}.`
-                    : `Reached limit of ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "channels"}.`}
+                  ? tr("targetDialog.bulkQuotaBilling", {
+                      used: targetsCount,
+                      max: maxTargets,
+                      plan: planTier.toUpperCase(),
+                    })
+                  : tr("targetDialog.bulkQuotaNoBilling", {
+                      used: targetsCount,
+                      max: maxTargets,
+                    })}
               </div>
             ) : null}
           </div>
@@ -508,9 +455,7 @@ export function BulkAddTargetDialog({
               ) : null}
               {isAdmin
                 ? tr("targets.bulkSubmit").replace("{n}", String(parsedHandles.length))
-                : vi
-                  ? `Thêm ${parsedHandles.length} kênh`
-                  : `Add ${parsedHandles.length} channels`}
+                : tr("targetDialog.bulkSubmitChannels", { n: parsedHandles.length })}
             </Button>
           </DialogFooter>
         </form>

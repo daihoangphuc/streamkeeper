@@ -12,7 +12,7 @@ export function ByTarget({
   targetByRecording: Map<string, TargetOut>;
   topTargets?: TargetStorageOut[];
 }) {
-  const vi = useLang() !== "en";
+  const vi = useLang() === "vi";
   // Prefer DB-aggregated all-time topTargets; fall back to client-side slice for tests.
   const { rows, max } = useMemo(() => {
     if (topTargets && topTargets.length > 0) {

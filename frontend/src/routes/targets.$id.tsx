@@ -159,7 +159,7 @@ function TargetDetailPage() {
               .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
           });
         } else {
-          toast.success(vi ? `Đã xoá kênh @${target.username}` : `Removed @${target.username}`);
+          toast.success(tr("targets.removedChannelToast", { username: target.username }));
         }
         setConfirmOpen(false);
         void navigate({ to: "/targets" });
@@ -178,7 +178,7 @@ function TargetDetailPage() {
     return (
       <>
         <Topbar
-          title={isAdmin ? tr("page.target.title") : vi ? "Kênh theo dõi" : "Channel"}
+          title={isAdmin ? tr("page.target.title") : tr("target.channelTitle")}
           subtitle={tr("page.target.loading")}
         />
         <div className="page-container">
@@ -186,8 +186,8 @@ function TargetDetailPage() {
             to="/targets"
             className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
           >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-            {isAdmin ? tr("page.target.all") : vi ? "Tất cả kênh theo dõi" : "All channels"}
+            <ArrowLeft className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />{" "}
+            {isAdmin ? tr("page.target.all") : tr("target.allChannels")}
           </Link>
           <div className="panel sk-shimmer h-32 bg-surface-2/40" />
           <div className="panel sk-shimmer h-64 bg-surface-2/40" />
@@ -200,7 +200,7 @@ function TargetDetailPage() {
     return (
       <>
         <Topbar
-          title={isAdmin ? tr("page.target.title") : vi ? "Kênh theo dõi" : "Channel"}
+          title={isAdmin ? tr("page.target.title") : tr("target.channelTitle")}
           subtitle={tr("target.infoSubtitle")}
         />
         <div className="page-container">
@@ -208,8 +208,8 @@ function TargetDetailPage() {
             to="/targets"
             className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
           >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-            {isAdmin ? tr("page.target.all") : vi ? "Tất cả kênh theo dõi" : "All channels"}
+            <ArrowLeft className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />{" "}
+            {isAdmin ? tr("page.target.all") : tr("target.allChannels")}
           </Link>
           <div className="panel">
             <LoadError error={targetState.error} onRetry={targetState.refetch} />
@@ -227,13 +227,11 @@ function TargetDetailPage() {
         title={
           isAdmin
             ? tr("page.target.deleteTitle").replace("{username}", target.username)
-            : vi
-              ? `Xoá kênh @${target.username}?`
-              : `Remove @${target.username}?`
+            : tr("targets.removeChannelTitle", { username: target.username })
         }
         description={tr("page.target.deleteDescription")}
         confirmLabel={
-          isAdmin ? tr("page.target.deleteConfirm") : vi ? "Xoá kênh" : "Remove channel"
+          isAdmin ? tr("page.target.deleteConfirm") : tr("targets.removeChannelConfirm")
         }
         destructive
         loading={busy === "delete"}
@@ -242,12 +240,8 @@ function TargetDetailPage() {
       <ConfirmDialog
         open={confirmStopOpen}
         onOpenChange={setConfirmStopOpen}
-        title={vi ? `Dừng phiên ghi @${target.username}?` : `Stop recording @${target.username}?`}
-        description={
-          vi
-            ? "Phiên ghi hình hiện tại sẽ kết thúc và tải đoạn video đã ghi lên lưu trữ."
-            : "The current recording session will stop and upload captured footage."
-        }
+        title={tr("target.stopTitle", { username: target.username })}
+        description={tr("target.stopDescription")}
         confirmLabel={tr("common.stop")}
         destructive
         loading={busy === "stop"}
@@ -387,8 +381,8 @@ function TargetDetailPage() {
             to="/targets"
             className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
           >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-            {showAdminUi ? tr("page.target.all") : vi ? "Tất cả kênh theo dõi" : "All channels"}
+            <ArrowLeft className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />{" "}
+            {showAdminUi ? tr("page.target.all") : tr("target.allChannels")}
           </Link>
         )}
 
@@ -425,7 +419,10 @@ function TargetDetailPage() {
                   id {target.id}
                 </div>
               ) : target.display_name ? (
-                <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+                <div
+                  dir="ltr"
+                  className="mt-0.5 text-start font-mono text-xs text-muted-foreground"
+                >
                   @{target.username}
                 </div>
               ) : null}
@@ -448,35 +445,25 @@ function TargetDetailPage() {
           ) : (
             <div className="mt-5 grid gap-4 border-t border-border/70 pt-4 sm:grid-cols-3">
               <Stat
-                label={vi ? "Chế độ theo dõi" : "Monitoring"}
+                label={tr("target.monitoringLabel")}
                 value={
                   target.status === "paused"
-                    ? vi
-                      ? "Đang tạm dừng"
-                      : "Paused"
-                    : vi
-                      ? "Tự động 24/7"
-                      : "Auto 24/7"
+                    ? tr("target.monitoringPaused")
+                    : tr("target.monitoringAuto")
                 }
               />
               <Stat
-                label={vi ? "Chất lượng ghi" : "Capture quality"}
+                label={tr("target.captureQualityLabel")}
                 value={
                   target.quality_pref === "source"
-                    ? vi
-                      ? "Bản gốc"
-                      : "Original"
+                    ? tr("target.qualityOriginal")
                     : target.quality_pref.toUpperCase()
                 }
               />
               <Stat
-                label={vi ? "Lên sóng gần nhất" : "Last live"}
+                label={tr("target.lastLiveLabel")}
                 value={
-                  target.last_live_at
-                    ? fmtAgo(target.last_live_at)
-                    : vi
-                      ? "Chưa ghi nhận"
-                      : "Not yet"
+                  target.last_live_at ? fmtAgo(target.last_live_at) : tr("target.lastLiveNotYet")
                 }
               />
             </div>
@@ -602,14 +589,12 @@ function TargetDetailPage() {
               <div>
                 <h2 className="section-heading">{tr("target.recordingsList")}</h2>
                 <p className="text-xs text-muted-foreground">
-                  {vi
-                    ? `${recordings.length} video đã lưu tự động từ kênh này`
-                    : `${recordings.length} saved videos from this creator`}
+                  {tr("target.savedVideosCount", { n: recordings.length })}
                 </p>
               </div>
               {recordings.length > 0 && !inspectUserId ? (
                 <Button asChild variant="outline" size="sm">
-                  <Link to="/recordings">{vi ? "Xem tất cả bản ghi" : "All recordings"}</Link>
+                  <Link to="/recordings">{tr("target.allRecordings")}</Link>
                 </Button>
               ) : null}
             </div>
@@ -661,7 +646,10 @@ function TargetDetailPage() {
                         />
                       </div>
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/80 to-transparent" />
-                      <span className="absolute bottom-2 right-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                      <span
+                        dir="ltr"
+                        className="absolute bottom-2 end-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+                      >
                         {fmtDuration(r.duration_seconds)}
                       </span>
                     </div>

@@ -9,7 +9,7 @@ import type {
 import { Checkbox } from "@/components/ui/checkbox";
 import { DeleteProgressBar } from "@/components/upload-progress";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
-import { type Lang, useLang, useT } from "@/lib/i18n";
+import { type I18nKey, type Lang, type TranslationParams, useLang, useT } from "@/lib/i18n";
 import {
   cancelPlaybackPrefetch,
   prefetchPlayback,
@@ -34,6 +34,7 @@ const RecordingsListRow = memo(function RecordingsListRow({
   isAdmin,
   gridClass,
   lang,
+  tr,
   unknownTargetLabel,
   deferRender = false,
 }: {
@@ -44,10 +45,10 @@ const RecordingsListRow = memo(function RecordingsListRow({
   isAdmin: boolean;
   gridClass: string;
   lang: Lang;
+  tr: (key: I18nKey, params?: TranslationParams) => string;
   unknownTargetLabel: string;
   deferRender?: boolean;
 }) {
-  const vi = lang === "vi";
   const title = formatRecordingTitle({
     recording: row.recording,
     session: row.session,
@@ -66,7 +67,7 @@ const RecordingsListRow = memo(function RecordingsListRow({
         <Checkbox
           checked={isSelected}
           onCheckedChange={() => onToggle(row.recording.id)}
-          aria-label={vi ? `Chọn ${title}` : `Select ${title}`}
+          aria-label={tr("recordings.selectItemAria", { title })}
           className="touch-expand"
         />
         <Link
@@ -88,13 +89,13 @@ const RecordingsListRow = memo(function RecordingsListRow({
           </div>
         </Link>
         <div className={LIST_CELL}>
-          <span className={LIST_LABEL}>{vi ? "Thời lượng" : "Duration"}</span>
+          <span className={LIST_LABEL}>{tr("recordings.colDuration")}</span>
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
             {fmtDuration(row.recording.duration_seconds)}
           </span>
         </div>
         <div className={LIST_CELL}>
-          <span className={LIST_LABEL}>{vi ? "Dung lượng" : "Size"}</span>
+          <span className={LIST_LABEL}>{tr("recordings.colSize")}</span>
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
             {fmtBytes(row.recording.file_size_bytes)}
           </span>
@@ -106,7 +107,7 @@ const RecordingsListRow = memo(function RecordingsListRow({
           </div>
         ) : null}
         <div className={LIST_CELL}>
-          <span className={LIST_LABEL}>{vi ? "Thời gian" : "Created"}</span>
+          <span className={LIST_LABEL}>{tr("recordings.colCreated")}</span>
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
             {fmtAgo(row.recording.created_at)}
           </span>
@@ -132,7 +133,6 @@ export function RecordingsListTable({
 }) {
   const tr = useT();
   const lang = useLang();
-  const vi = lang === "vi";
   const gridClass = isAdmin ? ADMIN_LIST_GRID : USER_LIST_GRID;
   const unknownTargetLabel = tr("recordings.targetUnknown");
 
@@ -142,11 +142,11 @@ export function RecordingsListTable({
         className={cn(gridClass, "hidden border-b border-border px-5 py-2.5 data-label lg:grid")}
       >
         <span />
-        <span>{vi ? "Bản ghi" : "Recording"}</span>
-        <span>{vi ? "Thời lượng" : "Duration"}</span>
-        <span>{vi ? "Dung lượng" : "Size"}</span>
+        <span>{tr("recordings.colRecording")}</span>
+        <span>{tr("recordings.colDuration")}</span>
+        <span>{tr("recordings.colSize")}</span>
         {isAdmin ? <span>format</span> : null}
-        <span>{vi ? "Thời gian" : "Created"}</span>
+        <span>{tr("recordings.colCreated")}</span>
       </div>
       <div className="divide-y divide-border">
         {rows.map((row, idx) => (
@@ -159,6 +159,7 @@ export function RecordingsListTable({
             isAdmin={isAdmin}
             gridClass={gridClass}
             lang={lang}
+            tr={tr}
             unknownTargetLabel={unknownTargetLabel}
             deferRender={idx >= 8}
           />

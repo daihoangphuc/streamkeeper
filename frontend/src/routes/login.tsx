@@ -12,14 +12,14 @@ import {
   startBffGoogleLogin,
   useBffSession,
 } from "@/lib/bff-auth";
-import { useLang, useT } from "@/lib/i18n";
+import { type I18nKey, useLang, useT } from "@/lib/i18n";
 import { purgeGlobalQueryCache } from "@/lib/queries";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
-    meta: [{ title: "Đăng nhập — StreamKeeper" }, { name: "robots", content: "noindex" }],
+    meta: [{ title: "Sign in — StreamKeeper" }, { name: "robots", content: "noindex" }],
   }),
   component: Login,
 });
@@ -39,31 +39,24 @@ function sanitizeRedirect(raw: string | null, fallback = "/targets"): string {
   return trimmed;
 }
 
-function formatCallbackError(raw: string | null, vi: boolean): string | null {
+function formatCallbackError(raw: string | null, tr: (key: I18nKey) => string): string | null {
   if (!raw) return null;
   const code = raw.toLowerCase();
   if (code.includes("access_denied") || code.includes("cancelled")) {
-    return vi
-      ? "Bạn đã huỷ bước xác thực. Vui lòng thử đăng nhập lại."
-      : "Authentication was cancelled. Please try signing in again.";
+    return tr("page.login.callbackCancelled");
   }
   if (code.includes("unauthorized") || code.includes("forbidden")) {
-    return vi
-      ? "Tài khoản chưa được cấp quyền truy cập hệ thống."
-      : "Your account is not authorized to access this workspace.";
+    return tr("page.login.callbackUnauthorized");
   }
   if (code.includes("state") || code.includes("expired")) {
-    return vi
-      ? "Phiên xác thực đã hết hạn. Vui lòng thử lại."
-      : "The login session expired. Please try again.";
+    return tr("page.login.callbackExpired");
   }
-  return vi ? "Đăng nhập không thành công. Vui lòng thử lại." : "Sign-in failed. Please try again.";
+  return tr("page.login.callbackFailed");
 }
 
 function Login() {
   const tr = useT();
   const lang = useLang();
-  const vi = lang === "vi";
   const navigate = useNavigate();
   const bff = useBffSession();
   const { billingVisible } = useBillingVisibility();
@@ -80,7 +73,7 @@ function Login() {
   const isRegister = params.get("mode") === "register";
   const allowBreakGlassApiKey = params.get("apikey") === "1";
   const reason = params?.get("reason");
-  const callbackError = formatCallbackError(params?.get("error") ?? null, vi);
+  const callbackError = formatCallbackError(params?.get("error") ?? null, tr);
   const defaultRedirect = readUiBootHint()?.isAdmin ? "/dashboard" : "/targets";
   const redirect = sanitizeRedirect(params?.get("redirect") ?? null, defaultRedirect);
 
@@ -118,11 +111,7 @@ function Login() {
     const currentBff = bff.checked ? bff : await initBffSession();
     if (currentBff.enabled) {
       if (currentBff.turnstileSiteKey && !turnstileToken) {
-        setError(
-          vi
-            ? "Vui lòng hoàn thành bước xác minh bảo mật trước khi đăng nhập."
-            : "Please complete the security verification before signing in.",
-        );
+        setError(tr("page.login.turnstileRequired"));
         setSubmitting(false);
         return;
       }
@@ -146,11 +135,11 @@ function Login() {
     <div className="grid-lines min-app-frame relative flex w-full items-center justify-center overflow-y-auto bg-background px-4 py-10">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+        className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
       >
-        {vi ? "Bỏ qua tới nội dung chính" : "Skip to main content"}
+        {tr("shell.skipToContent")}
       </a>
-      <div className="absolute right-4 top-4 flex items-center gap-2">
+      <div className="absolute end-4 top-4 flex items-center gap-2">
         <LangToggle />
         <ThemeToggle />
       </div>
@@ -169,14 +158,10 @@ function Login() {
         <div className="panel space-y-5 p-6 sm:p-8">
           <div>
             <h1 className="text-xl font-bold tracking-tight">
-              {isRegister ? (vi ? "Tạo tài khoản" : "Create account") : tr("page.login.title")}
+              {isRegister ? tr("page.login.registerTitle") : tr("page.login.title")}
             </h1>
             <p className="mt-1 text-xs text-muted-foreground">
-              {isRegister
-                ? vi
-                  ? "Đăng nhập bằng Google để bắt đầu gói dùng thử 7 ngày miễn phí trên StreamKeeper ngay lập tức."
-                  : "Sign in with Google to start your 7-day free trial on StreamKeeper instantly."
-                : tr("page.login.subtitle")}
+              {isRegister ? tr("page.login.registerSubtitle") : tr("page.login.subtitle")}
             </p>
           </div>
 
@@ -220,7 +205,7 @@ function Login() {
                   d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.48-1.69 4.35-5.27 4.35-3.17 0-5.76-2.63-5.76-5.87s2.59-5.87 5.76-5.87c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.1 14.69 3.2 12.17 3.2 7.12 3.2 3.04 7.28 3.04 12.5s4.08 9.3 9.13 9.3c5.27 0 8.77-3.7 8.77-8.92 0-.6-.06-1.06-.15-1.78z"
                 />
               </svg>
-              {vi ? "Tiếp tục với Google" : "Continue with Google"}
+              {tr("page.login.continueGoogle")}
             </Button>
           ) : null}
 
@@ -229,7 +214,7 @@ function Login() {
               {showGoogleButton ? (
                 <div className="flex items-center justify-center gap-2 pt-1 data-label">
                   <span className="h-px flex-1 bg-border/60" />
-                  {vi ? "Đăng nhập bằng khóa truy cập" : "Sign in with access key"}
+                  {tr("page.login.accessKeyDivider")}
                   <span className="h-px flex-1 bg-border/60" />
                 </div>
               ) : null}
@@ -243,6 +228,7 @@ function Login() {
                   id="api-key"
                   name="apiKey"
                   type="password"
+                  dir="ltr"
                   autoComplete="current-password"
                   spellCheck={false}
                   aria-invalid={Boolean(error) || undefined}
@@ -296,27 +282,27 @@ function Login() {
             to="/"
             className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
           >
-            {vi ? "Trang chủ" : "Home"}
+            {tr("nav.home")}
           </Link>
           {billingVisible ? (
             <Link
               to="/pricing"
               className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
             >
-              {vi ? "Bảng giá" : "Pricing"}
+              {tr("nav.pricing")}
             </Link>
           ) : null}
           <Link
             to="/privacy"
             className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
           >
-            {vi ? "Bảo mật" : "Privacy"}
+            {tr("nav.privacy")}
           </Link>
           <Link
             to="/terms"
             className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
           >
-            {vi ? "Điều khoản" : "Terms"}
+            {tr("nav.terms")}
           </Link>
         </div>
       </main>

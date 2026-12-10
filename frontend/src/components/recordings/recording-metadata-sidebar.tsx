@@ -21,7 +21,7 @@ export function RecordingMetadataSidebar({
   displayDurationSeconds: number | null | undefined;
   session: SessionOut | null;
 }) {
-  const vi = useLang() !== "en";
+  const vi = useLang() === "vi";
 
   return (
     <div className="space-y-6">

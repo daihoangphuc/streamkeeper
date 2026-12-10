@@ -5,7 +5,7 @@ import { LangToggle, ThemeToggle } from "@/components/shell-controls";
 import { Button } from "@/components/ui/button";
 import { stripTrailingSlashes } from "@/lib/api-client";
 import { useBffSelector } from "@/lib/bff-auth";
-import { useLang } from "@/lib/i18n";
+import { type I18nKey, type TranslationParams, useT } from "@/lib/i18n";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
@@ -23,21 +23,19 @@ function formatPlanLabel(
     isPlanExpired: boolean;
     isTrial: boolean;
     trialDaysRemaining: number | null;
-    vi: boolean;
+    tr: (key: I18nKey, params?: TranslationParams) => string;
   },
 ): string {
   if (tier === "studio") return "Studio";
   if (tier === "pro") return "Pro";
   if (tier === "unlimited") return "Unlimited";
   if (tier === "expired" || options.isPlanExpired) {
-    return options.vi ? "Hết hạn" : "Expired";
+    return options.tr("shell.planExpiredShort");
   }
   if (options.isTrial && options.trialDaysRemaining !== null && options.trialDaysRemaining > 0) {
-    return options.vi
-      ? `Dùng thử · ${options.trialDaysRemaining} ngày`
-      : `Trial · ${options.trialDaysRemaining}d`;
+    return options.tr("shell.planTrialDays", { days: options.trialDaysRemaining });
   }
-  return options.vi ? "Dùng thử 7 ngày" : "7-day Trial";
+  return options.tr("shell.planTrial7d");
 }
 
 interface PublicPageShellProps {
@@ -51,8 +49,7 @@ function PublicPageShellInner({
   maxWidthClass = "max-w-7xl",
   workspace = false,
 }: PublicPageShellProps) {
-  const lang = useLang();
-  const vi = lang === "vi";
+  const tr = useT();
   const rawPathname = useRouterState({ select: (s) => s.location.pathname });
   const pathname = stripTrailingSlashes(rawPathname) || "/";
   const isAuthenticated = usePublicAuthState();
@@ -89,21 +86,21 @@ function PublicPageShellInner({
   const navLinks: ReadonlyArray<{ to: string; label: string; matchPrefix: boolean }> =
     showUserWorkspaceNav
       ? [
-          { to: "/", label: vi ? "Trang chủ" : "Home", matchPrefix: false },
-          { to: "/discovery", label: vi ? "Khám phá" : "Discovery", matchPrefix: true },
-          { to: "/targets", label: vi ? "Kênh theo dõi" : "Channels", matchPrefix: true },
-          { to: "/recordings", label: vi ? "Bản ghi" : "Recordings", matchPrefix: true },
+          { to: "/", label: tr("nav.home"), matchPrefix: false },
+          { to: "/discovery", label: tr("nav.discovery"), matchPrefix: true },
+          { to: "/targets", label: tr("nav.channels"), matchPrefix: true },
+          { to: "/recordings", label: tr("nav.recordings"), matchPrefix: true },
           ...(billingVisible
-            ? [{ to: "/pricing", label: vi ? "Bảng giá" : "Pricing", matchPrefix: false }]
+            ? [{ to: "/pricing", label: tr("nav.pricing"), matchPrefix: false }]
             : []),
         ]
       : [
-          { to: "/", label: vi ? "Trang chủ" : "Home", matchPrefix: false },
+          { to: "/", label: tr("nav.home"), matchPrefix: false },
           ...(billingVisible
-            ? [{ to: "/pricing", label: vi ? "Bảng giá" : "Pricing", matchPrefix: false }]
+            ? [{ to: "/pricing", label: tr("nav.pricing"), matchPrefix: false }]
             : []),
-          { to: "/privacy", label: vi ? "Bảo mật" : "Privacy", matchPrefix: false },
-          { to: "/terms", label: vi ? "Điều khoản" : "Terms", matchPrefix: false },
+          { to: "/privacy", label: tr("nav.privacy"), matchPrefix: false },
+          { to: "/terms", label: tr("nav.terms"), matchPrefix: false },
         ];
 
   const isActiveLink = (item: { to: string; matchPrefix: boolean }) =>
@@ -116,9 +113,9 @@ function PublicPageShellInner({
       <div className="min-app-frame relative flex w-full flex-col overflow-x-clip bg-background text-foreground">
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+          className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
         >
-          {vi ? "Bỏ qua tới nội dung chính" : "Skip to main content"}
+          {tr("shell.skipToContent")}
         </a>
         <header className="sticky top-0 z-30 border-b border-border bg-background/95 md:bg-background/85 md:backdrop-blur">
           <div
@@ -144,7 +141,7 @@ function PublicPageShellInner({
               </Link>
 
               <nav
-                aria-label={vi ? "Chính" : "Primary"}
+                aria-label={tr("shell.primaryNav")}
                 className="hidden items-center gap-1 lg:flex"
               >
                 {navLinks.map((item) => {
@@ -173,7 +170,7 @@ function PublicPageShellInner({
                 billingVisible ? (
                   <Link
                     to="/pricing"
-                    title={vi ? "Xem gói dịch vụ" : "View plan & quota"}
+                    title={tr("shell.viewPlanQuota")}
                     className={cn(
                       "hidden items-center rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors md:inline-flex",
                       isPlanExpired || planTier === "expired"
@@ -187,7 +184,7 @@ function PublicPageShellInner({
                       isPlanExpired,
                       isTrial,
                       trialDaysRemaining,
-                      vi,
+                      tr,
                     })}
                   </Link>
                 ) : (
@@ -205,7 +202,7 @@ function PublicPageShellInner({
                       isPlanExpired,
                       isTrial,
                       trialDaysRemaining,
-                      vi,
+                      tr,
                     })}
                   </span>
                 )
@@ -214,12 +211,12 @@ function PublicPageShellInner({
               <ThemeToggle />
               {!effectiveAuthed ? (
                 <>
-                  <Button asChild variant="outline" size="sm" className="ml-1 px-2.5 sm:px-3">
-                    <Link to="/login">{vi ? "Đăng nhập" : "Sign in"}</Link>
+                  <Button asChild variant="outline" size="sm" className="ms-1 px-2.5 sm:px-3">
+                    <Link to="/login">{tr("nav.signIn")}</Link>
                   </Button>
                   <Button asChild size="sm" className="px-2.5 sm:px-3">
                     <Link to="/login" search={{ mode: "register" } as never}>
-                      {vi ? "Đăng ký" : "Sign up"}
+                      {tr("nav.signUp")}
                     </Link>
                   </Button>
                 </>
@@ -229,9 +226,9 @@ function PublicPageShellInner({
                     asChild
                     variant="outline"
                     size="sm"
-                    className="ml-1 hidden sm:inline-flex"
+                    className="ms-1 hidden sm:inline-flex"
                   >
-                    <Link to="/dashboard">{vi ? "Bảng điều khiển" : "Console"}</Link>
+                    <Link to="/dashboard">{tr("nav.console")}</Link>
                   </Button>
                   <Suspense fallback={null}>
                     <UserAccountMenu />
@@ -248,7 +245,7 @@ function PublicPageShellInner({
           {/* Mobile & tablet sub-navigation bar */}
           <div className="border-t border-border bg-surface/60 lg:hidden">
             <nav
-              aria-label={vi ? "Di động" : "Mobile"}
+              aria-label={tr("shell.mobileNav")}
               className="scroll-x mx-auto flex items-center gap-1 px-4 py-1.5 sm:px-6"
             >
               {navLinks.map((item) => {
@@ -286,20 +283,14 @@ function PublicPageShellInner({
             >
               <span>
                 {!billingVisible
-                  ? vi
-                    ? "Thời gian trải nghiệm miễn phí 7 ngày của bạn đã hết hạn — các kênh theo dõi tự động đã tạm dừng để tối ưu tài nguyên. Bạn vẫn xem lại được toàn bộ bản ghi cũ; liên hệ quản trị viên nếu cần gia hạn."
-                    : "Your 7-day free trial has ended — automated channel recording is paused to conserve capacity. Existing recordings remain viewable online; contact the administrator if you need an extension."
+                  ? tr("shell.expiredBannerNoBilling")
                   : configuredPlanTier === "free"
-                    ? vi
-                      ? "Gói dùng thử 7 ngày của bạn đã hết hạn — các kênh theo dõi tự động đã tạm dừng. Bạn vẫn xem lại được bản ghi cũ; nâng cấp Pro hoặc Studio để tiếp tục ghi hình."
-                      : "Your 7-day free trial has expired — automated channel recording is paused. Existing recordings remain viewable; upgrade to Pro or Studio to resume recording."
-                    : vi
-                      ? "Gói đăng ký của bạn đã hết hạn — các kênh theo dõi tự động đã tạm dừng. Gia hạn Pro hoặc Studio để tiếp tục ghi hình."
-                      : "Your subscription has expired — automated channel recording is paused. Renew Pro or Studio to resume recording."}
+                    ? tr("shell.expiredBannerFree")
+                    : tr("shell.expiredBannerPaid")}
               </span>
               {billingVisible ? (
                 <Button asChild size="sm" className="h-7 shrink-0 px-3 text-xs">
-                  <Link to="/pricing">{vi ? "Nâng cấp ngay" : "Upgrade now"}</Link>
+                  <Link to="/pricing">{tr("shell.upgradeNow")}</Link>
                 </Button>
               ) : null}
             </div>
@@ -314,23 +305,17 @@ function PublicPageShellInner({
             >
               <span>
                 {billingVisible
-                  ? vi
-                    ? `Bạn đang dùng thử miễn phí 7 ngày (còn ${trialDaysRemaining} ngày). Nâng cấp Pro hoặc Studio để tiếp tục ghi hình không gián đoạn và tải file MP4.`
-                    : `You are on a 7-day free trial (${trialDaysRemaining} ${trialDaysRemaining === 1 ? "day" : "days"} left). Upgrade to Pro or Studio for uninterrupted recording and MP4 downloads.`
-                  : vi
-                    ? canExportMp4
-                      ? `Bạn đang trong thời gian trải nghiệm miễn phí 7 ngày (còn ${trialDaysRemaining} ngày) — theo dõi tối đa 2 kênh và xuất tải file MP4.`
-                      : `Bạn đang trong thời gian trải nghiệm miễn phí 7 ngày (còn ${trialDaysRemaining} ngày) — theo dõi tối đa 2 kênh và xem lại trực tuyến.`
-                    : canExportMp4
-                      ? `You are in your 7-day free trial (${trialDaysRemaining} ${trialDaysRemaining === 1 ? "day" : "days"} left) — monitor up to 2 channels with MP4 export included.`
-                      : `You are in your 7-day free trial (${trialDaysRemaining} ${trialDaysRemaining === 1 ? "day" : "days"} left) — monitor up to 2 channels with online playback.`}
+                  ? tr("shell.trialBannerBilling", { days: trialDaysRemaining })
+                  : canExportMp4
+                    ? tr("shell.trialBannerNoBillingExport", { days: trialDaysRemaining })
+                    : tr("shell.trialBannerNoBillingView", { days: trialDaysRemaining })}
               </span>
               {billingVisible ? (
                 <Link
                   to="/pricing"
                   className="shrink-0 font-semibold text-primary underline underline-offset-2 hover:opacity-80"
                 >
-                  {vi ? "Xem bảng giá →" : "View pricing →"}
+                  {tr("shell.viewPricingArrow")}
                 </Link>
               ) : null}
             </div>
@@ -371,18 +356,14 @@ function PublicPageShellInner({
                 decoding="async"
                 className="h-7 w-28"
               />
-              <span>
-                {vi
-                  ? "Hệ thống ghi hình và lưu trữ livestream tự động"
-                  : "Automated livestream archiving platform"}
-              </span>
+              <span>{tr("shell.footerTagline")}</span>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <Link
                 to="/"
                 className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
               >
-                {vi ? "Trang chủ" : "Home"}
+                {tr("nav.home")}
               </Link>
               {showUserWorkspaceNav ? (
                 <>
@@ -390,19 +371,19 @@ function PublicPageShellInner({
                     to="/discovery"
                     className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
                   >
-                    {vi ? "Khám phá" : "Discovery"}
+                    {tr("nav.discovery")}
                   </Link>
                   <Link
                     to="/targets"
                     className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
                   >
-                    {vi ? "Kênh theo dõi" : "Channels"}
+                    {tr("nav.channels")}
                   </Link>
                   <Link
                     to="/recordings"
                     className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
                   >
-                    {vi ? "Bản ghi" : "Recordings"}
+                    {tr("nav.recordings")}
                   </Link>
                 </>
               ) : null}
@@ -411,20 +392,20 @@ function PublicPageShellInner({
                   to="/pricing"
                   className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
                 >
-                  {vi ? "Bảng giá" : "Pricing"}
+                  {tr("nav.pricing")}
                 </Link>
               ) : null}
               <Link
                 to="/privacy"
                 className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
               >
-                {vi ? "Chính sách bảo mật" : "Privacy Policy"}
+                {tr("nav.privacyPolicy")}
               </Link>
               <Link
                 to="/terms"
                 className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
               >
-                {vi ? "Điều khoản dịch vụ" : "Terms of Service"}
+                {tr("nav.termsOfService")}
               </Link>
             </div>
           </div>

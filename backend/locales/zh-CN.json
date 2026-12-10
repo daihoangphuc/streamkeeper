@@ -1,0 +1,15 @@
+{
+  "app.tagline": "多平台直播自动录制服务",
+  "error.unauthorized": "API 密钥无效或缺失。",
+  "error.platform_not_found": "平台“{platform}”不可用。",
+  "error.target_not_found": "未找到关注的频道。",
+  "error.session_not_found": "未找到录制会话。",
+  "error.recording_not_found": "未找到录制文件。",
+  "error.thumbnail_not_found": "暂无缩略图。",
+  "error.webhook_not_found": "未找到 Webhook。",
+  "target.deleted": "已将频道从关注列表中移除。",
+  "target.stop_requested": "录制已停止。已录制的片段已保存，该频道已暂停监控。",
+  "status.recordings": "录制文件",
+  "error.target_username_required": "请输入用户名。",
+  "error.unsafe_webhook_url": "Webhook URL 无效或不安全。"
+}

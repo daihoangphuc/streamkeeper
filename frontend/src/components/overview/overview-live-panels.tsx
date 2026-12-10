@@ -12,7 +12,7 @@ import { useLang, useT } from "@/lib/i18n";
 
 function OverviewEventStreamPanel() {
   const tr = useT();
-  const vi = useLang() !== "en";
+  const vi = useLang() === "vi";
   const { events, paused, status, error, togglePaused, clear } = useLiveEvents();
 
   return (
@@ -135,7 +135,7 @@ export function OverviewLivePanels({
   targetById: Map<string, TargetOut>;
 }) {
   const tr = useT();
-  const vi = useLang() !== "en";
+  const vi = useLang() === "vi";
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

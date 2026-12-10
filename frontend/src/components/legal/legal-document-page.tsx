@@ -4,7 +4,7 @@ import { Suspense, lazy, type MouseEvent, useEffect, useMemo, useRef, useState }
 
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
-import { useLang } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { cn } from "@/lib/utils";
 
@@ -23,8 +23,8 @@ export interface LegalSection {
   icon: LucideIcon;
   shortTitle: string;
   title: string;
-  paragraphs: string[];
-  bullets?: string[];
+  paragraphs: readonly string[];
+  bullets?: readonly string[];
 }
 
 export interface LegalDocumentPageProps {
@@ -54,8 +54,7 @@ export function LegalDocumentPage({
   relatedTitle,
   relatedDesc,
 }: LegalDocumentPageProps) {
-  const lang = useLang();
-  const vi = lang === "vi";
+  const tr = useT();
   const { billingVisible } = useBillingVisibility();
 
   const outlineRef = useRef<HTMLElement | null>(null);
@@ -90,20 +89,9 @@ export function LegalDocumentPage({
   const totalNumber = formatIndex(Math.max(0, sections.length - 1));
 
   const siblingTo = docId === "privacy" ? "/terms" : "/privacy";
-  const siblingLabel =
-    docId === "privacy"
-      ? vi
-        ? "Điều khoản dịch vụ"
-        : "Terms of Service"
-      : vi
-        ? "Chính sách bảo mật"
-        : "Privacy Policy";
-  const siblingShortLabel =
-    docId === "privacy" ? (vi ? "Điều khoản" : "Terms") : vi ? "Bảo mật" : "Privacy";
+  const siblingLabel = docId === "privacy" ? tr("nav.termsOfService") : tr("nav.privacyPolicy");
+  const siblingShortLabel = docId === "privacy" ? tr("nav.terms") : tr("nav.privacy");
 
-  // Keep the highlighted TOC link visible inside the desktop sidebar rail
-  // without calling scrollIntoView (which can interrupt outer window scrolling)
-  // or forcing a synchronous layout reflow during initial mount commit.
   useEffect(() => {
     const nav = desktopNavRef.current;
     if (!nav || activeId === sections[0]?.id) return;
@@ -158,7 +146,7 @@ export function LegalDocumentPage({
       await navigator.clipboard.writeText(url);
       setCopiedId(id);
       void import("sonner").then(({ toast }) => {
-        toast.success(vi ? "Đã sao chép liên kết mục" : "Section link copied");
+        toast.success(tr("legal.linkCopied"));
       });
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -168,7 +156,7 @@ export function LegalDocumentPage({
       }, 1800);
     } catch {
       void import("sonner").then(({ toast }) => {
-        toast.error(vi ? "Không thể sao chép liên kết" : "Failed to copy link");
+        toast.error(tr("legal.copyFailed"));
       });
     }
   }
@@ -181,7 +169,7 @@ export function LegalDocumentPage({
           <div className="space-y-3">
             {/* Quick sibling legal document switcher */}
             <nav
-              aria-label={vi ? "Tài liệu pháp lý" : "Legal documents"}
+              aria-label={tr("legal.documentsNav")}
               className="inline-flex w-fit flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1 print:hidden"
             >
               <Link
@@ -194,7 +182,7 @@ export function LegalDocumentPage({
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {vi ? "Chính sách Bảo mật" : "Privacy Policy"}
+                {tr("nav.privacyPolicy")}
               </Link>
               <Link
                 to="/terms"
@@ -206,7 +194,7 @@ export function LegalDocumentPage({
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {vi ? "Điều khoản Dịch vụ" : "Terms of Service"}
+                {tr("nav.termsOfService")}
               </Link>
             </nav>
 
@@ -242,15 +230,15 @@ export function LegalDocumentPage({
         {/* Mobile / Tablet inline quick outline */}
         <section
           ref={outlineRef}
-          aria-label={vi ? "Mục lục nhanh" : "Quick outline"}
+          aria-label={tr("legal.quickOutline")}
           className="panel p-4 lg:hidden print:hidden"
         >
           <div>
-            <span className="data-label">{vi ? "Mục lục nhanh" : "Quick outline"}</span>
+            <span className="data-label">{tr("legal.quickOutline")}</span>
           </div>
 
           <nav
-            aria-label={vi ? "Điều hướng mục tài liệu" : "Document section links"}
+            aria-label={tr("legal.sectionLinksAria")}
             className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2"
           >
             {sections.map((sec, idx) => {
@@ -290,7 +278,7 @@ export function LegalDocumentPage({
           <aside className="hidden lg:sticky lg:top-24 lg:block print:hidden">
             <div className="panel flex max-h-[calc(100dvh-7.5rem)] flex-col overflow-hidden">
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
-                <span className="data-label">{vi ? "Mục lục" : "Contents"}</span>
+                <span className="data-label">{tr("legal.contents")}</span>
                 <span className="font-mono text-[11px] font-semibold tabular-nums text-foreground">
                   {activeNumber} / {totalNumber}
                 </span>
@@ -300,17 +288,17 @@ export function LegalDocumentPage({
               <div className="h-0.5 w-full shrink-0 bg-border/60" aria-hidden="true">
                 <div
                   ref={desktopProgressRef}
-                  className="h-full w-full origin-left bg-primary will-change-transform"
+                  className="h-full w-full origin-left bg-primary will-change-transform rtl:origin-right"
                   style={{ transform: "scaleX(0)" }}
                 />
               </div>
 
               <nav
                 ref={desktopNavRef}
-                aria-label={vi ? "Mục lục tài liệu" : "Document contents"}
+                aria-label={tr("legal.contentsNavAria")}
                 className="flex-1 overflow-y-auto px-3 py-3"
               >
-                <ol className="relative ml-1.5 space-y-0.5 border-l border-border">
+                <ol className="relative ms-1.5 space-y-0.5 border-s border-border">
                   {sections.map((sec, idx) => {
                     const isActive = activeId === sec.id;
                     const num = formatIndex(idx);
@@ -323,7 +311,7 @@ export function LegalDocumentPage({
                           aria-current={isActive ? "location" : undefined}
                           onClick={(e) => handleAnchorClick(e, sec.id)}
                           className={cn(
-                            "relative flex items-start gap-2.5 rounded-r-md py-2 pl-3.5 pr-2.5 text-xs transition-colors",
+                            "relative flex items-start gap-2.5 rounded-e-md py-2 ps-3.5 pe-2.5 text-xs transition-colors",
                             isActive
                               ? "bg-muted font-semibold text-foreground"
                               : "font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -332,7 +320,7 @@ export function LegalDocumentPage({
                           <span
                             aria-hidden="true"
                             className={cn(
-                              "absolute inset-y-1.5 -left-px w-0.5 rounded-full bg-primary transition-opacity",
+                              "absolute inset-y-1.5 -start-px w-0.5 rounded-full bg-primary transition-opacity",
                               isActive ? "opacity-100" : "opacity-0",
                             )}
                           />
@@ -362,7 +350,7 @@ export function LegalDocumentPage({
                   )}
                 >
                   <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{vi ? "Về đầu trang" : "Back to top"}</span>
+                  <span>{tr("legal.backToTop")}</span>
                 </button>
 
                 <Link
@@ -398,7 +386,7 @@ export function LegalDocumentPage({
                     <span
                       aria-hidden="true"
                       className={cn(
-                        "absolute inset-y-5 left-0 w-0.5 rounded-r-full bg-primary transition-opacity",
+                        "absolute inset-y-5 start-0 w-0.5 rounded-e-full bg-primary transition-opacity",
                         isActive ? "opacity-100" : "opacity-0",
                       )}
                     />
@@ -435,12 +423,8 @@ export function LegalDocumentPage({
                       <button
                         type="button"
                         onClick={() => void handleCopySectionLink(sec.id)}
-                        aria-label={
-                          vi
-                            ? `Sao chép liên kết tới mục ${sec.title}`
-                            : `Copy link to ${sec.title}`
-                        }
-                        title={vi ? "Sao chép liên kết mục" : "Copy section link"}
+                        aria-label={tr("legal.copySectionLinkAria", { title: sec.title })}
+                        title={tr("legal.copySectionLink")}
                         className="touch-44 grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground print:hidden"
                       >
                         {isCopied ? (
@@ -451,12 +435,12 @@ export function LegalDocumentPage({
                       </button>
                     </div>
 
-                    <div className="mt-4 max-w-[68ch] space-y-3 text-sm leading-relaxed text-muted-foreground sm:pl-11">
+                    <div className="mt-4 max-w-[68ch] space-y-3 text-sm leading-relaxed text-muted-foreground sm:ps-11">
                       {sec.paragraphs.map((paragraph) => (
                         <p key={paragraph}>{paragraph}</p>
                       ))}
                       {sec.bullets ? (
-                        <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-muted-foreground">
+                        <ul className="list-disc space-y-2 ps-5 text-sm leading-relaxed text-muted-foreground">
                           {sec.bullets.map((bullet) => (
                             <li key={bullet}>{bullet}</li>
                           ))}
@@ -477,14 +461,14 @@ export function LegalDocumentPage({
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" variant="ghost" size="sm" onClick={scrollToTop}>
                   <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{vi ? "Về đầu trang" : "Back to top"}</span>
+                  <span>{tr("legal.backToTop")}</span>
                 </Button>
                 <Button asChild variant="outline" size="sm">
                   <Link to={siblingTo}>{siblingLabel}</Link>
                 </Button>
                 {billingVisible ? (
                   <Button asChild size="sm">
-                    <Link to="/pricing">{vi ? "Xem bảng giá" : "View pricing"}</Link>
+                    <Link to="/pricing">{tr("legal.viewPricing")}</Link>
                   </Button>
                 ) : null}
               </div>
@@ -511,8 +495,8 @@ export function LegalDocumentPage({
               setSheetMounted(true);
               setSheetOpen(true);
             }}
-            aria-label={vi ? "Mở mục lục tài liệu" : "Open document contents"}
-            className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted"
+            aria-label={tr("legal.openContents")}
+            className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-start transition-colors hover:bg-muted"
           >
             <List className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
             <span className="shrink-0 rounded-sm bg-primary/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-primary">
@@ -530,8 +514,8 @@ export function LegalDocumentPage({
             type="button"
             tabIndex={showFloatingDock ? undefined : -1}
             onClick={scrollToTop}
-            aria-label={vi ? "Về đầu trang" : "Back to top"}
-            title={vi ? "Về đầu trang" : "Back to top"}
+            aria-label={tr("legal.backToTop")}
+            title={tr("legal.backToTop")}
             className="grid h-10 w-10 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <ArrowUp className="h-4 w-4" aria-hidden="true" />
@@ -544,7 +528,7 @@ export function LegalDocumentPage({
           >
             <div
               ref={mobileProgressRef}
-              className="h-full w-full origin-left bg-primary will-change-transform"
+              className="h-full w-full origin-left bg-primary will-change-transform rtl:origin-right"
               style={{ transform: "scaleX(0)" }}
             />
           </div>
@@ -558,7 +542,6 @@ export function LegalDocumentPage({
             open={sheetOpen}
             onOpenChange={setSheetOpen}
             title={title}
-            vi={vi}
             sections={sections}
             activeId={activeId}
             siblingTo={siblingTo}

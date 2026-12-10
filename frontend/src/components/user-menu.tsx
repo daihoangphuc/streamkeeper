@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { purgeGlobalQueryCache } from "@/lib/query-client";
 import { Button } from "@/components/ui/button";
-import { useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { setApiKeyCredential } from "@/lib/auth-token";
 import { logoutBff, useBffSession } from "@/lib/bff-auth";
 import { usePwaInstall } from "@/lib/pwa-install";
@@ -41,7 +41,6 @@ function useLogoutAction() {
   const bff = useBffSession();
 
   return () => {
-    // Xóa cả API key trong localStorage (chế độ 1 user) lẫn cookie/token.
     setApiKeyCredential(null);
     purgeGlobalQueryCache();
     if (bff.enabled) {
@@ -142,7 +141,6 @@ function AccountAvatar({
 
 /** Avatar + dropdown menu hiển thị thông tin tài khoản, gói hiện tại và nút đăng xuất ở góc phải header. */
 export function UserAccountMenu({ className }: { className?: string }) {
-  const vi = useLang() === "vi";
   const tr = useT();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const {
@@ -218,55 +216,49 @@ export function UserAccountMenu({ className }: { className?: string }) {
     };
   }, [open]);
 
-  const displayName = name || (email ? email.split("@")[0] : vi ? "Tài khoản" : "Account");
+  const displayName = name || (email ? email.split("@")[0] : tr("userMenu.account"));
   const planLabel = isAdmin
     ? "Admin · Unlimited"
     : isPlanExpired || planTier === "expired"
-      ? vi
-        ? "Gói đã hết hạn"
-        : "Plan expired"
+      ? tr("userMenu.planExpired")
       : isTrial
-        ? vi
-          ? trialDaysRemaining
-            ? `Dùng thử · còn ${trialDaysRemaining} ngày`
-            : "Dùng thử 7 ngày"
-          : trialDaysRemaining
-            ? `Trial · ${trialDaysRemaining}d left`
-            : "7-day Trial"
-        : `${vi ? "Gói" : "Plan"} ${formatMenuPlan(planTier)}`;
+        ? trialDaysRemaining
+          ? tr("userMenu.trialDaysLeft", { days: trialDaysRemaining })
+          : tr("shell.planTrial7d")
+        : tr("shell.planLabel", { plan: formatMenuPlan(planTier) });
   const menuItems = isAdmin
     ? [
         {
           to: "/dashboard",
           icon: Activity,
-          label: vi ? "Bảng điều khiển" : "Console",
+          label: tr("nav.console"),
           badge: null,
         },
         {
           to: "/users",
           icon: Users,
-          label: vi ? "Quản lý người dùng" : "Manage users",
+          label: tr("userMenu.manageUsers"),
           badge: null,
         },
         {
           to: "/settings",
           icon: Settings,
-          label: vi ? "Cài đặt hệ thống" : "System settings",
+          label: tr("userMenu.systemSettings"),
           badge: null,
         },
-        { to: "/", icon: Home, label: vi ? "Trang chủ" : "Home", badge: null },
+        { to: "/", icon: Home, label: tr("nav.home"), badge: null },
       ]
     : [
         {
           to: "/targets",
           icon: Radio,
-          label: vi ? "Kênh theo dõi" : "Monitored channels",
+          label: tr("userMenu.monitoredChannels"),
           badge: null,
         },
         {
           to: "/recordings",
           icon: Film,
-          label: vi ? "Bản ghi của tôi" : "My recordings",
+          label: tr("userMenu.myRecordings"),
           badge: null,
         },
         ...(billingVisible
@@ -276,17 +268,11 @@ export function UserAccountMenu({ className }: { className?: string }) {
                 icon: Crown,
                 label:
                   (planTier === "pro" || planTier === "studio") && !isPlanExpired
-                    ? vi
-                      ? "Quản lý gói & Hóa đơn"
-                      : "Plan & Billing"
-                    : vi
-                      ? "Bảng giá & Nâng cấp"
-                      : "Pricing & Upgrade",
+                    ? tr("userMenu.planAndBilling")
+                    : tr("userMenu.pricingAndUpgrade"),
                 badge:
                   planTier === "free" || planTier === "expired" || isPlanExpired
-                    ? vi
-                      ? "Nâng cấp"
-                      : "Upgrade"
+                    ? tr("userMenu.upgradeBadge")
                     : planTier === "studio"
                       ? "STUDIO"
                       : planTier === "pro"
@@ -306,8 +292,8 @@ export function UserAccountMenu({ className }: { className?: string }) {
         aria-expanded={open}
         aria-label={
           email
-            ? `${displayName} — ${vi ? "Tài khoản" : "Account"} (${email})`
-            : `${displayName} — ${vi ? "Tài khoản" : "Account"}`
+            ? `${displayName} — ${tr("userMenu.account")} (${email})`
+            : `${displayName} — ${tr("userMenu.account")}`
         }
         title={email || displayName}
         onClick={() => setOpen((prev) => !prev)}
@@ -320,7 +306,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
             });
           }
         }}
-        className="touch-44 inline-flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full border border-border bg-surface px-0 text-sm transition-colors hover:border-primary/40 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-auto sm:justify-start sm:pl-1 sm:pr-2.5"
+        className="touch-44 inline-flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full border border-border bg-surface px-0 text-sm transition-colors hover:border-primary/40 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-auto sm:justify-start sm:ps-1 sm:pe-2.5"
       >
         <AccountAvatar
           name={name}
@@ -346,8 +332,8 @@ export function UserAccountMenu({ className }: { className?: string }) {
         <div
           ref={menuRef}
           role="menu"
-          aria-label={vi ? "Menu tài khoản" : "Account menu"}
-          className="sk-fade-in absolute right-0 top-[calc(100%+0.5rem)] z-50 w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+          aria-label={tr("userMenu.menuLabel")}
+          className="sk-fade-in absolute end-0 top-[calc(100%+0.5rem)] z-50 w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
         >
           <div className="px-3 py-2.5">
             <div className="flex items-center gap-2.5">
@@ -363,7 +349,8 @@ export function UserAccountMenu({ className }: { className?: string }) {
                 <div className="truncate text-sm font-semibold text-foreground">{displayName}</div>
                 {email ? (
                   <div
-                    className="truncate font-mono text-[11px] text-muted-foreground"
+                    dir="ltr"
+                    className="truncate text-start font-mono text-[11px] text-muted-foreground"
                     title={email}
                   >
                     {email}
@@ -375,7 +362,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
             <div className="mt-2.5 flex items-center justify-between gap-2 rounded-md border border-border/70 bg-surface-2/60 px-2.5 py-1.5 text-xs">
               <span className="font-medium text-foreground">{planLabel}</span>
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                {targetsUsed} / {isUnlimited ? "∞" : maxTargets} {vi ? "kênh" : "channels"}
+                {targetsUsed} / {isUnlimited ? "∞" : maxTargets} {tr("userMenu.channelsUnit")}
               </span>
             </div>
           </div>
@@ -416,18 +403,10 @@ export function UserAccountMenu({ className }: { className?: string }) {
                 if (installing) return;
                 void installPwa();
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:opacity-60"
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:opacity-60"
             >
               <Download className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span>
-                {installing
-                  ? vi
-                    ? "Đang mở cài đặt…"
-                    : "Installing…"
-                  : vi
-                    ? "Cài đặt ứng dụng"
-                    : "Install app"}
-              </span>
+              <span>{installing ? tr("userMenu.installingApp") : tr("userMenu.installApp")}</span>
             </button>
           ) : null}
 
@@ -438,7 +417,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
               setOpen(false);
               setConfirmingLogout(true);
             }}
-            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{tr("shell.logout")}</span>

@@ -1,0 +1,15 @@
+{
+  "app.tagline": "マルチプラットフォーム対応ライブ配信自動録画サービス",
+  "error.unauthorized": "APIキーが無効または不足しています。",
+  "error.platform_not_found": "プラットフォーム「{platform}」は利用できません。",
+  "error.target_not_found": "チャンネルが見つかりません。",
+  "error.session_not_found": "録画セッションが見つかりません。",
+  "error.recording_not_found": "録画が見つかりません。",
+  "error.thumbnail_not_found": "サムネイルは利用できません。",
+  "error.webhook_not_found": "Webhookが見つかりません。",
+  "target.deleted": "チャンネルを監視リストから削除しました。",
+  "target.stop_requested": "録画を停止しました。ここまでの映像は保存され、チャンネルは一時停止されました。",
+  "status.recordings": "録画",
+  "error.target_username_required": "ユーザー名を入力してください。",
+  "error.unsafe_webhook_url": "無効または安全でないWebhook URLです。"
+}

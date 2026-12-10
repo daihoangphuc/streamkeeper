@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { fmtBytes, fmtDuration } from "@/lib/format";
-import { useLang } from "@/lib/i18n";
+import { type Lang, useLang } from "@/lib/i18n";
 import type { ArchiveDayOut } from "@/lib/api-types";
 import { TrendStat } from "./kpi";
 
@@ -34,8 +34,8 @@ export function buildDayBuckets(raw: ArchiveDayOut[]): DayBucket[] {
   });
 }
 
-export function TrendLegend({ lang = "vi" }: { lang?: "vi" | "en" }) {
-  const vi = lang !== "en";
+export function TrendLegend({ lang = "en" }: { lang?: Lang }) {
+  const vi = lang === "vi";
   return (
     <div className="flex items-center gap-3 data-label">
       <span className="flex items-center gap-1.5">
@@ -58,7 +58,7 @@ type TooltipState = {
 
 export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
   const lang = useLang();
-  const vi = lang !== "en";
+  const vi = lang === "vi";
   const [tooltip, setTooltip] = useState<TooltipState>(null);
 
   // Overview re-renders on every SSE frame. All chart derivations are pure and

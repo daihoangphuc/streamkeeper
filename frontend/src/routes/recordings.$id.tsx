@@ -227,11 +227,7 @@ function RecordingDetail() {
     try {
       await recordingsRepository.remove(recording.id);
       toast.success(
-        isAdmin
-          ? "Đã nhận yêu cầu xoá (202 accepted)"
-          : vi
-            ? "Đã xoá bản ghi"
-            : "Recording deleted",
+        isAdmin ? "Đã nhận yêu cầu xoá (202 accepted)" : tr("recording.deletedToast"),
         isAdmin
           ? { description: "Backend xử lý bất đồng bộ; trạng thái sẽ chuyển sang deleting." }
           : undefined,
@@ -259,37 +255,26 @@ function RecordingDetail() {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    toast.success(vi ? "File MP4 đã sẵn sàng" : "MP4 file is ready", {
-      description: vi ? "Trình duyệt đang tải file về." : "Your browser download has started.",
+    toast.success(tr("recording.mp4ReadyToast"), {
+      description: tr("recording.mp4ReadyDesc"),
     });
   }
 
   function showExportUpgradeToast() {
     if (!billingVisible) {
       toast.info(
-        isPlanExpired
-          ? vi
-            ? "Thời gian dùng thử 7 ngày đã hết hạn — tính năng xuất/tải MP4 đã tạm ngưng. Bạn vẫn có thể xem lại video trực tuyến."
-            : "Your 7-day free trial has expired — MP4 export is paused. You can still watch recordings online."
-          : vi
-            ? "Tính năng Xuất/Tải MP4 hiện đang tạm khóa cho tài khoản của bạn."
-            : "MP4 export is currently unavailable for your account.",
+        isPlanExpired ? tr("recording.exportTrialExpiredToast") : tr("recording.exportLockedToast"),
       );
       return;
     }
-    toast.info(
-      vi
-        ? "Tính năng Xuất MP4 dành cho gói Pro trở lên (10 kênh + Tải MP4 không giới hạn)."
-        : "MP4 export requires a Pro plan or higher.",
-      {
-        action: {
-          label: vi ? "Xem bảng giá" : "View pricing",
-          onClick: () => {
-            void navigate({ to: "/pricing" });
-          },
+    toast.info(tr("recording.exportProRequiredToast"), {
+      action: {
+        label: tr("targetDialog.viewPricing"),
+        onClick: () => {
+          void navigate({ to: "/pricing" });
         },
       },
-    );
+    });
   }
 
   async function startDirectDownload() {
@@ -447,10 +432,8 @@ function RecordingDetail() {
               download_url: null,
               cached: false,
             });
-            toast.success(vi ? "Đã lưu file MP4 vào máy" : "MP4 saved to disk", {
-              description: vi
-                ? "Video được ghép trực tiếp trên trình duyệt."
-                : "Video was remuxed directly in your browser.",
+            toast.success(tr("recording.mp4SavedDiskToast"), {
+              description: tr("recording.mp4SavedDiskDesc"),
             });
             return;
           } catch (clientErr) {
@@ -487,11 +470,7 @@ function RecordingDetail() {
       clientExportAbortRef.current = null;
       setExportJob((prev) => (prev ? { ...prev, state: "failed", error: "cancelled" } : null));
       toast.info(
-        isAdmin
-          ? "Đã huỷ ghép MP4 trên trình duyệt"
-          : vi
-            ? "Đã huỷ yêu cầu xuất video"
-            : "Export cancelled",
+        isAdmin ? "Đã huỷ ghép MP4 trên trình duyệt" : tr("recording.exportCancelledToast"),
       );
       return;
     }
@@ -499,7 +478,7 @@ function RecordingDetail() {
       await recordingsRepository.cancelExportJob(jid);
       setExportJob((prev) => (prev ? { ...prev, state: "failed", error: "cancelled" } : null));
       toast.info(
-        isAdmin ? "Đã huỷ job export" : vi ? "Đã huỷ yêu cầu xuất video" : "Export cancelled",
+        isAdmin ? "Đã huỷ job export" : tr("recording.exportCancelledToast"),
         isAdmin ? { description: "Job queued đã được gỡ khỏi hàng đợi." } : undefined,
       );
     } catch (err) {
@@ -511,9 +490,7 @@ function RecordingDetail() {
             ? "Job đang remux, không huỷ được"
             : info.title
           : status === 409
-            ? vi
-              ? "Video đang được hoàn tất, không thể huỷ"
-              : "Video is finalizing and cannot be cancelled"
+            ? tr("recording.exportFinalizingTitle")
             : info.title,
         {
           description: isAdmin
@@ -521,9 +498,7 @@ function RecordingDetail() {
               ? "ffmpeg -c copy chỉ mất vài giây nữa, vui lòng đợi thêm."
               : info.message
             : status === 409
-              ? vi
-                ? "Quá trình tạo file MP4 chỉ mất vài giây nữa."
-                : "Your MP4 file will be ready in a few seconds."
+              ? tr("recording.exportFinalizingDesc")
               : info.message,
         },
       );
@@ -531,9 +506,9 @@ function RecordingDetail() {
   }
 
   const jobId = exportJob?.job_id ?? null;
-  const exportCtxRef = useRef({ vi, isAdmin, finishExport });
+  const exportCtxRef = useRef({ tr, isAdmin, finishExport });
   useEffect(() => {
-    exportCtxRef.current = { vi, isAdmin, finishExport };
+    exportCtxRef.current = { tr, isAdmin, finishExport };
   });
 
   useEffect(() => {
@@ -545,14 +520,12 @@ function RecordingDetail() {
     const MAX_POLL_MS = 5 * 60 * 1000;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
-      const { vi: isVi, finishExport: completeExport } = exportCtxRef.current;
+      const { tr: tFn, finishExport: completeExport } = exportCtxRef.current;
       if (Date.now() - startedAt > MAX_POLL_MS) {
         window.clearInterval(timer);
         if (!cancelled) {
-          toast.error(isVi ? "Xuất video quá lâu" : "Export timed out", {
-            description: isVi
-              ? "Quá trình tạo MP4 mất nhiều thời gian hơn dự kiến, vui lòng thử lại."
-              : "Export took longer than expected. Please try again.",
+          toast.error(tFn("recording.exportTimeoutTitle"), {
+            description: tFn("recording.exportTimeoutDesc"),
           });
         }
         return;
@@ -569,12 +542,10 @@ function RecordingDetail() {
             completeExport(next);
           } else if (next.state === "failed") {
             window.clearInterval(timer);
-            toast.error(ctx.vi ? "Xuất MP4 thất bại" : "Export failed", {
+            toast.error(ctx.tr("recording.exportFailedTitle"), {
               description: ctx.isAdmin
                 ? (next.error ?? "ffmpeg không tạo được file MP4.")
-                : ctx.vi
-                  ? "Không thể tạo file MP4 lúc này. Vui lòng thử lại."
-                  : "Could not create the MP4 file right now. Please try again.",
+                : ctx.tr("recording.exportFailedUserDesc"),
             });
           }
         } catch (err: unknown) {
@@ -589,18 +560,11 @@ function RecordingDetail() {
                 ? { ...prev, state: "failed", error: "Job không tồn tại hoặc đã hết hạn." }
                 : null,
             );
-            toast.error(
-              ctx.vi
-                ? "Không thể theo dõi tiến trình xuất file"
-                : "Unable to track export progress",
-              {
-                description: ctx.isAdmin
-                  ? "Job export không tồn tại hoặc đã hết hạn trên máy chủ."
-                  : ctx.vi
-                    ? "Yêu cầu đã hết hạn, vui lòng nhấn Xuất MP4 lại."
-                    : "The export session expired. Please try again.",
-              },
-            );
+            toast.error(ctx.tr("recording.exportTrackFailedTitle"), {
+              description: ctx.isAdmin
+                ? "Job export không tồn tại hoặc đã hết hạn trên máy chủ."
+                : ctx.tr("recording.exportExpiredUserDesc"),
+            });
           }
         }
       })();
@@ -639,7 +603,7 @@ function RecordingDetail() {
                       aria-hidden="true"
                       className="sk-spinner inline-block h-4 w-4 rounded-full border-2 border-muted-foreground/30 border-t-primary"
                     />
-                    <span>{vi ? "Đang chuẩn bị trình phát…" : "Preparing player…"}</span>
+                    <span>{tr("recording.preparingPlayer")}</span>
                   </div>
                 </div>
               </div>
@@ -678,10 +642,7 @@ function RecordingDetail() {
   if (recordingQuery.error || !recording) {
     return (
       <>
-        <Topbar
-          title={tr("page.recording.title")}
-          subtitle={vi ? "Thông tin bản ghi" : "Recording details"}
-        />
+        <Topbar title={tr("page.recording.title")} subtitle={tr("recording.detailsSubtitle")} />
         <div className="page-container">
           <div className="panel">
             <LoadError error={recordingQuery.error} onRetry={() => void recordingQuery.refetch()} />
@@ -788,7 +749,8 @@ function RecordingDetail() {
               to="/recordings"
               className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground lg:min-h-7"
             >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.recording.all")}
+              <ArrowLeft className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />{" "}
+              {tr("page.recording.all")}
             </Link>
           )}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -803,16 +765,10 @@ function RecordingDetail() {
                 title={
                   !canExportMp4
                     ? billingVisible
-                      ? vi
-                        ? "Yêu cầu gói Pro trở lên"
-                        : "Requires Pro plan or higher"
+                      ? tr("recording.requiresProTitle")
                       : isPlanExpired
-                        ? vi
-                          ? "Thời gian dùng thử 7 ngày đã hết hạn"
-                          : "7-day free trial expired"
-                        : vi
-                          ? "Tính năng đang tạm khóa"
-                          : "Feature currently locked"
+                        ? tr("recording.trialExpiredTitle")
+                        : tr("recording.featureLockedTitle")
                     : undefined
                 }
               >
@@ -841,16 +797,10 @@ function RecordingDetail() {
                 title={
                   !canExportMp4
                     ? billingVisible
-                      ? vi
-                        ? "Yêu cầu gói Pro trở lên"
-                        : "Requires Pro plan or higher"
+                      ? tr("recording.requiresProTitle")
                       : isPlanExpired
-                        ? vi
-                          ? "Thời gian dùng thử 7 ngày đã hết hạn"
-                          : "7-day free trial expired"
-                        : vi
-                          ? "Tính năng đang tạm khóa"
-                          : "Feature currently locked"
+                        ? tr("recording.trialExpiredTitle")
+                        : tr("recording.featureLockedTitle")
                     : undefined
                 }
               >
@@ -861,7 +811,7 @@ function RecordingDetail() {
                 ) : (
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span>{vi ? "Tải xuống" : "Download"}</span>
+                <span>{tr("common.download")}</span>
                 {!canExportMp4 && billingVisible ? (
                   <span className="rounded bg-warn/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-warn">
                     PRO
@@ -921,18 +871,18 @@ function RecordingDetail() {
             className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3"
           >
             <div className="font-mono text-[11px] font-medium text-destructive">
-              {vi ? "Đang xoá bản ghi…" : "Deleting recording…"}
+              {tr("recording.deletingLabel")}
             </div>
             <div
               role="progressbar"
-              aria-label={vi ? "Tiến trình xoá bản ghi" : "Recording delete progress"}
+              aria-label={tr("recording.deleteProgressAria")}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(deleteProgressPercent(recording))}
               className="mt-2 h-1.5 overflow-hidden rounded-full bg-background"
             >
               <div
-                className="h-full origin-left bg-destructive transition-transform duration-300"
+                className="h-full origin-left bg-destructive transition-transform duration-300 rtl:origin-right"
                 style={{
                   transform: `scaleX(${Math.min(1, Math.max(0, deleteProgressPercent(recording) / 100))})`,
                 }}
@@ -1021,7 +971,7 @@ function RecordingDetail() {
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                       <PlatformDot platform={target.platform} />
-                      <span>@{target.username}</span>
+                      <span dir="ltr">@{target.username}</span>
                     </div>
                   </div>
                 </Link>

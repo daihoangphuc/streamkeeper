@@ -1,0 +1,113 @@
+export interface PricingCopy {
+  orderStatus: {
+    paid: string;
+    pending: string;
+    expired: string;
+    refunded: string;
+    cancelled: string;
+  };
+  toastPaidConfirmed: string;
+  toastPortalError: string;
+  toastOrderCancelled: string;
+  toastCheckoutError: string;
+  toastSuspendedError: string;
+  cycles: {
+    monthly: string;
+    quarterly: string;
+    yearly: string;
+  };
+  cycleSuffix: {
+    monthly: string;
+    quarterly: string;
+    yearly: string;
+    trial7d: string;
+  };
+  tiers: {
+    free: {
+      name: string;
+      tagline: string;
+      badge: string;
+      features: readonly string[];
+    };
+    pro: {
+      name: string;
+      tagline: string;
+      badge: string;
+      features: readonly string[];
+    };
+    studio: {
+      name: string;
+      tagline: string;
+      features: readonly string[];
+    };
+  };
+  comparisonRows: ReadonlyArray<{
+    label: string;
+    free: string | boolean;
+    pro: string | boolean;
+    studio: string | boolean;
+  }>;
+  faqs: ReadonlyArray<{ q: string; a: string }>;
+  returnPaidTitle: string;
+  returnPaidDesc: string;
+  returnPendingTitle: string;
+  returnPendingDesc: string;
+  goToChannels: string;
+  dismiss: string;
+  headerEyebrow: string;
+  headerTitle: string;
+  headerDesc: string;
+  chooseCycleAria: string;
+  statusSectionAria: string;
+  activePlanLabel: string;
+  expiredBadge: string;
+  trialDaysLeft: string;
+  channelQuotaLabel: string;
+  mp4ExportLabel: string;
+  unlocked: string;
+  locked: string;
+  planExpirationLabel: string;
+  adminConsoleBtn: string;
+  manageSwitchPlanBtn: string;
+  suspendedBanner: string;
+  plansSectionAria: string;
+  currentPlanLabel: string;
+  trialSubnote: string;
+  monthlySubnote: string;
+  equivMonthlySubnote: string;
+  openingPortal: string;
+  openingCheckout: string;
+  openAdminConsole: string;
+  includedInAdmin: string;
+  trialEndedBtn: string;
+  startTrialBtn: string;
+  managePlanBtn: string;
+  switchToPlanBtn: string;
+  renewPlanBtn: string;
+  upgradeToPlanBtn: string;
+  customQuotaTitle: string;
+  customQuotaDesc: string;
+  paymentMethodsBadge: string;
+  securedByPolarBadge: string;
+  checkoutUnavailableUser: string;
+  recentOrdersTitle: string;
+  recentOrdersDesc: string;
+  recentOrdersCaption: string;
+  colOrderCode: string;
+  colPlan: string;
+  colAmount: string;
+  colStatus: string;
+  colAction: string;
+  daysUnit: string;
+  resumeCheckout: string;
+  cancelOrder: string;
+  comparisonTitle: string;
+  comparisonDesc: string;
+  comparisonCaption: string;
+  colFeature: string;
+  colFreeTrial: string;
+  includedSr: string;
+  notIncludedSr: string;
+  faqTitle: string;
+  faqDesc: string;
+}

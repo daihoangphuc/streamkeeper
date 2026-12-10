@@ -305,8 +305,8 @@ await test("design system, a11y and modularity regressions", async () => {
   );
   assert.match(
     publicShellSrc,
-    /showUserWorkspaceNav\s*\?\s*\[\s*\{\s*to:\s*["']\/["'],\s*label:\s*vi\s*\?\s*["']Trang chủ["']/,
-    "PublicPageShell logged-in user nav must include Trang chủ (/) as the first item",
+    /showUserWorkspaceNav\s*\?\s*\[\s*\{\s*to:\s*["']\/["'],\s*label:\s*tr\(["']nav\.home["']\)/,
+    "PublicPageShell logged-in user nav must include Home (/) as the first item",
   );
   assert.match(
     publicShellSrc,
@@ -343,8 +343,14 @@ await test("design system, a11y and modularity regressions", async () => {
   );
   assert.match(
     pricingRouteSrc,
-    /isAdminAccount[\s\S]*Included in Admin/,
+    /isAdminAccount[\s\S]*includedInAdmin/,
     "routes/pricing.tsx must disable paid plan purchase actions for Admin Unlimited accounts",
+  );
+  const enPricingSrc = fs.readFileSync(path.resolve(srcDir, "lib/i18n/pricing/en.ts"), "utf8");
+  assert.match(
+    enPricingSrc,
+    /includedInAdmin:\s*["']Included in Admin["']/,
+    "lib/i18n/pricing/en.ts must define includedInAdmin label for Admin Unlimited accounts",
   );
   assert.match(
     pricingRouteSrc,

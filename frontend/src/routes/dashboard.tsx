@@ -126,7 +126,7 @@ type OverviewData = {
 function DashboardPage() {
   const tr = useT();
   const lang = useLang();
-  const vi = lang !== "en";
+  const vi = lang === "vi";
   const liveOverrides = useLiveOverrides();
   const queryClient = useQueryClient();
   const [refundOrder, setRefundOrder] = useState<AdminBillingOrderDto | null>(null);
@@ -411,7 +411,7 @@ function DashboardPage() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <section className="panel lg:col-span-2">
             <PanelHeader
-              eyebrow={lang !== "en" ? `${TREND_DAYS} ngày` : `${TREND_DAYS} days`}
+              eyebrow={lang === "vi" ? `${TREND_DAYS} ngày` : `${TREND_DAYS} days`}
               title={tr("overview.trend.title")}
               action={<TrendLegend lang={lang} />}
             />

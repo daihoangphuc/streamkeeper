@@ -63,7 +63,7 @@ export const Route = createFileRoute("/settings")({
 
 function SettingsPage() {
   const tr = useT();
-  const vi = useLang() !== "en";
+  const vi = useLang() === "vi";
   return (
     <>
       <Topbar title={tr("page.settings.title")} subtitle={tr("page.settings.subtitle")} />

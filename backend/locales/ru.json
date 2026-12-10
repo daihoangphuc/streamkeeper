@@ -1,0 +1,15 @@
+{
+  "app.tagline": "Мультиплатформенная автоматическая запись прямых трансляций",
+  "error.unauthorized": "Недействительный или отсутствующий API-ключ.",
+  "error.platform_not_found": "Платформа «{platform}» недоступна.",
+  "error.target_not_found": "Канал не найден.",
+  "error.session_not_found": "Сессия записи не найдена.",
+  "error.recording_not_found": "Запись не найдена.",
+  "error.thumbnail_not_found": "Миниатюра недоступна.",
+  "error.webhook_not_found": "Вебхук не найден.",
+  "target.deleted": "Канал удалён из списка отслеживания.",
+  "target.stop_requested": "Запись остановлена. Записанный фрагмент сохранён, отслеживание канала приостановлено.",
+  "status.recordings": "Записи",
+  "error.target_username_required": "Требуется указать имя пользователя.",
+  "error.unsafe_webhook_url": "Недопустимый или небезопасный URL вебхука."
+}

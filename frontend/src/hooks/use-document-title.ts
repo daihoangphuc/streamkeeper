@@ -2,9 +2,9 @@ import { useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { isAdminOnlyPath } from "@/lib/admin-routes";
-import { useLang, type Lang } from "@/lib/i18n";
+import { type I18nKey, useT } from "@/lib/i18n";
 
-const DEFAULT_TITLE = "StreamKeeper — Ghi hình livestream tự động 24/7";
+const DEFAULT_TITLE = "StreamKeeper — 24/7 Automated Livestream Archiving";
 
 function resolveTitleFromMatches(
   matches: ReadonlyArray<{ meta?: ReadonlyArray<Record<string, unknown> | undefined> }>,
@@ -25,63 +25,44 @@ function resolveTitleFromMatches(
 function localizeRouteTitle(
   pathname: string,
   searchStr: string,
-  lang: Lang,
+  tr: (key: I18nKey) => string,
   isAdmin: boolean,
 ): string | null {
-  const vi = lang === "vi";
   const normalized =
     pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
   if (!isAdmin && isAdminOnlyPath(normalized)) {
     return "StreamKeeper";
   }
-  if (normalized === "/") {
-    return vi
-      ? "StreamKeeper — Ghi hình livestream tự động 24/7"
-      : "StreamKeeper — 24/7 Automated Livestream Archiving";
-  }
-  if (normalized === "/pricing") {
-    return vi ? "Bảng giá — StreamKeeper" : "Pricing — StreamKeeper";
-  }
-  if (normalized === "/privacy") {
-    return vi ? "Chính sách bảo mật — StreamKeeper" : "Privacy Policy — StreamKeeper";
-  }
-  if (normalized === "/terms") {
-    return vi ? "Điều khoản dịch vụ — StreamKeeper" : "Terms of Service — StreamKeeper";
-  }
+  if (normalized === "/") return tr("title.home");
+  if (normalized === "/pricing") return tr("title.pricing");
+  if (normalized === "/privacy") return tr("title.privacy");
+  if (normalized === "/terms") return tr("title.terms");
   if (normalized === "/login") {
     const isRegister = new URLSearchParams(searchStr).get("mode") === "register";
-    if (isRegister) {
-      return vi ? "Tạo tài khoản — StreamKeeper" : "Create account — StreamKeeper";
-    }
-    return vi ? "Đăng nhập — StreamKeeper" : "Sign in — StreamKeeper";
+    return isRegister ? tr("title.register") : tr("title.login");
   }
-  if (normalized === "/discovery") {
-    return vi ? "Khám phá — StreamKeeper" : "Discovery — StreamKeeper";
-  }
+  if (normalized === "/discovery") return tr("title.discovery");
   if (normalized === "/targets") {
     if (isAdmin) return "Targets — StreamKeeper";
-    return vi ? "Kênh theo dõi — StreamKeeper" : "Channels — StreamKeeper";
+    return tr("title.channels");
   }
   if (normalized.startsWith("/targets/")) {
     if (isAdmin) return "Target — StreamKeeper";
-    return vi ? "Chi tiết kênh — StreamKeeper" : "Channel — StreamKeeper";
+    return tr("title.channelDetail");
   }
-  if (normalized === "/recordings") {
-    return vi ? "Bản ghi — StreamKeeper" : "Recordings — StreamKeeper";
-  }
-  if (normalized.startsWith("/recordings/")) {
-    return vi ? "Xem bản ghi — StreamKeeper" : "Recording — StreamKeeper";
-  }
+  if (normalized === "/recordings") return tr("title.recordings");
+  if (normalized.startsWith("/recordings/")) return tr("title.recordingDetail");
   return null;
 }
 
 /**
  * Syncs `document.title` in SPA mode from the active route's `head().meta`,
- * localizes public/user workspace titles, and suppresses Admin titles for regular users.
+ * localizes public/user workspace titles into all 12 languages, and suppresses
+ * Admin titles for regular users.
  */
 export function useDocumentTitle(options?: { isAdmin?: boolean }) {
   const isAdmin = Boolean(options?.isAdmin);
-  const lang = useLang();
+  const tr = useT();
   const routeTitleInfo = useRouterState({
     select: (s) =>
       `${s.location.pathname}\0${s.location.searchStr}\0${resolveTitleFromMatches(
@@ -92,9 +73,9 @@ export function useDocumentTitle(options?: { isAdmin?: boolean }) {
   useEffect(() => {
     const [pathname = "/", searchStr = "", fallbackTitle = DEFAULT_TITLE] =
       routeTitleInfo.split("\0");
-    const nextTitle = localizeRouteTitle(pathname, searchStr, lang, isAdmin) ?? fallbackTitle;
+    const nextTitle = localizeRouteTitle(pathname, searchStr, tr, isAdmin) ?? fallbackTitle;
     if (document.title !== nextTitle) {
       document.title = nextTitle;
     }
-  }, [isAdmin, lang, routeTitleInfo]);
+  }, [isAdmin, tr, routeTitleInfo]);
 }

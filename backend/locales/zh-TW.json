@@ -1,0 +1,15 @@
+{
+  "app.tagline": "多平台直播自動錄製服務",
+  "error.unauthorized": "API 金鑰無效或遺失。",
+  "error.platform_not_found": "平台「{platform}」無法使用。",
+  "error.target_not_found": "找不到追蹤的頻道。",
+  "error.session_not_found": "找不到錄製工作階段。",
+  "error.recording_not_found": "找不到錄製檔案。",
+  "error.thumbnail_not_found": "目前沒有縮圖。",
+  "error.webhook_not_found": "找不到 Webhook。",
+  "target.deleted": "已將頻道從追蹤清單中移除。",
+  "target.stop_requested": "錄製已停止。目前已錄製的片段已儲存，該頻道已暫停監控。",
+  "status.recordings": "錄製檔案",
+  "error.target_username_required": "請輸入使用者名稱。",
+  "error.unsafe_webhook_url": "Webhook URL 無效或不安全。"
+}

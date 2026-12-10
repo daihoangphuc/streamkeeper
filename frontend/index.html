@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en" dir="ltr">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -22,10 +22,55 @@
           /* localStorage blocked -> keep default light */
         }
         try {
-          var storedLang = localStorage.getItem("streamkeeper.lang");
-          root.lang = storedLang === "en" ? "en" : "vi";
+          var mapLang = function (raw) {
+            if (!raw) return null;
+            var t = String(raw).trim().toLowerCase().replace(/_/g, "-");
+            if (!t) return null;
+            if (
+              t === "tw" ||
+              t === "zh-tw" ||
+              t === "zh-hk" ||
+              t === "zh-mo" ||
+              t === "zh-hant" ||
+              t.indexOf("zh-hant-") === 0
+            ) {
+              return "zh-TW";
+            }
+            if (t === "zh" || t.indexOf("zh-") === 0) return "zh-CN";
+            var b = t.split("-")[0];
+            var ok = {
+              en: "en",
+              ja: "ja",
+              tr: "tr",
+              vi: "vi",
+              pt: "pt",
+              ko: "ko",
+              ru: "ru",
+              ar: "ar",
+              es: "es",
+              ms: "ms",
+            };
+            return ok[b] || null;
+          };
+          var lang = mapLang(localStorage.getItem("streamkeeper.lang"));
+          if (!lang && typeof navigator !== "undefined") {
+            var navList =
+              navigator.languages && navigator.languages.length
+                ? navigator.languages
+                : navigator.language
+                  ? [navigator.language]
+                  : [];
+            for (var i = 0; i < navList.length; i++) {
+              lang = mapLang(navList[i]);
+              if (lang) break;
+            }
+          }
+          lang = lang || "en";
+          root.lang = lang;
+          root.dir = lang === "ar" ? "rtl" : "ltr";
         } catch (e) {
-          root.lang = "vi";
+          root.lang = "en";
+          root.dir = "ltr";
         }
         try {
           var path = window.location.pathname;

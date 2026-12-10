@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, Loader2, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 
 export function RecordingsBulkBar({
   visibleCount,
@@ -80,13 +80,12 @@ export function RecordingsPagination({
   onNext: () => void;
 }) {
   const tr = useT();
-  const vi = useLang() !== "en";
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-        {vi ? "Trang" : "Page"} {Math.floor(offset / limit) + 1} ·{" "}
-        {rowCount > 0 ? `${offset + 1}–${offset + rowCount}` : vi ? "0 bản ghi" : "0 recordings"}
+        {tr("recordings.paginationPage", { page: Math.floor(offset / limit) + 1 })} ·{" "}
+        {rowCount > 0 ? `${offset + 1}–${offset + rowCount}` : tr("recordings.zeroRecordings")}
       </span>
       <div className="flex items-center gap-2">
         <Button
@@ -96,7 +95,8 @@ export function RecordingsPagination({
           disabled={offset === 0 || loading}
           onClick={onPrev}
         >
-          <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("common.previous")}
+          <ChevronLeft className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />{" "}
+          {tr("common.previous")}
         </Button>
         <Button
           type="button"
@@ -105,7 +105,7 @@ export function RecordingsPagination({
           disabled={!hasNextPage || loading}
           onClick={onNext}
         >
-          {tr("common.next")} <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          {tr("common.next")} <ChevronRight className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />
         </Button>
       </div>
     </div>

@@ -1,0 +1,15 @@
+{
+  "app.tagline": "Perkhidmatan rakaman siaran langsung automatik berbilang platform",
+  "error.unauthorized": "Kunci API tidak sah atau tiada.",
+  "error.platform_not_found": "Platform '{platform}' tidak tersedia.",
+  "error.target_not_found": "Saluran tidak ditemui.",
+  "error.session_not_found": "Sesi rakaman tidak ditemui.",
+  "error.recording_not_found": "Rakaman tidak ditemui.",
+  "error.thumbnail_not_found": "Imej pratonton tidak tersedia.",
+  "error.webhook_not_found": "Webhook tidak ditemui.",
+  "target.deleted": "Saluran telah dikeluarkan daripada senarai pantauan anda.",
+  "target.stop_requested": "Rakaman dihentikan. Rakaman setakat ini telah disimpan dan saluran dijeda.",
+  "status.recordings": "Rakaman",
+  "error.target_username_required": "Nama pengguna diperlukan.",
+  "error.unsafe_webhook_url": "URL webhook tidak sah atau tidak selamat."
+}

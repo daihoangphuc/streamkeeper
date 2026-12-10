@@ -121,7 +121,7 @@ export function PlayerOverlays({
       {isBuffering && !loading ? (
         <div
           role="status"
-          aria-label="Buffering"
+          aria-label={labels.bufferingAria}
           className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-black/30"
         >
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/70 shadow-xl ring-1 ring-white/15">
@@ -185,7 +185,7 @@ export function PlayerOverlays({
           aria-live="polite"
           className="absolute inset-0 z-40 grid place-items-center bg-black/80 px-4 text-center sm:px-6"
         >
-          <div className="max-w-md">
+          <div className="max-w-md" dir="auto">
             <AlertTriangle className="mx-auto h-5 w-5 text-destructive" aria-hidden="true" />
             <div className="mt-2 text-xs text-destructive">{error}</div>
             {isAdmin ? (

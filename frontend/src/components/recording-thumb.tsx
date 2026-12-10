@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Film } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useLang } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { recordingsRepository } from "@/lib/repositories/recordings";
 import { apiUrl } from "@/lib/api-client";
 
@@ -25,8 +25,8 @@ export function RecordingThumb({
   eager?: boolean;
   highPriority?: boolean;
 }) {
-  const vi = useLang() === "vi";
-  const resolvedLabel = label !== undefined ? label : vi ? "Chưa có ảnh xem trước" : "No preview";
+  const tr = useT();
+  const resolvedLabel = label !== undefined ? label : tr("thumb.noPreview");
   const initialSrc = thumbnailUrl ? apiUrl(thumbnailUrl) : null;
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [src, setSrc] = useState<string | null>(initialSrc);
@@ -109,21 +109,15 @@ export function RecordingThumb({
           title={
             canLoad
               ? failed
-                ? vi
-                  ? "Không tải được ảnh xem trước"
-                  : "Failed to load preview"
-                : vi
-                  ? "Đang tải ảnh xem trước…"
-                  : "Loading preview…"
-              : vi
-                ? "Chưa có ảnh xem trước"
-                : "No preview available"
+                ? tr("thumb.loadFailed")
+                : tr("thumb.loading")
+              : tr("thumb.noPreviewAvailable")
           }
         >
           <Film className="h-4 w-4 opacity-60" aria-hidden="true" />
           {resolvedLabel ? (
             <span className="font-mono text-[10px] text-muted-foreground">
-              {canLoad ? (failed ? resolvedLabel : vi ? "Đang tải…" : "Loading…") : resolvedLabel}
+              {canLoad ? (failed ? resolvedLabel : tr("common.loading")) : resolvedLabel}
             </span>
           ) : null}
         </div>

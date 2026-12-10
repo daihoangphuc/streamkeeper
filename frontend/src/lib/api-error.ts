@@ -1,5 +1,5 @@
 /**
- * API error types and display formatters (Layer 0 foundation — zero internal deps).
+ * API error types and display formatters (Layer 0 foundation — zero internal runtime deps).
  */
 
 export type ApiErrorKind =
@@ -19,6 +19,94 @@ export type ValidationIssue = {
   msg: string;
   type: string;
 };
+
+export type ApiErrorTranslationKey =
+  | "apiError.http400"
+  | "apiError.http401"
+  | "apiError.http403"
+  | "apiError.http404"
+  | "apiError.http409"
+  | "apiError.http422"
+  | "apiError.http429"
+  | "apiError.http500"
+  | "apiError.http501"
+  | "apiError.http507"
+  | "apiError.httpGeneric"
+  | "apiError.waf403"
+  | "apiError.waf429"
+  | "apiError.waf5xx"
+  | "apiError.wafGeneric"
+  | "apiError.titleConfig"
+  | "apiError.titleNetwork"
+  | "apiError.titleTimeout"
+  | "apiError.titleParse"
+  | "apiError.titleHttp"
+  | "apiError.titleUnknown"
+  | "apiError.msgConfig"
+  | "apiError.msgCancelled"
+  | "apiError.msgTimeout"
+  | "apiError.msgNetwork"
+  | "apiError.msgParse"
+  | "apiError.hint401";
+
+const DEFAULT_API_ERROR_TEXT: Record<ApiErrorTranslationKey, string> = {
+  "apiError.http400": "Invalid request. Please check your input.",
+  "apiError.http401": "Your session has expired. Please sign in again.",
+  "apiError.http403": "You do not have permission to access this content or the link expired.",
+  "apiError.http404": "The requested content was not found.",
+  "apiError.http409": "This action conflicts with the current state. Please try again shortly.",
+  "apiError.http422": "Some entered fields are not formatted correctly.",
+  "apiError.http429": "The service is busy. Please try again in a moment.",
+  "apiError.http500": "A temporary server issue occurred. Please try again later.",
+  "apiError.http501": "This feature is not supported yet.",
+  "apiError.http507": "Storage capacity is temporarily full.",
+  "apiError.httpGeneric": "Server returned HTTP {status}.",
+  "apiError.waf403": "Request was temporarily blocked by the security firewall.",
+  "apiError.waf429": "Request rate limit temporarily reached. Please try again later.",
+  "apiError.waf5xx": "Connection was temporarily interrupted. Please try again later.",
+  "apiError.wafGeneric": "Request was rejected by the security protection layer.",
+  "apiError.titleConfig": "Service not connected",
+  "apiError.titleNetwork": "Cannot reach server",
+  "apiError.titleTimeout": "Request timed out",
+  "apiError.titleParse": "Invalid server response",
+  "apiError.titleHttp": "Unable to process request",
+  "apiError.titleUnknown": "Unknown error",
+  "apiError.msgConfig": "API endpoint is not configured.",
+  "apiError.msgCancelled": "The request was cancelled.",
+  "apiError.msgTimeout": "Server did not respond within {seconds}s.",
+  "apiError.msgNetwork": "Unable to reach the server. Please check your internet connection.",
+  "apiError.msgParse": "Received an unexpected response format from the server.",
+  "apiError.hint401": "Your session has expired or is unauthorized. Please sign in again.",
+};
+
+type ApiErrorTranslator = (
+  key: ApiErrorTranslationKey,
+  params?: Record<string, string | number>,
+) => string;
+
+let registeredTranslator: ApiErrorTranslator | null = null;
+
+/** Called once by i18n.ts so Layer-0 error helpers localize into all 12 languages without circular imports. */
+export function registerApiErrorTranslator(fn: ApiErrorTranslator | null): void {
+  registeredTranslator = fn;
+}
+
+function interpolate(template: string, params?: Record<string, string | number>): string {
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    name in params ? String(params[name]) : match,
+  );
+}
+
+export function apiErrorText(
+  key: ApiErrorTranslationKey,
+  params?: Record<string, string | number>,
+): string {
+  if (registeredTranslator) {
+    return registeredTranslator(key, params);
+  }
+  return interpolate(DEFAULT_API_ERROR_TEXT[key], params);
+}
 
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
@@ -61,18 +149,30 @@ export class ApiError extends Error {
   }
 }
 
-export const STATUS_FALLBACK: Record<number, string> = {
-  400: "Yêu cầu chưa hợp lệ, vui lòng kiểm tra lại thông tin.",
-  401: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
-  403: "Bạn không có quyền truy cập nội dung này hoặc liên kết đã hết hạn.",
-  404: "Không tìm thấy nội dung được yêu cầu.",
-  409: "Thao tác đang xung đột với trạng thái hiện tại, vui lòng thử lại sau.",
-  422: "Thông tin nhập vào chưa đúng định dạng.",
-  429: "Hệ thống đang bận, vui lòng thử lại sau giây lát.",
-  500: "Hệ thống đang gặp sự cố tạm thời, vui lòng thử lại sau.",
-  501: "Tính năng này chưa được hỗ trợ.",
-  507: "Hệ thống tạm thời hết dung lượng lưu trữ.",
+const STATUS_FALLBACK_KEYS: Record<number, ApiErrorTranslationKey> = {
+  400: "apiError.http400",
+  401: "apiError.http401",
+  403: "apiError.http403",
+  404: "apiError.http404",
+  409: "apiError.http409",
+  422: "apiError.http422",
+  429: "apiError.http429",
+  500: "apiError.http500",
+  501: "apiError.http501",
+  507: "apiError.http507",
 };
+
+export const STATUS_FALLBACK: Record<number, string> = Object.fromEntries(
+  Object.entries(STATUS_FALLBACK_KEYS).map(([code, key]) => [
+    Number(code),
+    DEFAULT_API_ERROR_TEXT[key],
+  ]),
+);
+
+export function getStatusFallback(status: number): string | undefined {
+  const key = STATUS_FALLBACK_KEYS[status];
+  return key ? apiErrorText(key) : undefined;
+}
 
 export function formatIssues(issues: ValidationIssue[]): string {
   return issues
@@ -131,12 +231,12 @@ export function extractDetail(
         const status = options?.status;
         const detail =
           status === 403
-            ? "Yêu cầu bị tường lửa bảo mật tạm chặn."
+            ? apiErrorText("apiError.waf403")
             : status === 429
-              ? "Hệ thống đang tạm giới hạn tần suất yêu cầu, vui lòng thử lại sau."
+              ? apiErrorText("apiError.waf429")
               : status && status >= 500
-                ? "Hệ thống tạm thời gián đoạn kết nối, vui lòng thử lại sau."
-                : "Yêu cầu bị lớp bảo vệ bảo mật từ chối.";
+                ? apiErrorText("apiError.waf5xx")
+                : apiErrorText("apiError.wafGeneric");
         return rayId ? { detail, rayId } : { detail };
       }
       return {};
@@ -168,13 +268,29 @@ export function describeApiError(error: unknown): {
   if (error instanceof ApiError) {
     switch (error.kind) {
       case "config":
-        return { title: "Chưa kết nối được dịch vụ", message: error.message, hint: error.hint };
+        return {
+          title: apiErrorText("apiError.titleConfig"),
+          message: error.message,
+          hint: error.hint,
+        };
       case "network":
-        return { title: "Không thể kết nối tới máy chủ", message: error.message, hint: error.hint };
+        return {
+          title: apiErrorText("apiError.titleNetwork"),
+          message: error.message,
+          hint: error.hint,
+        };
       case "timeout":
-        return { title: "Phản hồi quá lâu", message: error.message, hint: error.hint };
+        return {
+          title: apiErrorText("apiError.titleTimeout"),
+          message: error.message,
+          hint: error.hint,
+        };
       case "parse":
-        return { title: "Dữ liệu phản hồi chưa hợp lệ", message: error.message, hint: error.hint };
+        return {
+          title: apiErrorText("apiError.titleParse"),
+          message: error.message,
+          hint: error.hint,
+        };
       default: {
         const techHint = [
           error.status ? `HTTP ${error.status}` : null,
@@ -184,7 +300,7 @@ export function describeApiError(error: unknown): {
           .filter(Boolean)
           .join(" · ");
         return {
-          title: "Không thể xử lý yêu cầu",
+          title: apiErrorText("apiError.titleHttp"),
           message: error.message,
           hint: techHint || undefined,
         };
@@ -192,7 +308,7 @@ export function describeApiError(error: unknown): {
     }
   }
   return {
-    title: "Lỗi không xác định",
+    title: apiErrorText("apiError.titleUnknown"),
     message: error instanceof Error ? error.message : String(error),
   };
 }

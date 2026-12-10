@@ -22,7 +22,7 @@ import { isAdminOnlyPath } from "@/lib/admin-routes";
 import { stripTrailingSlashes } from "@/lib/api-client";
 import { hasAnyAuthCredential } from "@/lib/auth-token";
 import { useBffSelector } from "@/lib/bff-auth";
-import { useT } from "@/lib/i18n";
+import { isRtlLang, useLang, useT } from "@/lib/i18n";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useCurrentUser } from "@/lib/use-current-user";
 
@@ -140,6 +140,8 @@ function isPublicPath(pathname: string): boolean {
  */
 function RootContent() {
   const tr = useT();
+  const lang = useLang();
+  const isRtl = isRtlLang(lang);
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => normalizePathname(s.location.pathname) });
   const resolvedPathname = useRouterState({
@@ -309,10 +311,10 @@ function RootContent() {
       ) : !readyToRenderWorkspace ? (
         <WorkspaceBootSkeleton label={!bffChecked ? tr("auth.checking") : tr("auth.authorizing")} />
       ) : (
-        <div className="app-frame relative flex w-full overflow-clip">
+        <div dir="ltr" className="app-frame relative flex w-full overflow-clip">
           <a
             href="#main-content"
-            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
           >
             {tr("shell.skipToContent")}
           </a>
@@ -335,7 +337,7 @@ function RootContent() {
       )}
       {toasterReady ? (
         <Suspense fallback={null}>
-          <LazyToaster position="bottom-right" closeButton richColors />
+          <LazyToaster position={isRtl ? "bottom-left" : "bottom-right"} closeButton richColors />
         </Suspense>
       ) : null}
     </>

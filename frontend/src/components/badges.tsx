@@ -1,4 +1,4 @@
-import { useLang } from "@/lib/i18n";
+import { type I18nKey, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export function TikTokIcon({ className }: { className?: string }) {
@@ -9,11 +9,6 @@ export function TikTokIcon({ className }: { className?: string }) {
   );
 }
 
-/**
- * Platform is a free-form string in PlatformOut.code (the doc never enumerates
- * an enum), so styles are looked up with a safe fallback instead of a closed
- * union tied to mock data.
- */
 const PLATFORM_STYLES: Record<string, { label: string; color: string }> = {
   tiktok: { label: "TikTok", color: "platform-dark border-border" },
   dummy: { label: "DM", color: "bg-muted-foreground text-background" },
@@ -25,6 +20,7 @@ export function PlatformDot({ platform, className }: { platform: string; classNa
     return (
       <span
         title="TikTok"
+        dir="ltr"
         className={cn(
           "platform-tiktok inline-flex h-4 items-center gap-1 rounded border border-border/50 px-1.5 font-mono text-[10px] font-semibold tracking-wider",
           className,
@@ -43,6 +39,7 @@ export function PlatformDot({ platform, className }: { platform: string; classNa
   return (
     <span
       title={platform}
+      dir="ltr"
       className={cn(
         "inline-flex h-4 items-center rounded px-1 font-mono text-[10px] font-bold tracking-tight",
         style.color,
@@ -63,12 +60,12 @@ export function LiveBadge({
   friendly?: boolean;
   className?: string;
 }) {
-  const vi = useLang() !== "en";
+  const tr = useT();
   if (!live) {
     if (friendly) {
       return (
         <span className={cn("text-[11px] font-medium text-muted-foreground", className)}>
-          {vi ? "Ngoại tuyến" : "Offline"}
+          {tr("badge.offline")}
         </span>
       );
     }
@@ -83,56 +80,36 @@ export function LiveBadge({
       )}
     >
       <span className="pulse-live h-1.5 w-1.5 rounded-full bg-live" aria-hidden="true" />
-      {friendly ? "LIVE" : "live"}
+      {friendly ? tr("badge.live") : "live"}
     </span>
   );
 }
 
-const FRIENDLY_STATUS_VI: Record<string, string> = {
-  active: "Đang theo dõi",
-  paused: "Tạm dừng",
-  recording: "Đang ghi",
-  idle: "Đang chờ",
-  error: "Lỗi kết nối",
-  deleting: "Đang xoá",
-  stopping: "Đang dừng",
-  finalizing: "Đang lưu",
-  completed: "Hoàn tất",
-  finished: "Hoàn tất",
-  failed: "Thất bại",
-  pending: "Đang chờ",
-  claimed: "Đang chuẩn bị",
-};
-
-const FRIENDLY_STATUS_EN: Record<string, string> = {
-  active: "Active",
-  paused: "Paused",
-  recording: "Recording",
-  idle: "Idle",
-  error: "Connection error",
-  deleting: "Deleting",
-  stopping: "Stopping",
-  finalizing: "Saving",
-  completed: "Completed",
-  finished: "Completed",
-  failed: "Failed",
-  pending: "Pending",
-  claimed: "Preparing",
+const FRIENDLY_STATUS_KEYS: Record<string, I18nKey> = {
+  active: "badge.status.active",
+  paused: "badge.status.paused",
+  recording: "badge.status.recording",
+  idle: "badge.status.idle",
+  error: "badge.status.error",
+  deleting: "badge.status.deleting",
+  stopping: "badge.status.stopping",
+  finalizing: "badge.status.finalizing",
+  completed: "badge.status.completed",
+  finished: "badge.status.finished",
+  failed: "badge.status.failed",
+  pending: "badge.status.pending",
+  claimed: "badge.status.claimed",
 };
 
 const STATUS_STYLES: Record<string, string> = {
   idle: "border-border bg-surface-2 text-muted-foreground",
   paused: "border-border bg-surface-2 text-muted-foreground",
-  // Trang thai non-active cua recording session (tranh roi vao fallback xam).
   pending: "border-border bg-surface-2 text-muted-foreground",
   claimed: "border-signal/40 bg-signal/10 text-signal",
   finalizing: "border-signal/40 bg-signal/10 text-signal",
-  // "finished" la terminal success ma edge worker ghi qua /nodes/finish-job
-  // (khac voi "completed" cua master finalize) — phai hien mau thanh cong.
   finished: "border-success/40 bg-success/10 text-success",
   orphaned: "border-warn/40 bg-warn/10 text-warn",
   recording: "border-record/40 bg-record/10 text-record",
-  // `warn` is not a defined design token — use `signal` for in-between states.
   stopping: "border-signal/40 bg-signal/10 text-signal",
   completed: "border-success/40 bg-success/10 text-success",
   active: "border-success/40 bg-success/10 text-success",
@@ -150,10 +127,9 @@ export function StatusPill({
   friendly?: boolean;
   className?: string;
 }) {
-  const vi = useLang() !== "en";
-  const label = friendly
-    ? ((vi ? FRIENDLY_STATUS_VI : FRIENDLY_STATUS_EN)[status] ?? status)
-    : status;
+  const tr = useT();
+  const statusKey = FRIENDLY_STATUS_KEYS[status];
+  const label = friendly ? (statusKey ? tr(statusKey) : status) : status;
   return (
     <span
       className={cn(

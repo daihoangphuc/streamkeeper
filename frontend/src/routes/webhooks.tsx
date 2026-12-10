@@ -56,7 +56,7 @@ const EVENT_CATALOG: EventType[] = [
 
 function WebhooksPage() {
   const tr = useT();
-  const vi = useLang() !== "en";
+  const vi = useLang() === "vi";
   const webhooksState = useWebhooks();
   const targetsState = useTargets();
 
@@ -145,7 +145,7 @@ function WebhookRow({
   onChanged: () => void;
 }) {
   const tr = useT();
-  const vi = useLang() !== "en";
+  const vi = useLang() === "vi";
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -271,7 +271,7 @@ function WebhookRow({
 }
 
 function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCreated: () => void }) {
-  const vi = useLang() !== "en";
+  const vi = useLang() === "vi";
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");

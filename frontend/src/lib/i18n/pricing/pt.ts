@@ -1,0 +1,181 @@
+import type { PricingCopy } from "./types";
+
+const ptPricing: PricingCopy = {
+  orderStatus: {
+    paid: "Pago",
+    pending: "Pendente",
+    expired: "Expirado",
+    refunded: "Reembolsado",
+    cancelled: "Cancelado",
+  },
+  toastPaidConfirmed: "Pagamento confirmado! Seu plano {plan} já está ativo.",
+  toastPortalError:
+    "Não foi possível abrir o Portal do Cliente Polar. Tente novamente em instantes.",
+  toastOrderCancelled: "Pedido pendente {code} cancelado.",
+  toastCheckoutError:
+    "O link de pagamento não foi retornado pela Polar. Tente novamente em instantes.",
+  toastSuspendedError:
+    "Sua conta está suspensa no momento e não pode comprar ou fazer upgrade de planos.",
+  cycles: {
+    monthly: "Mensal",
+    quarterly: "Trimestral",
+    yearly: "Anual",
+  },
+  cycleSuffix: {
+    monthly: "/mês",
+    quarterly: "/3 meses",
+    yearly: "/ano",
+    trial7d: "/ 7 dias",
+  },
+  tiers: {
+    free: {
+      name: "Teste grátis de 7 dias",
+      tagline:
+        "Experimente a gravação automática de livestreams 24/7 grátis por 7 dias, sem cartão.",
+      badge: "7 dias",
+      features: [
+        "Teste completo de 7 dias a partir do cadastro",
+        "Até 2 canais monitorados automaticamente",
+        "Gravação 24/7 em qualidade original",
+        "Reprodução online fluida no navegador",
+        "Login instantâneo com Google, sem cartão",
+      ],
+    },
+    pro: {
+      name: "Pro",
+      tagline: "Ideal para Criadores, Reviewers e Editores que baixam arquivos MP4.",
+      badge: "Mais popular",
+      features: [
+        "Até 10 canais monitorados simultaneamente",
+        "Downloads ilimitados em MP4",
+        "Captura prioritária em 1080p60 qualidade original",
+        "Armazenamento automático em nuvem",
+        "Checkout global e faturas fiscais via Polar",
+      ],
+    },
+    studio: {
+      name: "Studio",
+      tagline: "Feito para Agências, equipes MCN e arquivamento confiável em alto volume.",
+      features: [
+        "Até 35 canais monitorados simultaneamente (limite dedicado de estabilidade)",
+        "Tudo incluído no plano Pro",
+        "Fila de download MP4 de alta prioridade",
+        "Isolamento dedicado e privado por conta",
+        "Suporte técnico prioritário do administrador",
+      ],
+    },
+  },
+  comparisonRows: [
+    {
+      label: "Duração do plano",
+      free: "Teste de 7 dias",
+      pro: "Assinatura ativa",
+      studio: "Assinatura ativa",
+    },
+    {
+      label: "Canais monitorados",
+      free: "2 canais",
+      pro: "10 canais",
+      studio: "35 canais",
+    },
+    {
+      label: "Qualidade de captura",
+      free: "Original (HD/FHD)",
+      pro: "Original 1080p60",
+      studio: "Original 1080p60",
+    },
+    { label: "Reprodução online no navegador", free: true, pro: true, studio: true },
+    { label: "Exportação e download de MP4", free: false, pro: true, studio: true },
+    { label: "Arquivamento automático em nuvem", free: true, pro: true, studio: true },
+    { label: "Fila prioritária de gravação e MP4", free: false, pro: true, studio: true },
+    { label: "Suporte prioritário", free: false, pro: false, studio: true },
+  ],
+  faqs: [
+    {
+      q: "Quais métodos de pagamento são aceitos?",
+      a: "Todos os upgrades são processados com segurança em USD pela Polar.sh (nosso Merchant of Record global), com suporte a Visa, Mastercard, Apple Pay, Google Pay e emissão automática de faturas fiscais no mundo todo.",
+    },
+    {
+      q: "Em quanto tempo meu plano é ativado após o pagamento?",
+      a: "Instantaneamente. Os pagamentos confirmados pela Polar são verificados automaticamente e liberam os benefícios do seu plano na hora, sem aprovação manual.",
+    },
+    {
+      q: "Por que o Studio tem limite de 35 canais em vez de ilimitado?",
+      a: "Um limite claro de 35 canais garante detecção de lives 24/7 consistente, alta capacidade de captura em 1080p60 e exportações rápidas em MP4 para todos os espaços de trabalho. Agências que precisem de volume maior podem solicitar uma cota personalizada.",
+    },
+    {
+      q: "O que acontece quando meu teste de 7 dias ou plano pago expira?",
+      a: "O monitoramento automático de canais e as novas gravações são pausados automaticamente, enquanto suas gravações existentes permanecem disponíveis para visualização online durante o período de retenção. Faça upgrade ou renove a qualquer momento para retomar.",
+    },
+  ],
+  returnPaidTitle: "Upgrade para {plan} concluído!",
+  returnPaidDesc: "Sua nova cota de canais e o acesso à exportação em MP4 já estão ativos.",
+  returnPendingTitle: "Confirmando seu pagamento Polar do pedido {code}…",
+  returnPendingDesc:
+    "Sincronizando seu pagamento confirmado pela Polar. Este aviso será atualizado automaticamente em alguns segundos.",
+  goToChannels: "Ir para Canais",
+  dismiss: "Fechar",
+  headerEyebrow: "Preços globais transparentes em USD",
+  headerTitle: "Arquivamento automático de livestreams 24/7 por um preço justo",
+  headerDesc:
+    "Comece com um teste grátis de 7 dias — sem cartão de crédito. Faça upgrade para Pro ou Studio quando quiser para gravação contínua, mais canais e downloads ilimitados em MP4 via Polar.",
+  chooseCycleAria: "Escolher ciclo de cobrança",
+  statusSectionAria: "Status da assinatura atual",
+  activePlanLabel: "Plano ativo",
+  expiredBadge: "Expirado",
+  trialDaysLeft: "Teste grátis · {days}d restantes",
+  channelQuotaLabel: "Cota de canais",
+  mp4ExportLabel: "Exportação MP4",
+  unlocked: "Desbloqueado",
+  locked: "Bloqueado",
+  planExpirationLabel: "Validade do plano",
+  adminConsoleBtn: "Console Admin",
+  manageSwitchPlanBtn: "Gerenciar / Trocar plano",
+  suspendedBanner: "Sua conta está suspensa{reason}. Upgrades de plano estão desativados.",
+  plansSectionAria: "Planos de assinatura",
+  currentPlanLabel: "Plano atual",
+  trialSubnote: "Teste grátis de 7 dias, sem cartão",
+  monthlySubnote: "Cobrança mensal flexível em USD · Cancele quando quiser",
+  equivMonthlySubnote: "Equivalente a ~{price}/mês",
+  openingPortal: "Abrindo Polar Portal…",
+  openingCheckout: "Abrindo checkout da Polar…",
+  openAdminConsole: "Abrir Console Admin",
+  includedInAdmin: "Incluído no Admin",
+  trialEndedBtn: "Teste de 7 dias encerrado",
+  startTrialBtn: "Iniciar teste grátis de 7 dias",
+  managePlanBtn: "Gerenciar {plan}",
+  switchToPlanBtn: "Mudar para {plan}",
+  renewPlanBtn: "Renovar {plan}",
+  upgradeToPlanBtn: "Fazer upgrade para {plan}",
+  customQuotaTitle: "Precisa de mais de 35 canais monitorados para uma Agência ou MCN?",
+  customQuotaDesc:
+    "Entre em contato com um administrador para configurar uma cota personalizada para equipes de gravação de alto volume.",
+  paymentMethodsBadge: "Cartões · Apple Pay · Google Pay",
+  securedByPolarBadge: "Protegido por Polar.sh",
+  checkoutUnavailableUser:
+    "O checkout de upgrade está temporariamente indisponível. Tente novamente em breve.",
+  recentOrdersTitle: "Pedidos recentes",
+  recentOrdersDesc: "Seus pedidos de upgrade mais recentes e o status de pagamento.",
+  recentOrdersCaption: "Seus pedidos recentes de cobrança",
+  colOrderCode: "Código do pedido",
+  colPlan: "Plano",
+  colAmount: "Valor",
+  colStatus: "Status",
+  colAction: "Ação",
+  daysUnit: "{days} dias",
+  resumeCheckout: "Retomar pagamento",
+  cancelOrder: "Cancelar",
+  comparisonTitle: "Comparação detalhada dos planos",
+  comparisonDesc:
+    "Todos os planos mantêm sua conta privada e oferecem reprodução fluida em todos os seus dispositivos.",
+  comparisonCaption: "Comparação detalhada dos planos",
+  colFeature: "Recurso",
+  colFreeTrial: "Teste grátis (7d)",
+  includedSr: "Incluído",
+  notIncludedSr: "Não incluído",
+  faqTitle: "Perguntas frequentes",
+  faqDesc:
+    "Respostas rápidas sobre checkout global Polar, limites de canais e armazenamento de gravações.",
+};
+
+export default ptPricing;

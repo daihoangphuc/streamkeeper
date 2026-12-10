@@ -1,35 +1,26 @@
 import { Loader2, UploadCloud, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fmtBytes } from "@/lib/format";
-import { useLang } from "@/lib/i18n";
+import { type I18nKey, useLang, useT } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/use-current-user";
 import type { DeleteProgress, UploadProgress } from "@/hooks/use-live-events";
 
-function fmtEta(seconds: number | null, vi: boolean): string {
+function fmtEta(seconds: number | null, doneLabel: string): string {
   if (seconds == null) return "—";
-  if (seconds <= 0) return vi ? "xong" : "done";
+  if (seconds <= 0) return doneLabel;
   if (seconds < 60) return `${seconds}s`;
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${m}m${s.toString().padStart(2, "0")}s`;
 }
 
-const PHASE_LABEL_VI: Record<string, string> = {
-  finalizing: "Đang hoàn tất phiên",
-  uploading: "Đang lưu trữ đám mây",
-  thumbnail: "Đang tạo ảnh xem trước",
-  playlist: "Đang hoàn tất video",
-  done: "Đã lưu xong",
-  failed: "Lưu trữ thất bại",
-};
-
-const PHASE_LABEL_EN: Record<string, string> = {
-  finalizing: "Finalizing recording",
-  uploading: "Saving to cloud storage",
-  thumbnail: "Generating preview",
-  playlist: "Finalizing playback",
-  done: "Saved",
-  failed: "Save failed",
+const PHASE_KEYS: Record<string, I18nKey> = {
+  finalizing: "upload.phase.finalizing",
+  uploading: "upload.phase.uploading",
+  thumbnail: "upload.phase.thumbnail",
+  playlist: "upload.phase.playlist",
+  done: "upload.phase.done",
+  failed: "upload.phase.failed",
 };
 
 /**
@@ -44,12 +35,13 @@ export function UploadProgressBar({
   className?: string;
   compact?: boolean;
 }) {
+  const tr = useT();
   const vi = useLang() === "vi";
   const { isAdmin } = useCurrentUser();
   const failed = progress.phase === "failed";
   const done = progress.phase === "done" || progress.percent >= 100;
-  const labels = vi ? PHASE_LABEL_VI : PHASE_LABEL_EN;
-  const label = labels[progress.phase] ?? (vi ? "Đang xử lý" : "Processing");
+  const phaseKey = PHASE_KEYS[progress.phase];
+  const label = phaseKey ? tr(phaseKey) : tr("upload.phase.processing");
   const pct = Math.min(100, Math.max(2, progress.percent ?? 0));
 
   return (
@@ -80,7 +72,9 @@ export function UploadProgressBar({
               </span>
             ) : null}
             {!done && !failed ? (
-              <span className="tabular-nums">ETA {fmtEta(progress.eta_seconds, vi)}</span>
+              <span className="tabular-nums">
+                ETA {fmtEta(progress.eta_seconds, tr("upload.etaDone"))}
+              </span>
             ) : null}
           </>
         ) : null}
@@ -95,7 +89,7 @@ export function UploadProgressBar({
       >
         <div
           className={cn(
-            "h-full w-full origin-left transition-transform duration-500 ease-smooth",
+            "h-full w-full origin-left transition-transform duration-500 ease-smooth rtl:origin-right",
             failed ? "bg-destructive" : done ? "bg-success" : "bg-primary",
           )}
           style={{ transform: `scaleX(${pct / 100})` }}
@@ -113,6 +107,7 @@ export function DeleteProgressBar({
   progress: Pick<DeleteProgress, "percent" | "done" | "total" | "state" | "error">;
   className?: string;
 }) {
+  const tr = useT();
   const vi = useLang() === "vi";
   const { isAdmin } = useCurrentUser();
   const failed = progress.state === "active" && !!progress.error;
@@ -120,16 +115,10 @@ export function DeleteProgressBar({
   const statusText = failed
     ? isAdmin
       ? `${vi ? "Xoá thất bại" : "Delete failed"}: ${progress.error}`
-      : vi
-        ? "Xoá thất bại, vui lòng thử lại"
-        : "Delete failed, please try again"
+      : tr("upload.deleteFailedRetry")
     : progress.state === "deleted"
-      ? vi
-        ? "Đã xoá xong"
-        : "Deleted"
-      : vi
-        ? "Đang xoá bản ghi"
-        : "Deleting recording";
+      ? tr("upload.deleted")
+      : tr("upload.deleting");
 
   return (
     <div className={cn("w-full", className)} aria-live="polite">
@@ -159,7 +148,7 @@ export function DeleteProgressBar({
       >
         <div
           className={cn(
-            "h-full w-full origin-left transition-transform duration-500 ease-smooth",
+            "h-full w-full origin-left transition-transform duration-500 ease-smooth rtl:origin-right",
             failed
               ? "bg-destructive"
               : progress.state === "deleted"

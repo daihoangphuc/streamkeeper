@@ -1,0 +1,112 @@
+import type { PrivacyLegalCopy } from "../types";
+
+const trPrivacy: PrivacyLegalCopy = {
+  title: "Gizlilik Politikası",
+  lead: "StreamKeeper yalnızca temel hesap bilgilerini toplar, oturumlarınızı güvenle korur ve her kullanıcının verilerini gizli tutar.",
+  highlights: [
+    {
+      title: "Güvenli oturumlar",
+      desc: "Google oturumları, tarayıcınızda parola veya hassas belirteç saklanmadan güvenli biçimde şifrelenir.",
+    },
+    {
+      title: "Hesaba özel gizli veriler",
+      desc: "İzlenen kanallar ve kayıtlar her hesap için kesin olarak birbirinden ayrılır.",
+    },
+    {
+      title: "Veri satışı yapılmaz",
+      desc: "Hesabınızı çalıştırmak için yalnızca temel kimlik bilgileri (e-posta, ad, profil fotoğrafı) kullanılır.",
+    },
+  ],
+  sections: {
+    dataCollected: {
+      shortTitle: "Kapsam ve Toplanan Veriler",
+      title: "Kapsam ve Topladığımız Bilgiler",
+      intro:
+        "Bu Gizlilik Politikası, StreamKeeper platformuna erişen tüm ziyaretçiler ve kullanıcılar için geçerlidir. Platformu güvenli biçimde işletmek için yalnızca kesinlikle gerekli olan asgari düzeyde veri toplarız:",
+      bulletGoogle:
+        "Google hesap profili: Hesabınızı oluşturmak ve tanımlamak için kullanılan e-posta adresi, görünen ad ve profil fotoğrafı.",
+      bulletActivity:
+        "Çalışma alanı etkinlikleri: Hesabınıza bağlı izlenen canlı yayın kanalları, kayıt tercihleri, yakalama geçmişi ve kayıtlar.",
+      bulletBilling:
+        "Fatura sipariş kayıtları: Bir plan yükseltmesi başlattığınızda ödeme sipariş kodu, seçilen plan seviyesi, faturalandırma dönemi ve işlem referansı. StreamKeeper hiçbir zaman kredi kartı numaralarını, CVV kodlarını veya bankacılık parolalarını toplamaz ya da saklamaz.",
+      bulletTech:
+        "Temel teknik günlükler: Kötüye kullanımı önleme ve sorun giderme amacıyla IP adresi, tarayıcı türü ve erişim tanılama kayıtları.",
+    },
+    dataUsage: {
+      shortTitle: "Veri Kullanımı",
+      title: "Toplanan Bilgileri Nasıl Kullanıyoruz?",
+      intro: "Toplanan bilgiler yalnızca hizmeti sunmak ve korumak amacıyla kullanılır:",
+      bulletAuthBilling:
+        "Oturumları güvenli biçimde doğrulamak ve abonelik limitlerinizi uygulamak (Ücretsiz Deneme, Pro, Studio).",
+      bulletAuthNoBilling:
+        "Oturumları güvenli biçimde doğrulamak ve hesap kullanım kotalarınızı uygulamak.",
+      bulletCore:
+        "Yapılandırdığınız kanallar için yayın durumunu izlemek, canlı yayınları kaydetmek, çevrimiçi oynatma sunmak ve MP4 indirmeleri oluşturmak.",
+      bulletBillingVerify:
+        "Geçerli plan yükseltmelerini doğru şekilde doğrulayıp etkinleştirmek ve mükerrer işlemleri önlemek.",
+      bulletProtect:
+        "Sistem altyapısını otomatik spam girişimlerine ve yetkisiz erişime karşı korumak.",
+    },
+    sessionIsolation: {
+      shortTitle: "Oturumlar ve İzolasyon",
+      title: "Oturum Güvenliği ve Hesap Gizliliği",
+      paragraphs: [
+        "Google ile oturum açtığınızda, oturumunuz sunucu tarafından yönetilen şifreli güvenli çerezlerle korunur.",
+        "Tarayıcı yerel depolama alanında hiçbir parola veya hassas kimlik bilgisi saklanmaz; böylece hesap güvenliği riski en aza indirilir.",
+        "İzlenen kanallar ve kaydedilen içerikler kesin olarak sizin hesabınızla sınırlandırılır ve video oynatma bağlantıları yetkisiz paylaşımı önlemek için otomatik olarak sona erer.",
+        "Platform yöneticileri yalnızca teknik destek sağlarken veya geçerli DMCA/uyumluluk taleplerini yerine getirirken çalışma alanı kanallarını ya da kayıtları salt okunur modda inceler; her erişim denetim hesap verebilirliği için günlüğe kaydedilir.",
+      ],
+    },
+    thirdParties: {
+      shortTitle: "Üçüncü Taraf Sağlayıcılar",
+      title: "Temel Altyapı Sağlayıcıları",
+      intro:
+        "StreamKeeper kişisel bilgilerinizi reklam amacıyla hiçbir zaman satmaz, kiralamaz veya takas etmez. Veriler yalnızca hizmetin çalışması için zorunlu olan temel altyapı üzerinden aktarılır:",
+      bulletGoogle:
+        "Google Identity Services: Oturum açmayı seçtiğinizde Google hesabınızı doğrular.",
+      bulletNetwork:
+        "Küresel ağ güvenliği ve içerik dağıtımı: Bağlantıları korur ve cihazlar genelinde video yükleme hızını artırır.",
+      bulletPayment:
+        "Ödeme doğrulama iş ortakları (yükseltme sırasında): Yalnızca yükseltmeyi onaylamak için gereken sipariş kodunu ve tutarı alır.",
+    },
+    retention: {
+      shortTitle: "Saklama ve Temizlik",
+      title: "Kayıt Saklama ve Otomatik Temizleme",
+      paragraphs: [
+        "Arşivlenen kayıtlar, geçerli platform saklama politikalarına göre yönetilen bulut depolama alanında saklanır. Süresi dolan geçici MP4 dışa aktarımları ve saklama süresini aşan kayıtlar otomatik olarak temizlenir.",
+        "Hesabınızda bir kaydı sildiğinizde veya bir kanalı kaldırdığınızda sahiplik bağlantınız derhal kaldırılır; ilgili dosyaya başka hiçbir hesap referans vermediğinde temel depolama dosyaları kalıcı olarak silinir.",
+      ],
+    },
+    userRights: {
+      shortTitle: "Haklarınız ve DMCA",
+      title: "Haklarınız ve Kaldırma Talepleri (DMCA)",
+      intro: "StreamKeeper üzerindeki hesap verilerinizin kontrolü her zaman sizdedir:",
+      bulletInspectBilling:
+        "Aktif plan haklarınızı, kanal kota kullanımınızı ve son yükseltme siparişlerinizi doğrudan web uygulamasından inceleyebilirsiniz.",
+      bulletInspectNoBilling:
+        "Aktif deneme durumunuzu ve kanal kota kullanımınızı doğrudan web uygulamasından inceleyebilirsiniz.",
+      bulletManage:
+        "Hesabınıza bağlı izlenen kanalları ve kayıtları dilediğiniz zaman ekleyebilir, duraklatabilir veya silebilirsiniz.",
+      bulletDelete:
+        "StreamKeeper yöneticisiyle iletişime geçerek hesabınızın ve ilişkili kayıtların kalıcı olarak silinmesini talep edebilirsiniz.",
+      bulletDmca:
+        "Hızlı inceleme ve kaldırma için belirli kanal veya kayıt bağlantılarını içeren telif hakkı kaldırma (DMCA) bildirimleri gönderebilirsiniz.",
+    },
+    policyUpdates: {
+      shortTitle: "Güncellemeler ve İletişim",
+      title: "Politika Güncellemeleri ve Yönetici İletişimi",
+      paragraphs: [
+        "Bu Gizlilik Politikası, yeni özellikler veya hizmet iyileştirmeleri sunuldukça belirli aralıklarla güncellenebilir. Yürürlükteki güncel sürüm her zaman bu sayfada yayımlanır.",
+        "Gizlilik soruları, eksiksiz hesap silme talepleri veya telif hakkı kaldırma bildirimleri için lütfen doğrudan StreamKeeper platform yöneticisiyle iletişime geçin.",
+      ],
+    },
+  },
+  relatedTitleBilling: "Hizmet Şartları ve Fiyatlandırmayı İnceleyin",
+  relatedTitleNoBilling: "Hizmet Şartlarını İnceleyin",
+  relatedDescBilling:
+    "Adil kullanım kurallarını, içerik sahipliği ilkelerini ve mevcut abonelik planlarını inceleyin.",
+  relatedDescNoBilling:
+    "Adil kullanım kurallarını, deneme kotalarını ve içerik sahipliği ilkelerini inceleyin.",
+};
+
+export default trPrivacy;
