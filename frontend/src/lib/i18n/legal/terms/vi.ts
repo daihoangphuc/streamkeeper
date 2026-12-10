@@ -83,6 +83,11 @@ const viTerms: TermsLegalCopy = {
         "Nghiêm cấm mọi hành vi tấn công hệ thống, dò quét lỗ hổng, khai thác lỗi xuất file hoặc giả mạo giao dịch thanh toán.",
         "Hệ thống có thể áp dụng hàng đợi xử lý công bằng cho tác vụ xuất MP4 vào giờ cao điểm.",
       ],
+      bulletsNoBilling: [
+        "Giới hạn tần suất truy cập hợp lý để bảo đảm hệ thống ghi hình luôn ổn định cho mọi người dùng.",
+        "Nghiêm cấm mọi hành vi tấn công hệ thống, dò quét lỗ hổng hoặc lạm dụng tính năng xuất tệp tự động.",
+        "Hệ thống có thể áp dụng hàng đợi xử lý công bằng cho tác vụ xuất MP4 vào giờ cao điểm.",
+      ],
     },
     availability: {
       shortTitle: "Tính sẵn sàng & Miễn trừ",
@@ -98,6 +103,10 @@ const viTerms: TermsLegalCopy = {
       paragraphs: [
         "Quản trị viên có quyền tạm khóa, thu hồi quyền ghi hình hoặc chấm dứt tài khoản vi phạm nghiêm trọng các điều khoản sử dụng, cố tình gian lận thanh toán hoặc gây nguy hại cho sự ổn định của hệ thống.",
         "Điều khoản Dịch vụ có thể được sửa đổi và cập nhật bất kỳ lúc nào để phù hợp với quy mô vận hành mới. Việc bạn tiếp tục sử dụng StreamKeeper sau khi bản cập nhật có hiệu lực đồng nghĩa với việc bạn chấp thuận phiên bản điều khoản mới nhất.",
+      ],
+      paragraphsNoBilling: [
+        "Quản trị viên có quyền tạm khóa, thu hồi quyền ghi hình hoặc chấm dứt tài khoản vi phạm nghiêm trọng các điều khoản sử dụng, lạm dụng tài nguyên ghi hình dùng chung hoặc gây nguy hại cho sự ổn định của hệ thống.",
+        "Điều khoản Dịch vụ có thể được sửa đổi và cập nhật định kỳ để phù hợp với quy mô vận hành mới. Khi có thay đổi quan trọng về xử lý dữ liệu cá nhân, hệ thống sẽ yêu cầu bạn xác nhận đồng ý lại một cách rõ ràng.",
       ],
     },
   },

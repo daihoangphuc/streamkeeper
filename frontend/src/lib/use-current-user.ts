@@ -31,6 +31,10 @@ export interface UserProfile {
   free_trial_enforced?: boolean;
   is_suspended?: boolean;
   suspended_reason?: string | null;
+  privacy_consent_at?: string | null;
+  privacy_policy_version?: string | null;
+  current_privacy_policy_version?: string;
+  requires_privacy_consent?: boolean;
 }
 
 function normalizeBillingMode(raw: unknown): BillingMode {
@@ -167,5 +171,9 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     freeTrialEnforced,
     isSuspended: Boolean(query.data?.is_suspended),
     suspendedReason: query.data?.suspended_reason ?? null,
+    privacyConsentAt: query.data?.privacy_consent_at ?? null,
+    privacyPolicyVersion: query.data?.privacy_policy_version ?? null,
+    currentPrivacyPolicyVersion: query.data?.current_privacy_policy_version ?? "2026-12-10",
+    requiresPrivacyConsent: Boolean(query.data?.requires_privacy_consent),
   };
 }

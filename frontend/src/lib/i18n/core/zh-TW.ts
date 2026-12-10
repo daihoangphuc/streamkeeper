@@ -82,6 +82,47 @@ const zhTWCore: CoreDict = {
   "userMenu.upgradeBadge": "升級",
   "userMenu.installApp": "安裝應用程式",
   "userMenu.installingApp": "安裝中…",
+  "userMenu.privacyAndData": "隱私與我的資料",
+
+  "privacy.consentCheckboxLead":
+    "我同意 StreamKeeper 僅為運作我的工作區而處理我的基本 Google 帳號資訊（電子郵件、顯示名稱、大頭貼），並遵循",
+  "privacy.consentAnd": "與",
+  "privacy.consentRequired": "登入前請先勾選同意核取方塊。",
+  "privacy.gateTitle": "確認您的資料隱私同意",
+  "privacy.gateDesc":
+    "繼續之前，請確認您同意 StreamKeeper 僅為運作您的工作區而處理您的基本帳號資訊。",
+  "privacy.gateBulletBasic":
+    "僅限基本帳號資料：Google 電子郵件、顯示名稱、大頭貼，以及您監控的頻道／錄製檔案。不包含付款卡或敏感個人資料。",
+  "privacy.gateBulletRights":
+    "您可隨時前往「帳號 → 隱私與我的資料」下載您的資料、更新顯示名稱，或撤回同意並永久刪除帳號。",
+  "privacy.gateSubmit": "同意並繼續",
+  "privacy.gateSaving": "正在儲存同意紀錄…",
+  "privacy.gateRecordedToast": "已記錄隱私同意",
+  "privacyDialog.title": "隱私與我的資料",
+  "privacyDialog.desc": "檢視您的同意紀錄、更新顯示名稱、下載個人資料副本，或永久刪除您的帳號。",
+  "privacyDialog.consentStatusLabel": "同意狀態",
+  "privacyDialog.consentRecorded": "已確認（{date}）· 政策 v{version}",
+  "privacyDialog.consentPending": "待確認",
+  "privacyDialog.dataClassNote":
+    "僅含基本個人資料（電子郵件、顯示名稱、大頭貼）。錄製檔案將於 7 天後自動到期；已到期且無活動的試用帳號將於 30 天後自動清除。",
+  "privacyDialog.displayNameLabel": "顯示名稱",
+  "privacyDialog.displayNamePlaceholder": "輸入顯示名稱…",
+  "privacyDialog.saveName": "儲存名稱",
+  "privacyDialog.nameSavedToast": "顯示名稱已更新",
+  "privacyDialog.exportTitle": "匯出個人資料",
+  "privacyDialog.exportDesc":
+    "下載包含您的個人檔案、監控頻道、錄製中繼資料及同意紀錄的 JSON 副本。",
+  "privacyDialog.exportBtn": "下載 JSON",
+  "privacyDialog.exportSuccessToast": "已匯出個人資料",
+  "privacyDialog.deleteTitle": "撤回同意並刪除帳號",
+  "privacyDialog.deleteDesc":
+    "立即停止頻道監控、移除錄製連結、清除紀錄中的個人資料並永久刪除您的帳號。此操作無法復原。",
+  "privacyDialog.deleteConfirmCheck": "我了解此操作將永久刪除我的帳號並撤回我的同意。",
+  "privacyDialog.deleteBtn": "永久刪除我的帳號",
+  "privacyDialog.deletingBtn": "正在刪除帳號…",
+  "privacyDialog.deletedToast": "帳號已刪除",
+  "privacyDialog.deletedDesc": "您的個人資料與工作階段已永久移除。",
+  "privacyDialog.adminProtected": "超級管理員帳號無法從此對話方塊自行刪除。",
 
   "auth.authorizing": "正在驗證工作階段…",
   "auth.checking": "正在檢查登入狀態…",

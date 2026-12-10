@@ -82,6 +82,46 @@ const zhCNCore: CoreDict = {
   "userMenu.upgradeBadge": "升级",
   "userMenu.installApp": "安装应用",
   "userMenu.installingApp": "正在安装…",
+  "userMenu.privacyAndData": "隐私与我的数据",
+
+  "privacy.consentCheckboxLead":
+    "我同意 StreamKeeper 仅用于运行我的工作区而处理我的基本 Google 账户信息（邮箱、显示名称、头像），并遵守",
+  "privacy.consentAnd": "和",
+  "privacy.consentRequired": "登录前请先勾选同意复选框。",
+  "privacy.gateTitle": "确认您的数据隐私同意",
+  "privacy.gateDesc":
+    "在继续之前，请确认您同意 StreamKeeper 仅出于运行您的工作区之目的处理您的基本账户信息。",
+  "privacy.gateBulletBasic":
+    "仅限基本账户数据：Google 邮箱、显示名称、头像以及您监控的频道/录制文件。不收集支付卡或敏感个人数据。",
+  "privacy.gateBulletRights":
+    "您可以随时前往“账户 → 隐私与我的数据”下载您的数据、更新显示名称，或撤回同意并永久删除账户。",
+  "privacy.gateSubmit": "同意并继续",
+  "privacy.gateSaving": "正在保存同意记录…",
+  "privacy.gateRecordedToast": "已记录隐私同意",
+  "privacyDialog.title": "隐私与我的数据",
+  "privacyDialog.desc": "查看您的同意记录、更新显示名称、下载个人数据副本或永久删除您的账户。",
+  "privacyDialog.consentStatusLabel": "同意状态",
+  "privacyDialog.consentRecorded": "已确认（{date}）· 政策 v{version}",
+  "privacyDialog.consentPending": "待确认",
+  "privacyDialog.dataClassNote":
+    "仅包含基本个人数据（邮箱、显示名称、头像）。录制文件将在 7 天后自动过期；已过期且不活跃的试用账户将在 30 天后自动清除。",
+  "privacyDialog.displayNameLabel": "显示名称",
+  "privacyDialog.displayNamePlaceholder": "输入显示名称…",
+  "privacyDialog.saveName": "保存名称",
+  "privacyDialog.nameSavedToast": "显示名称已更新",
+  "privacyDialog.exportTitle": "导出个人数据",
+  "privacyDialog.exportDesc": "下载包含您的个人资料、监控频道、录制元数据及同意记录的 JSON 副本。",
+  "privacyDialog.exportBtn": "下载 JSON",
+  "privacyDialog.exportSuccessToast": "个人数据已导出",
+  "privacyDialog.deleteTitle": "撤回同意并删除账户",
+  "privacyDialog.deleteDesc":
+    "立即停止频道监控、移除录制链接、清除日志中的个人数据并永久删除您的账户。此操作无法撤销。",
+  "privacyDialog.deleteConfirmCheck": "我了解此操作将永久删除我的账户并撤回我的同意。",
+  "privacyDialog.deleteBtn": "永久删除我的账户",
+  "privacyDialog.deletingBtn": "正在删除账户…",
+  "privacyDialog.deletedToast": "账户已删除",
+  "privacyDialog.deletedDesc": "您的个人数据和登录会话已被永久移除。",
+  "privacyDialog.adminProtected": "超级管理员账户无法从此对话框自行删除。",
 
   "auth.authorizing": "正在验证会话…",
   "auth.checking": "正在检查登录状态…",

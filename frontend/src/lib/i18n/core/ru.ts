@@ -83,6 +83,50 @@ const ruCore: CoreDict = {
   "userMenu.upgradeBadge": "Обновить",
   "userMenu.installApp": "Установить приложение",
   "userMenu.installingApp": "Установка…",
+  "userMenu.privacyAndData": "Конфиденциальность и данные",
+
+  "privacy.consentCheckboxLead":
+    "Я соглашаюсь на обработку базовых данных моего аккаунта Google (электронная почта, отображаемое имя, фото профиля) исключительно для работы моего рабочего пространства StreamKeeper в соответствии с документами:",
+  "privacy.consentAnd": "и",
+  "privacy.consentRequired": "Пожалуйста, отметьте флажок согласия перед входом.",
+  "privacy.gateTitle": "Подтвердите согласие на обработку данных",
+  "privacy.gateDesc":
+    "Перед продолжением подтвердите согласие на обработку базовых данных вашего аккаунта в StreamKeeper исключительно для работы вашего рабочего пространства.",
+  "privacy.gateBulletBasic":
+    "Только базовые данные аккаунта: email Google, отображаемое имя, фото профиля и ваши отслеживаемые каналы/записи. Без платёжных карт и чувствительных персональных данных.",
+  "privacy.gateBulletRights":
+    "Вы можете в любой момент скачать свои данные, изменить отображаемое имя или отозвать согласие и безвозвратно удалить аккаунт в разделе Аккаунт → Конфиденциальность и данные.",
+  "privacy.gateSubmit": "Согласиться и продолжить",
+  "privacy.gateSaving": "Сохранение согласия…",
+  "privacy.gateRecordedToast": "Согласие на обработку данных сохранено",
+  "privacyDialog.title": "Конфиденциальность и данные",
+  "privacyDialog.desc":
+    "Просматривайте запись о согласии, обновляйте отображаемое имя, скачивайте копию персональных данных или безвозвратно удалите аккаунт.",
+  "privacyDialog.consentStatusLabel": "Статус согласия",
+  "privacyDialog.consentRecorded": "Подтверждено ({date}) · Политика v{version}",
+  "privacyDialog.consentPending": "Ожидает подтверждения",
+  "privacyDialog.dataClassNote":
+    "Только базовые персональные данные (email, отображаемое имя, аватар). Записи автоматически удаляются через 7 дней; неактивные пробные аккаунты с истёкшим сроком автоматически очищаются через 30 дней.",
+  "privacyDialog.displayNameLabel": "Отображаемое имя",
+  "privacyDialog.displayNamePlaceholder": "Введите отображаемое имя…",
+  "privacyDialog.saveName": "Сохранить имя",
+  "privacyDialog.nameSavedToast": "Отображаемое имя обновлено",
+  "privacyDialog.exportTitle": "Экспорт персональных данных",
+  "privacyDialog.exportDesc":
+    "Скачайте копию в формате JSON с вашим профилем, отслеживаемыми каналами, метаданными записей и записью о согласии.",
+  "privacyDialog.exportBtn": "Скачать JSON",
+  "privacyDialog.exportSuccessToast": "Персональные данные экспортированы",
+  "privacyDialog.deleteTitle": "Отозвать согласие и удалить аккаунт",
+  "privacyDialog.deleteDesc":
+    "Немедленно останавливает мониторинг каналов, удаляет ссылки на записи, очищает персональные данные из журналов и безвозвратно удаляет ваш аккаунт. Это действие нельзя отменить.",
+  "privacyDialog.deleteConfirmCheck":
+    "Я понимаю, что это безвозвратно удалит мой аккаунт и отзовёт моё согласие.",
+  "privacyDialog.deleteBtn": "Удалить мой аккаунт навсегда",
+  "privacyDialog.deletingBtn": "Удаление аккаунта…",
+  "privacyDialog.deletedToast": "Аккаунт удалён",
+  "privacyDialog.deletedDesc": "Ваши персональные данные и сессия были безвозвратно удалены.",
+  "privacyDialog.adminProtected":
+    "Аккаунты суперадминистраторов нельзя удалить самостоятельно из этого окна.",
 
   "auth.authorizing": "Авторизация сессии…",
   "auth.checking": "Проверка сессии…",

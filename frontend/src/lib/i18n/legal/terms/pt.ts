@@ -84,6 +84,11 @@ const ptTerms: TermsLegalCopy = {
         "Proibição de ataques de negação de serviço, varredura de vulnerabilidades, abuso de exportação ou falsificação de confirmações de pagamento.",
         "Tarefas de exportação em MP4 podem entrar em fila de forma equitativa durante períodos de pico de carga.",
       ],
+      bulletsNoBilling: [
+        "Limites razoáveis de taxa de requisições para manter a gravação automatizada confiável para todos.",
+        "Proibição de ataques de negação de serviço, varredura de vulnerabilidades ou abuso de exportação automatizada.",
+        "Tarefas de exportação em MP4 podem entrar em fila de forma equitativa durante períodos de pico de carga.",
+      ],
     },
     availability: {
       shortTitle: "Disponibilidade e Isenção",
@@ -99,6 +104,10 @@ const ptTerms: TermsLegalCopy = {
       paragraphs: [
         "Os administradores reservam-se o direito de suspender, restringir ou encerrar contas que violem materialmente estes termos, falsifiquem transações de cobrança ou ameacem a estabilidade da plataforma.",
         "Estes Termos de Serviço podem ser revisados periodicamente para refletir novos recursos ou regras operacionais. O uso contínuo do StreamKeeper constitui aceitação da versão mais recente publicada.",
+      ],
+      paragraphsNoBilling: [
+        "Os administradores reservam-se o direito de suspender, restringir ou encerrar contas que violem materialmente estes termos, abusem da capacidade compartilhada de gravação ou ameacem a estabilidade da plataforma.",
+        "Estes Termos de Serviço podem ser revisados periodicamente para refletir novos recursos ou regras operacionais. Quando ocorrerem alterações relevantes no tratamento de dados, solicitaremos um novo consentimento explícito.",
       ],
     },
   },

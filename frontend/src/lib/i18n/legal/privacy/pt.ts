@@ -22,7 +22,7 @@ const ptPrivacy: PrivacyLegalCopy = {
       shortTitle: "Escopo e Dados Coletados",
       title: "Escopo e Informações que Coletamos",
       intro:
-        "Esta Política de Privacidade aplica-se a todos os visitantes e usuários que acessam o StreamKeeper. Coletamos apenas o mínimo de dados estritamente necessário para operar a plataforma com segurança:",
+        "Esta Política de Privacidade aplica-se a todos os visitantes e usuários que acessam o StreamKeeper. Coletamos apenas dados pessoais básicos estritamente necessários para operar a plataforma com segurança (nunca dados pessoais sensíveis nem perfis de publicidade comportamental):",
       bulletGoogle:
         "Perfil da conta Google: endereço de e-mail, nome de exibição e foto de perfil usados para criar e identificar sua conta.",
       bulletActivity:
@@ -66,7 +66,7 @@ const ptPrivacy: PrivacyLegalCopy = {
       bulletGoogle:
         "Google Identity Services: autentica sua conta Google quando você opta por fazer login.",
       bulletNetwork:
-        "Segurança de rede global e entrega de conteúdo: protege as conexões e acelera o carregamento de vídeos em todos os dispositivos.",
+        "Infraestrutura global de nuvem e segurança de rede: protege as conexões, acelera a entrega de vídeo entre regiões e pode processar ou armazenar dados em servidores em nuvem remotos fora do seu país com criptografia TLS/AES-256-GCM.",
       bulletPayment:
         "Parceiros de verificação de pagamento (ao fazer upgrade): recebem apenas o código do pedido e o valor necessários para confirmar o upgrade.",
     },
@@ -74,8 +74,8 @@ const ptPrivacy: PrivacyLegalCopy = {
       shortTitle: "Retenção e Limpeza",
       title: "Retenção de Gravações e Limpeza Automática",
       paragraphs: [
-        "As gravações arquivadas são armazenadas em armazenamento em nuvem gerenciado de acordo com as políticas de retenção vigentes da plataforma. Exportações temporárias em MP4 expiradas e gravações além do período de retenção são excluídas automaticamente.",
-        "Quando você exclui uma gravação ou remove um canal na sua conta, o vínculo de propriedade é removido imediatamente; os arquivos subjacentes no armazenamento são excluídos permanentemente assim que nenhuma conta continuar fazendo referência a eles.",
+        "As gravações arquivadas são armazenadas em armazenamento em nuvem gerenciado de acordo com as políticas de retenção vigentes da plataforma (padrão de 7 dias). Exportações temporárias em MP4 expiradas, gravações além do período de retenção e contas de teste gratuito expiradas e inativas (após 30 dias do vencimento) são excluídas automaticamente.",
+        "Quando você exclui uma gravação, remove um canal ou exclui sua conta em Conta → Privacidade e Meus Dados, seus dados pessoais e vínculos de propriedade são removidos imediatamente; os arquivos subjacentes no armazenamento são excluídos permanentemente assim que nenhuma conta continuar fazendo referência a eles.",
       ],
     },
     userRights: {
@@ -89,7 +89,7 @@ const ptPrivacy: PrivacyLegalCopy = {
       bulletManage:
         "Adicionar, pausar ou excluir a qualquer momento canais monitorados e gravações vinculados à sua conta.",
       bulletDelete:
-        "Solicitar a exclusão permanente da sua conta e dos registros associados entrando em contato com o administrador do StreamKeeper.",
+        "Baixar uma cópia em JSON dos seus dados pessoais, editar seu nome de exibição ou revogar o consentimento e excluir permanentemente sua conta imediatamente em Conta → Privacidade e Meus Dados. As solicitações enviadas ao administrador são acusadas em até 2 dias úteis.",
       bulletDmca:
         "Enviar notificações de remoção por direitos autorais (DMCA) com links específicos de canais ou gravações para análise e remoção ágeis.",
     },

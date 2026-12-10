@@ -117,6 +117,7 @@ export interface TermsLegalCopy {
       title: string;
       intro: string;
       bullets: readonly string[];
+      bulletsNoBilling: readonly string[];
     };
     availability: {
       shortTitle: string;
@@ -127,6 +128,7 @@ export interface TermsLegalCopy {
       shortTitle: string;
       title: string;
       paragraphs: readonly string[];
+      paragraphsNoBilling: readonly string[];
     };
   };
   relatedTitleBilling: string;

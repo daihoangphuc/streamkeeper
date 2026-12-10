@@ -83,6 +83,50 @@ const trCore: CoreDict = {
   "userMenu.upgradeBadge": "Yükselt",
   "userMenu.installApp": "Uygulamayı yükle",
   "userMenu.installingApp": "Yükleniyor…",
+  "userMenu.privacyAndData": "Gizlilik ve Verilerim",
+
+  "privacy.consentCheckboxLead":
+    "Temel Google hesap bilgilerimin (e-posta, görünen ad, profil fotoğrafı) yalnızca StreamKeeper çalışma alanımı işletmek amacıyla aşağıdakilere uygun olarak işlenmesini kabul ediyorum:",
+  "privacy.consentAnd": "ve",
+  "privacy.consentRequired": "Lütfen giriş yapmadan önce onay kutusunu işaretleyin.",
+  "privacy.gateTitle": "Veri gizliliği onayınızı doğrulayın",
+  "privacy.gateDesc":
+    "Devam etmeden önce, StreamKeeper'ın temel hesap bilgilerinizi yalnızca çalışma alanınızı işletmek için işlemesine onay verin.",
+  "privacy.gateBulletBasic":
+    "Yalnızca temel hesap verileri: Google e-postası, görünen ad, profil fotoğrafı ve izlediğiniz kanallar/kayıtlar. Ödeme kartı veya hassas kişisel veri tutulmaz.",
+  "privacy.gateBulletRights":
+    "İstediğiniz zaman Hesap → Gizlilik ve Verilerim üzerinden verilerinizi indirebilir, görünen adınızı güncelleyebilir veya onayınızı geri çekip hesabınızı kalıcı olarak silebilirsiniz.",
+  "privacy.gateSubmit": "Kabul Et ve Devam Et",
+  "privacy.gateSaving": "Onay kaydediliyor…",
+  "privacy.gateRecordedToast": "Gizlilik onayı kaydedildi",
+  "privacyDialog.title": "Gizlilik ve Verilerim",
+  "privacyDialog.desc":
+    "Onay kaydınızı inceleyin, görünen adınızı güncelleyin, kişisel verilerinizin bir kopyasını indirin veya hesabınızı kalıcı olarak silin.",
+  "privacyDialog.consentStatusLabel": "Onay durumu",
+  "privacyDialog.consentRecorded": "Onaylandı ({date}) · Politika v{version}",
+  "privacyDialog.consentPending": "Onay bekliyor",
+  "privacyDialog.dataClassNote":
+    "Yalnızca temel kişisel veriler (e-posta, görünen ad, avatar). Kayıtların süresi 7 gün sonra otomatik dolar; süresi dolmuş ve etkin olmayan deneme hesapları 30 gün sonra otomatik olarak temizlenir.",
+  "privacyDialog.displayNameLabel": "Görünen ad",
+  "privacyDialog.displayNamePlaceholder": "Görünen ad girin…",
+  "privacyDialog.saveName": "Adı kaydet",
+  "privacyDialog.nameSavedToast": "Görünen ad güncellendi",
+  "privacyDialog.exportTitle": "Kişisel verileri dışa aktar",
+  "privacyDialog.exportDesc":
+    "Profilinizin, izlenen kanallarınızın, kayıt meta verilerinizin ve onay kaydınızın bir JSON kopyasını indirin.",
+  "privacyDialog.exportBtn": "JSON İndir",
+  "privacyDialog.exportSuccessToast": "Kişisel veriler dışa aktarıldı",
+  "privacyDialog.deleteTitle": "Onayı geri çek ve hesabı sil",
+  "privacyDialog.deleteDesc":
+    "Kanal izlemeyi derhal durdurur, kayıt bağlantılarını kaldırır, günlüklerdeki kişisel verileri temizler ve hesabınızı kalıcı olarak siler. Bu işlem geri alınamaz.",
+  "privacyDialog.deleteConfirmCheck":
+    "Bu işlemin hesabımı kalıcı olarak sileceğini ve onayımı geri çekeceğini anlıyorum.",
+  "privacyDialog.deleteBtn": "Hesabımı kalıcı olarak sil",
+  "privacyDialog.deletingBtn": "Hesap siliniyor…",
+  "privacyDialog.deletedToast": "Hesap silindi",
+  "privacyDialog.deletedDesc": "Kişisel verileriniz ve oturumunuz kalıcı olarak kaldırıldı.",
+  "privacyDialog.adminProtected":
+    "Süper yönetici hesapları bu iletişim kutusundan kendi kendine silinemez.",
 
   "auth.authorizing": "Oturum doğrulanıyor…",
   "auth.checking": "Oturum kontrol ediliyor…",

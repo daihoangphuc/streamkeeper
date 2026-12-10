@@ -83,6 +83,50 @@ const ptCore: CoreDict = {
   "userMenu.upgradeBadge": "Upgrade",
   "userMenu.installApp": "Instalar aplicativo",
   "userMenu.installingApp": "Instalando…",
+  "userMenu.privacyAndData": "Privacidade e Meus Dados",
+
+  "privacy.consentCheckboxLead":
+    "Concordo com o processamento das informações básicas da minha conta Google (e-mail, nome de exibição, foto de perfil) exclusivamente para operar meu espaço de trabalho no StreamKeeper, conforme",
+  "privacy.consentAnd": "e",
+  "privacy.consentRequired": "Marque a caixa de consentimento antes de entrar.",
+  "privacy.gateTitle": "Confirme seu consentimento de privacidade de dados",
+  "privacy.gateDesc":
+    "Antes de continuar, confirme seu consentimento para que o StreamKeeper processe os dados básicos da sua conta exclusivamente para operar seu espaço de trabalho.",
+  "privacy.gateBulletBasic":
+    "Apenas dados básicos da conta: e-mail do Google, nome de exibição, foto de perfil e seus canais monitorados/gravações. Sem cartões de pagamento ou dados pessoais sensíveis.",
+  "privacy.gateBulletRights":
+    "Você pode baixar seus dados, atualizar seu nome de exibição ou revogar o consentimento e excluir sua conta permanentemente a qualquer momento em Conta → Privacidade e Meus Dados.",
+  "privacy.gateSubmit": "Concordar e Continuar",
+  "privacy.gateSaving": "Salvando consentimento…",
+  "privacy.gateRecordedToast": "Consentimento de privacidade registrado",
+  "privacyDialog.title": "Privacidade e Meus Dados",
+  "privacyDialog.desc":
+    "Revise seu registro de consentimento, atualize seu nome de exibição, baixe uma cópia dos seus dados pessoais ou exclua sua conta permanentemente.",
+  "privacyDialog.consentStatusLabel": "Status do consentimento",
+  "privacyDialog.consentRecorded": "Confirmado ({date}) · Política v{version}",
+  "privacyDialog.consentPending": "Confirmação pendente",
+  "privacyDialog.dataClassNote":
+    "Apenas dados pessoais básicos (e-mail, nome de exibição, avatar). As gravações expiram automaticamente após 7 dias; contas de teste expiradas e inativas são removidas automaticamente após 30 dias.",
+  "privacyDialog.displayNameLabel": "Nome de exibição",
+  "privacyDialog.displayNamePlaceholder": "Digite o nome de exibição…",
+  "privacyDialog.saveName": "Salvar nome",
+  "privacyDialog.nameSavedToast": "Nome de exibição atualizado",
+  "privacyDialog.exportTitle": "Exportar dados pessoais",
+  "privacyDialog.exportDesc":
+    "Baixe uma cópia em JSON do seu perfil, canais monitorados, metadados das gravações e registro de consentimento.",
+  "privacyDialog.exportBtn": "Baixar JSON",
+  "privacyDialog.exportSuccessToast": "Dados pessoais exportados",
+  "privacyDialog.deleteTitle": "Revogar consentimento e excluir conta",
+  "privacyDialog.deleteDesc":
+    "Interrompe imediatamente o monitoramento de canais, remove links de gravações, limpa dados pessoais dos registros e exclui sua conta permanentemente. Esta ação não pode ser desfeita.",
+  "privacyDialog.deleteConfirmCheck":
+    "Entendo que isso exclui permanentemente minha conta e revoga meu consentimento.",
+  "privacyDialog.deleteBtn": "Excluir minha conta permanentemente",
+  "privacyDialog.deletingBtn": "Excluindo conta…",
+  "privacyDialog.deletedToast": "Conta excluída",
+  "privacyDialog.deletedDesc": "Seus dados pessoais e sua sessão foram removidos permanentemente.",
+  "privacyDialog.adminProtected":
+    "Contas de superadministrador não podem se autoexcluir por esta caixa de diálogo.",
 
   "auth.authorizing": "Autorizando sessão…",
   "auth.checking": "Verificando sessão…",

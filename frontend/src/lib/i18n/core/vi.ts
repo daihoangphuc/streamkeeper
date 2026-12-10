@@ -178,6 +178,49 @@ const viCore: Record<I18nKey, string> = {
   "userMenu.systemSettings": "Cài đặt hệ thống",
   "userMenu.installApp": "Cài đặt ứng dụng",
   "userMenu.installingApp": "Đang mở cài đặt…",
+  "userMenu.privacyAndData": "Quyền riêng tư & Dữ liệu",
+
+  "privacy.consentCheckboxLead":
+    "Tôi đồng ý cho StreamKeeper xử lý thông tin tài khoản Google cơ bản (email, tên hiển thị, ảnh đại diện) chỉ nhằm vận hành không gian làm việc của tôi, theo",
+  "privacy.consentAnd": "và",
+  "privacy.consentRequired": "Vui lòng đánh dấu ô đồng ý trước khi tiếp tục đăng nhập.",
+  "privacy.gateTitle": "Xác nhận đồng ý xử lý dữ liệu cá nhân",
+  "privacy.gateDesc":
+    "Trước khi tiếp tục, vui lòng xác nhận sự đồng ý của bạn để StreamKeeper xử lý dữ liệu tài khoản cơ bản phục vụ vận hành dịch vụ.",
+  "privacy.gateBulletBasic":
+    "Chỉ thu thập dữ liệu cá nhân cơ bản: email Google, tên hiển thị, ảnh đại diện và danh sách kênh/bản ghi của bạn. Không thu thập thẻ thanh toán hay dữ liệu cá nhân nhạy cảm.",
+  "privacy.gateBulletRights":
+    "Bạn có thể tải bản sao dữ liệu, sửa tên hiển thị hoặc rút lại sự đồng ý và xóa vĩnh viễn tài khoản bất kỳ lúc nào tại Tài khoản → Quyền riêng tư & Dữ liệu.",
+  "privacy.gateSubmit": "Đồng ý & Tiếp tục",
+  "privacy.gateSaving": "Đang lưu xác nhận…",
+  "privacy.gateRecordedToast": "Đã ghi nhận sự đồng ý bảo mật",
+  "privacyDialog.title": "Quyền riêng tư & Dữ liệu của tôi",
+  "privacyDialog.desc":
+    "Xem trạng thái đồng ý, chỉnh sửa tên hiển thị, tải bản sao dữ liệu cá nhân hoặc rút lại đồng ý và xóa vĩnh viễn tài khoản bất kỳ lúc nào.",
+  "privacyDialog.consentStatusLabel": "Trạng thái đồng ý",
+  "privacyDialog.consentRecorded": "Đã xác nhận ({date}) · Chính sách v{version}",
+  "privacyDialog.consentPending": "Chờ xác nhận",
+  "privacyDialog.dataClassNote":
+    "Chỉ lưu dữ liệu cá nhân cơ bản (email, tên hiển thị, ảnh đại diện). Bản ghi tự hết hạn sau 7 ngày; tài khoản dùng thử hết hạn không hoạt động được tự động xóa sau 30 ngày.",
+  "privacyDialog.displayNameLabel": "Tên hiển thị",
+  "privacyDialog.displayNamePlaceholder": "Nhập tên hiển thị…",
+  "privacyDialog.saveName": "Lưu tên",
+  "privacyDialog.nameSavedToast": "Đã cập nhật tên hiển thị",
+  "privacyDialog.exportTitle": "Xuất dữ liệu cá nhân",
+  "privacyDialog.exportDesc":
+    "Tải xuống bản sao JSON gồm hồ sơ tài khoản, kênh theo dõi, siêu dữ liệu bản ghi và lịch sử đồng ý của bạn.",
+  "privacyDialog.exportBtn": "Tải tệp JSON",
+  "privacyDialog.exportSuccessToast": "Đã xuất dữ liệu cá nhân",
+  "privacyDialog.deleteTitle": "Rút lại đồng ý & Xóa tài khoản",
+  "privacyDialog.deleteDesc":
+    "Dừng ngay việc theo dõi kênh, gỡ liên kết bản ghi, ẩn danh dữ liệu cá nhân trong nhật ký và xóa vĩnh viễn tài khoản của bạn. Thao tác này không thể hoàn tác.",
+  "privacyDialog.deleteConfirmCheck":
+    "Tôi hiểu thao tác này sẽ rút lại sự đồng ý và xóa vĩnh viễn toàn bộ tài khoản của tôi.",
+  "privacyDialog.deleteBtn": "Xóa vĩnh viễn tài khoản",
+  "privacyDialog.deletingBtn": "Đang xóa tài khoản…",
+  "privacyDialog.deletedToast": "Đã xóa tài khoản",
+  "privacyDialog.deletedDesc": "Dữ liệu cá nhân và phiên đăng nhập của bạn đã được xóa vĩnh viễn.",
+  "privacyDialog.adminProtected": "Tài khoản quản trị cấp cao không thể tự xóa từ hộp thoại này.",
 
   // Auth & Login
   "auth.authorizing": "Đang xác thực phiên làm việc…",

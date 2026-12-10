@@ -1,4 +1,5 @@
 import { api } from "@/lib/api-client";
+import type { UserProfile } from "@/lib/use-current-user";
 
 export interface UserAdminItem {
   id: string;
@@ -114,6 +115,24 @@ export interface UserS3StorageTestOut {
   error?: string;
 }
 
+export interface UserDataExportOut {
+  exported_at: string;
+  data_controller: string;
+  data_classification: string;
+  profile: Record<string, unknown>;
+  watched_channels: Array<Record<string, unknown>>;
+  recordings: Array<Record<string, unknown>>;
+  consent_history: Array<Record<string, unknown>>;
+}
+
+export interface SelfDeleteAccountOut {
+  ok: boolean;
+  deleted: boolean;
+  targets_detached: number;
+  recordings_unlinked: number;
+  orphaned_recordings_queued: number;
+}
+
 export const usersRepository = {
   async list(params?: {
     page?: number;
@@ -171,5 +190,32 @@ export const usersRepository = {
   async testS3Storage(payload?: UserS3StorageUpdateIn): Promise<UserS3StorageTestOut> {
     return (await api.post<UserS3StorageTestOut>("/api/v1/users/me/storage/s3/test", payload ?? {}))
       .data;
+  },
+
+  async recordMyConsent(payload: {
+    accepted: boolean;
+    policy_version?: string;
+    purposes?: string[];
+  }): Promise<UserProfile> {
+    return (await api.post<UserProfile>("/api/v1/users/me/consent", payload)).data;
+  },
+
+  async updateMyProfile(payload: { name: string | null }): Promise<UserProfile> {
+    return (await api.patch<UserProfile>("/api/v1/users/me", payload)).data;
+  },
+
+  async exportMyData(): Promise<UserDataExportOut> {
+    return (await api.get<UserDataExportOut>("/api/v1/users/me/data-export")).data;
+  },
+
+  async deleteMyAccount(payload: {
+    confirm: boolean;
+    withdraw_consent?: boolean;
+  }): Promise<SelfDeleteAccountOut> {
+    return (
+      await api.delete<SelfDeleteAccountOut>("/api/v1/users/me", {
+        body: payload,
+      })
+    ).data;
   },
 };

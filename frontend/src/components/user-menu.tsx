@@ -10,6 +10,7 @@ import {
   LogOut,
   Radio,
   Settings,
+  ShieldCheck,
   Users,
 } from "lucide-react";
 import { purgeGlobalQueryCache } from "@/lib/query-client";
@@ -26,6 +27,9 @@ export { LangToggle, ThemeToggle } from "@/components/shell-controls";
 
 const LazyConfirmDialog = lazy(() =>
   import("@/components/confirm-dialog").then((m) => ({ default: m.ConfirmDialog })),
+);
+const LazyPrivacyDataDialog = lazy(() =>
+  import("@/components/privacy-data-dialog").then((m) => ({ default: m.PrivacyDataDialog })),
 );
 
 function formatMenuPlan(tier: string): string {
@@ -162,6 +166,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
 
   const [open, setOpen] = useState(false);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
+  const [privacyDialogOpen, setPrivacyDialogOpen] = useState(false);
   const [imgBroken, setImgBroken] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -394,6 +399,22 @@ export function UserAccountMenu({ className }: { className?: string }) {
 
           <div role="separator" className="my-1 h-px bg-border" />
 
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              setPrivacyDialogOpen(true);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ShieldCheck
+              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <span>{tr("userMenu.privacyAndData")}</span>
+          </button>
+
           {canInstall ? (
             <button
               type="button"
@@ -433,6 +454,12 @@ export function UserAccountMenu({ className }: { className?: string }) {
           runLogout();
         }}
       />
+
+      {privacyDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyPrivacyDataDialog open={privacyDialogOpen} onOpenChange={setPrivacyDialogOpen} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

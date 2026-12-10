@@ -22,7 +22,7 @@ const msPrivacy: PrivacyLegalCopy = {
       shortTitle: "Skop & Data Dikumpul",
       title: "Skop & Maklumat yang Kami Kumpul",
       intro:
-        "Dasar Privasi ini terpakai kepada semua pelawat dan pengguna yang mengakses StreamKeeper. Kami hanya mengumpul data minimum yang benar-benar diperlukan untuk mengendalikan platform ini dengan selamat:",
+        "Dasar Privasi ini terpakai kepada semua pelawat dan pengguna yang mengakses StreamKeeper. Kami hanya mengumpul data peribadi asas yang benar-benar diperlukan untuk mengendalikan platform ini dengan selamat (tidak pernah mengumpul data peribadi sensitif atau profil pengiklanan tingkah laku):",
       bulletGoogle:
         "Profil akaun Google: alamat e-mel, nama paparan dan gambar profil yang digunakan untuk mencipta dan mengenal pasti akaun anda.",
       bulletActivity:
@@ -66,7 +66,7 @@ const msPrivacy: PrivacyLegalCopy = {
       bulletGoogle:
         "Google Identity Services: mengesahkan akaun Google anda apabila anda memilih untuk log masuk.",
       bulletNetwork:
-        "Keselamatan rangkaian global & penghantaran kandungan: melindungi sambungan dan mempercepatkan pemuatan video merentasi pelbagai peranti.",
+        "Infrastruktur awan & keselamatan rangkaian global: melindungi sambungan, mempercepatkan penghantaran video merentasi rantau, serta mungkin memproses atau menyimpan data pada pelayan awan jauh di luar negara anda dengan penyulitan TLS/AES-256-GCM.",
       bulletPayment:
         "Rakan pengesahan pembayaran (semasa menaik taraf): hanya menerima kod pesanan dan amaun yang diperlukan untuk mengesahkan naik taraf.",
     },
@@ -74,8 +74,8 @@ const msPrivacy: PrivacyLegalCopy = {
       shortTitle: "Penyimpanan & Pembersihan",
       title: "Penyimpanan Rakaman & Pembersihan Automatik",
       paragraphs: [
-        "Rakaman yang diarkibkan disimpan pada storan awan terurus mengikut dasar penyimpanan platform yang berkuat kuasa. Eksport MP4 sementara yang tamat tempoh dan rakaman yang melepasi tempoh penyimpanan akan dibersihkan secara automatik.",
-        "Apabila anda memadamkan rakaman atau membuang saluran dalam akaun anda, pautan pemilikan anda akan dialih keluar serta-merta; fail storan asas akan dipadamkan secara kekal sebaik sahaja tiada lagi akaun lain yang merujuknya.",
+        "Rakaman yang diarkibkan disimpan pada storan awan terurus mengikut dasar penyimpanan platform yang berkuat kuasa (lalai 7 hari). Eksport MP4 sementara yang tamat tempoh, rakaman yang melepasi tempoh penyimpanan, serta akaun percubaan percuma tamat tempoh yang tidak aktif (selepas 30 hari dari tarikh tamat tempoh) akan dibersihkan secara automatik.",
+        "Apabila anda memadamkan rakaman, membuang saluran, atau memadamkan akaun anda melalui Akaun → Privasi & Data Saya, data peribadi dan pautan pemilikan anda akan dialih keluar serta-merta; fail storan asas akan dipadamkan secara kekal sebaik sahaja tiada lagi akaun lain yang merujuknya.",
       ],
     },
     userRights: {
@@ -89,7 +89,7 @@ const msPrivacy: PrivacyLegalCopy = {
       bulletManage:
         "Menambah, menjeda atau memadamkan saluran yang dipantau dan rakaman yang dipautkan kepada akaun anda pada bila-bila masa.",
       bulletDelete:
-        "Memohon pemadaman kekal akaun anda dan rekod berkaitan dengan menghubungi pentadbir StreamKeeper.",
+        "Muat turun salinan JSON data peribadi anda, sunting nama paparan anda, atau tarik balik persetujuan dan padamkan akaun anda secara kekal serta-merta melalui Akaun → Privasi & Data Saya. Permintaan kepada pentadbir akan diakui terima dalam tempoh 2 hari bekerja.",
       bulletDmca:
         "Menghantar notis penurunan hak cipta (DMCA) berserta pautan saluran atau rakaman khusus untuk semakan dan pembuangan segera.",
     },

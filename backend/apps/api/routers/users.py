@@ -1,6 +1,7 @@
 """User management and personal storage settings endpoints."""
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from datetime import timedelta
@@ -8,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import and_, delete, distinct, func, literal, or_, select, update
+from sqlalchemy import and_, delete, distinct, exists, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import (
@@ -41,11 +42,13 @@ from packages.db.models import (
     AuditLog,
     OrganizationMember,
     PaymentOrder,
+    Platform,
     RecordingFile,
     RecordingSession,
     Target,
     User,
     UserRecording,
+    UserRecordingWindow,
     UserTarget,
     Webhook,
 )
@@ -92,6 +95,183 @@ class UserProfileOut(BaseModel):
     free_trial_enforced: bool = True
     is_suspended: bool = False
     suspended_reason: str | None = None
+    privacy_consent_at: UtcDatetime | None = None
+    privacy_policy_version: str | None = None
+    current_privacy_policy_version: str = "2026-12-10"
+    requires_privacy_consent: bool = False
+
+
+class PrivacyConsentIn(BaseModel):
+    accepted: bool
+    policy_version: str | None = Field(default=None, max_length=64)
+    purposes: list[str] | None = Field(default=None, max_length=12)
+
+
+class SelfProfileUpdateIn(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+
+
+class SelfDeleteAccountIn(BaseModel):
+    confirm: bool = False
+    withdraw_consent: bool = True
+
+
+class UserDataExportOut(BaseModel):
+    exported_at: UtcDatetime
+    data_controller: str = "StreamKeeper"
+    data_classification: str = "basic_personal_data_only"
+    profile: dict[str, Any]
+    watched_channels: list[dict[str, Any]]
+    recordings: list[dict[str, Any]]
+    consent_history: list[dict[str, Any]]
+
+
+def _build_user_profile_out(
+    user: User,
+    *,
+    auth_type: str,
+    targets_used: int,
+) -> UserProfileOut:
+    settings = get_settings()
+    entitlements = resolve_user_entitlements(user, settings)
+    caller_is_admin = is_admin_user(user)
+    billing_enabled = is_billing_enabled_for_user(user, settings)
+    effective_billing_mode = (
+        settings.normalized_billing_mode
+        if caller_is_admin
+        else ("enabled" if billing_enabled else "hidden")
+    )
+    current_policy_version = settings.privacy_policy_version
+    consent_at = as_utc(getattr(user, "privacy_consent_at", None))
+    consent_version = (getattr(user, "privacy_policy_version", None) or "").strip() or None
+    requires_consent = (
+        not caller_is_admin
+        and (consent_at is None or consent_version != current_policy_version)
+    )
+    return UserProfileOut(
+        id=str(user.id),
+        email=user.email,
+        name=user.name,
+        picture=user.picture,
+        role=user.role,
+        is_admin=caller_is_admin,
+        is_env_admin=is_configured_super_admin(user) if caller_is_admin else False,
+        auth_subject=user.auth_subject if caller_is_admin else None,
+        auth_type=auth_type,
+        plan_tier=entitlements.plan_tier,
+        configured_plan_tier=entitlements.configured_plan_tier,
+        is_plan_expired=entitlements.is_plan_expired,
+        is_trial=entitlements.is_trial,
+        is_unlimited=entitlements.is_unlimited,
+        can_record=entitlements.can_record,
+        trial_days_remaining=entitlements.trial_days_remaining,
+        plan_expires_at=entitlements.plan_expires_at,
+        max_targets=entitlements.max_targets,
+        targets_used=targets_used,
+        can_export_mp4=entitlements.can_export_mp4,
+        billing_enabled=billing_enabled,
+        billing_mode=effective_billing_mode,
+        free_trial_enforced=bool(getattr(settings, "free_trial_enforced", True)),
+        is_suspended=bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user),
+        suspended_reason=getattr(user, "suspended_reason", None),
+        privacy_consent_at=consent_at,
+        privacy_policy_version=consent_version,
+        current_privacy_policy_version=current_policy_version,
+        requires_privacy_consent=requires_consent,
+    )
+
+
+async def erase_user_personal_data(
+    db: AsyncSession,
+    target_user: User,
+    *,
+    action: str,
+    consent_withdrawn: bool = True,
+) -> dict[str, int]:
+    """Permanently delete a user's account, personal data, owned links, and scrub PII from logs.
+
+    Satisfies Vietnam Personal Data Protection Law (Law 91/2025/QH15 Art. 10 & Decree 356/2025/ND-CP Art. 5)
+    for immediate self-service erasure and automated expired-trial data minimization.
+    """
+    uid = target_user.id
+    watched_target_ids = list(
+        (await db.execute(select(UserTarget.target_id).where(UserTarget.user_id == uid)))
+        .scalars()
+        .all()
+    )
+    linked_rec_ids = list(
+        (await db.execute(select(UserRecording.recording_file_id).where(UserRecording.user_id == uid)))
+        .scalars()
+        .all()
+    )
+
+    await db.execute(delete(UserTarget).where(UserTarget.user_id == uid))
+    await db.execute(delete(UserRecording).where(UserRecording.user_id == uid))
+    await db.execute(delete(UserRecordingWindow).where(UserRecordingWindow.user_id == uid))
+    await db.execute(delete(Webhook).where(Webhook.user_id == uid))
+    await db.execute(delete(OrganizationMember).where(OrganizationMember.user_id == uid))
+    await db.execute(delete(PaymentOrder).where(PaymentOrder.user_id == uid))
+    await db.execute(
+        update(RecordingFile).where(RecordingFile.owner_user_id == uid).values(owner_user_id=None)
+    )
+    # Scrub personal data (email/IP/metadata) from user's historical audit trail.
+    await db.execute(
+        update(AuditLog)
+        .where(AuditLog.user_id == uid)
+        .values(
+            user_id=None,
+            ip_address=None,
+            payload_json={"redacted": "user_erased"},
+        )
+    )
+    await db.flush()
+
+    for tid in watched_target_ids:
+        tgt = await db.get(Target, tid)
+        if tgt is not None:
+            await detach_target(db, tgt)
+
+    orphaned_recordings_queued = 0
+    if linked_rec_ids:
+        still_held = exists(
+            select(literal(1))
+            .select_from(UserRecording)
+            .where(UserRecording.recording_file_id == RecordingFile.id)
+        )
+        res_orphan = await db.execute(
+            update(RecordingFile)
+            .where(
+                RecordingFile.id.in_(linked_rec_ids),
+                RecordingFile.state != "deleted",
+                ~still_held,
+            )
+            .values(state="deleting", delete_progress_done=0, delete_error=None)
+        )
+        orphaned_recordings_queued = int(res_orphan.rowcount or 0)
+
+    await db.delete(target_user)
+    # Record a zero-PII compliance receipt proving erasure occurred without retaining personal data.
+    anon_digest = hashlib.sha256(str(uid).encode("utf-8")).hexdigest()[:16]
+    db.add(
+        AuditLog(
+            user_id=None,
+            action=action,
+            resource_type="user_erasure",
+            resource_id=anon_digest,
+            ip_address=None,
+            payload_json={
+                "consent_withdrawn": bool(consent_withdrawn),
+                "targets_detached": len(watched_target_ids),
+                "recordings_unlinked": len(linked_rec_ids),
+                "orphaned_recordings_queued": orphaned_recordings_queued,
+            },
+        )
+    )
+    return {
+        "targets_detached": len(watched_target_ids),
+        "recordings_unlinked": len(linked_rec_ids),
+        "orphaned_recordings_queued": orphaned_recordings_queued,
+    }
 
 
 class UserStorageSettingsOut(BaseModel):
@@ -121,8 +301,6 @@ async def get_current_user_profile(
     db: AsyncSession = Depends(get_session),
 ) -> UserProfileOut:
     auth_type = getattr(request.state, "auth_type", "api_key")
-    settings = get_settings()
-    entitlements = resolve_user_entitlements(user, settings)
     targets_used = int(
         (
             await db.execute(
@@ -131,40 +309,242 @@ async def get_current_user_profile(
         ).scalar_one()
         or 0
     )
-    caller_is_admin = is_admin_user(user)
-    billing_enabled = is_billing_enabled_for_user(user, settings)
-    effective_billing_mode = (
-        settings.normalized_billing_mode
-        if caller_is_admin
-        else ("enabled" if billing_enabled else "hidden")
+    return _build_user_profile_out(user, auth_type=auth_type, targets_used=targets_used)
+
+
+@router.post("/me/consent", response_model=UserProfileOut)
+async def record_my_privacy_consent(
+    payload: PrivacyConsentIn,
+    request: Request,
+    user: User = Depends(get_current_user_allow_suspended),
+    db: AsyncSession = Depends(get_session),
+) -> UserProfileOut:
+    """Record verifiable, explicit opt-in consent for basic personal data processing (Law 91/2025/QH15 Art. 9)."""
+    if not payload.accepted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit opt-in consent is required.",
+        )
+    db_user = await db.get(User, user.id)
+    if db_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    settings = get_settings()
+    policy_version = settings.privacy_policy_version
+    now = utc_now()
+    purposes = [
+        str(p).strip()[:64]
+        for p in (payload.purposes or ["account_authentication", "service_operation"])
+        if str(p).strip()
+    ] or ["account_authentication", "service_operation"]
+
+    db_user.privacy_consent_at = now
+    db_user.privacy_policy_version = policy_version
+    await record_audit_log(
+        session=db,
+        user_id=db_user.id,
+        action="user.privacy_consent_recorded",
+        resource_type="user",
+        resource_id=str(db_user.id),
+        ip_address=extract_client_ip(request),
+        payload_json={
+            "policy_version": policy_version,
+            "requested_version": (payload.policy_version or "").strip()[:64] or None,
+            "purposes": purposes,
+            "method": "explicit_checkbox",
+        },
     )
-    return UserProfileOut(
-        id=str(user.id),
-        email=user.email,
-        name=user.name,
-        picture=user.picture,
-        role=user.role,
-        is_admin=caller_is_admin,
-        is_env_admin=is_configured_super_admin(user) if caller_is_admin else False,
-        auth_subject=user.auth_subject if caller_is_admin else None,
-        auth_type=auth_type,
-        plan_tier=entitlements.plan_tier,
-        configured_plan_tier=entitlements.configured_plan_tier,
-        is_plan_expired=entitlements.is_plan_expired,
-        is_trial=entitlements.is_trial,
-        is_unlimited=entitlements.is_unlimited,
-        can_record=entitlements.can_record,
-        trial_days_remaining=entitlements.trial_days_remaining,
-        plan_expires_at=entitlements.plan_expires_at,
-        max_targets=entitlements.max_targets,
-        targets_used=targets_used,
-        can_export_mp4=entitlements.can_export_mp4,
-        billing_enabled=billing_enabled,
-        billing_mode=effective_billing_mode,
-        free_trial_enforced=bool(getattr(settings, "free_trial_enforced", True)),
-        is_suspended=bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user),
-        suspended_reason=getattr(user, "suspended_reason", None),
+    await db.commit()
+    await db.refresh(db_user)
+    invalidate_api_key_cache(db_user.id)
+
+    targets_used = int(
+        (
+            await db.execute(
+                select(func.count()).select_from(UserTarget).where(UserTarget.user_id == db_user.id)
+            )
+        ).scalar_one()
+        or 0
     )
+    auth_type = getattr(request.state, "auth_type", "api_key")
+    return _build_user_profile_out(db_user, auth_type=auth_type, targets_used=targets_used)
+
+
+@router.patch("/me", response_model=UserProfileOut)
+async def update_my_profile(
+    payload: SelfProfileUpdateIn,
+    request: Request,
+    user: User = Depends(get_current_user_allow_suspended),
+    db: AsyncSession = Depends(get_session),
+) -> UserProfileOut:
+    """Right to rectification: allow the user to update their own display name."""
+    db_user = await db.get(User, user.id)
+    if db_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    if "name" in payload.model_fields_set:
+        clean_name = (payload.name or "").strip()
+        db_user.name = clean_name[:120] if clean_name else None
+        await db.commit()
+        await db.refresh(db_user)
+        invalidate_api_key_cache(db_user.id)
+
+    targets_used = int(
+        (
+            await db.execute(
+                select(func.count()).select_from(UserTarget).where(UserTarget.user_id == db_user.id)
+            )
+        ).scalar_one()
+        or 0
+    )
+    auth_type = getattr(request.state, "auth_type", "api_key")
+    return _build_user_profile_out(db_user, auth_type=auth_type, targets_used=targets_used)
+
+
+@router.get("/me/data-export", response_model=UserDataExportOut)
+async def export_my_personal_data(
+    user: User = Depends(get_current_user_allow_suspended),
+    db: AsyncSession = Depends(get_session),
+) -> UserDataExportOut:
+    """Right to access & portability: export all personal data held for the authenticated user."""
+    db_user = await db.get(User, user.id)
+    if db_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    settings = get_settings()
+    ent = resolve_user_entitlements(db_user, settings)
+
+    target_rows = (
+        await db.execute(
+            select(UserTarget, Target, Platform)
+            .join(Target, Target.id == UserTarget.target_id)
+            .join(Platform, Platform.id == Target.platform_id)
+            .where(UserTarget.user_id == db_user.id)
+            .order_by(UserTarget.added_at.desc())
+        )
+    ).all()
+    watched_channels = [
+        {
+            "platform": plat.code,
+            "username": tgt.external_username,
+            "display_name": tgt.display_name,
+            "status": ut.status,
+            "added_at": as_utc(ut.added_at).isoformat() if ut.added_at else None,
+        }
+        for ut, tgt, plat in target_rows
+    ]
+
+    rec_rows = (
+        await db.execute(
+            select(UserRecording, RecordingFile)
+            .join(RecordingFile, RecordingFile.id == UserRecording.recording_file_id)
+            .where(UserRecording.user_id == db_user.id, RecordingFile.state != "deleted")
+            .order_by(UserRecording.created_at.desc())
+            .limit(500)
+        )
+    ).all()
+    recordings_list = [
+        {
+            "recording_id": str(rf.id),
+            "format": rf.format,
+            "duration_seconds": rf.duration_seconds,
+            "file_size_bytes": rf.file_size_bytes,
+            "state": rf.state,
+            "created_at": as_utc(rf.created_at).isoformat() if rf.created_at else None,
+        }
+        for _ur, rf in rec_rows
+    ]
+
+    consent_logs = (
+        await db.execute(
+            select(AuditLog)
+            .where(
+                AuditLog.user_id == db_user.id,
+                AuditLog.action == "user.privacy_consent_recorded",
+            )
+            .order_by(AuditLog.created_at.desc())
+            .limit(20)
+        )
+    ).scalars().all()
+    consent_history = [
+        {
+            "recorded_at": as_utc(entry.created_at).isoformat() if entry.created_at else None,
+            "policy_version": (entry.payload_json or {}).get("policy_version"),
+            "purposes": (entry.payload_json or {}).get("purposes", []),
+            "method": (entry.payload_json or {}).get("method"),
+        }
+        for entry in consent_logs
+    ]
+
+    return UserDataExportOut(
+        exported_at=utc_now(),
+        profile={
+            "id": str(db_user.id),
+            "email": db_user.email,
+            "name": db_user.name,
+            "picture": db_user.picture,
+            "role": db_user.role,
+            "plan_tier": ent.plan_tier,
+            "is_trial": ent.is_trial,
+            "plan_expires_at": as_utc(db_user.plan_expires_at).isoformat() if db_user.plan_expires_at else None,
+            "privacy_consent_at": (
+                as_utc(db_user.privacy_consent_at).isoformat() if db_user.privacy_consent_at else None
+            ),
+            "privacy_policy_version": db_user.privacy_policy_version,
+            "created_at": as_utc(db_user.created_at).isoformat() if db_user.created_at else None,
+        },
+        watched_channels=watched_channels,
+        recordings=recordings_list,
+        consent_history=consent_history,
+    )
+
+
+@router.delete("/me", response_model=dict[str, Any])
+async def delete_my_account(
+    payload: SelfDeleteAccountIn,
+    user: User = Depends(get_current_user_allow_suspended),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Right to withdraw consent & immediate self-service account/personal data erasure."""
+    if not payload.confirm:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit confirmation is required to permanently delete your account.",
+        )
+    db_user = await db.get(User, user.id)
+    if db_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if is_configured_super_admin(db_user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Super-admin accounts configured in ADMIN_EMAILS cannot self-delete.",
+        )
+    if db_user.role == "owner":
+        owner_count = int(
+            (await db.execute(select(func.count(User.id)).where(User.role == "owner"))).scalar()
+            or 0
+        )
+        if owner_count <= 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot delete the sole owner account.",
+            )
+
+    uid = db_user.id
+    summary = await erase_user_personal_data(
+        db,
+        db_user,
+        action="user.self_deleted_erasure",
+        consent_withdrawn=payload.withdraw_consent,
+    )
+    await db.commit()
+    invalidate_api_key_cache(uid)
+    log.info("user.self_deleted_erasure", **summary)
+    return {
+        "ok": True,
+        "deleted": True,
+        **summary,
+    }
 
 
 _TG_CHAT_ID_RE = re.compile(r"^(?:-?\d{3,20}|@[A-Za-z0-9_]{4,64})$")

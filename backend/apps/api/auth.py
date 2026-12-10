@@ -49,6 +49,7 @@ _API_KEY_SNAPSHOT_FIELDS = (
     "id", "email", "name", "picture", "api_key_hash", "role",
     "plan_tier", "max_targets_override", "plan_expires_at",
     "is_suspended", "suspended_reason",
+    "privacy_consent_at", "privacy_policy_version", "created_at",
     "telegram_chat_id", "telegram_bot_token", "auth_subject",
 )
 

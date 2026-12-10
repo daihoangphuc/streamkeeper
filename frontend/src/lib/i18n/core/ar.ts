@@ -83,6 +83,48 @@ const arCore: CoreDict = {
   "userMenu.upgradeBadge": "ترقية",
   "userMenu.installApp": "تثبيت التطبيق",
   "userMenu.installingApp": "جارٍ التثبيت…",
+  "userMenu.privacyAndData": "الخصوصية وبياناتي",
+
+  "privacy.consentCheckboxLead":
+    "أوافق على معالجة بيانات حساب Google الأساسية الخاصة بي (البريد الإلكتروني، والاسم المعروض، وصورة الملف الشخصي) فقط لتشغيل مساحة عمل StreamKeeper الخاصة بي، بموجب",
+  "privacy.consentAnd": "و",
+  "privacy.consentRequired": "يرجى تحديد مربع الموافقة قبل تسجيل الدخول.",
+  "privacy.gateTitle": "أكّد موافقتك على خصوصية البيانات",
+  "privacy.gateDesc":
+    "قبل المتابعة، يرجى تأكيد موافقتك على قيام StreamKeeper بمعالجة تفاصيل حسابك الأساسية فقط لتشغيل مساحة العمل الخاصة بك.",
+  "privacy.gateBulletBasic":
+    "بيانات الحساب الأساسية فقط: بريد Google الإلكتروني، والاسم المعروض، وصورة الملف الشخصي، وقنواتك المراقَبة/تسجيلاتك. دون بطاقات دفع أو بيانات شخصية حساسة.",
+  "privacy.gateBulletRights":
+    "يمكنك تنزيل بياناتك أو تحديث الاسم المعروض أو سحب الموافقة وحذف حسابك نهائياً في أي وقت من الحساب ← الخصوصية وبياناتي.",
+  "privacy.gateSubmit": "موافقة ومتابعة",
+  "privacy.gateSaving": "جارٍ حفظ الموافقة…",
+  "privacy.gateRecordedToast": "تم تسجيل الموافقة على الخصوصية",
+  "privacyDialog.title": "الخصوصية وبياناتي",
+  "privacyDialog.desc":
+    "راجع سجل موافقتك، أو حدّث الاسم المعروض، أو نزّل نسخة من بياناتك الشخصية، أو احذف حسابك نهائياً.",
+  "privacyDialog.consentStatusLabel": "حالة الموافقة",
+  "privacyDialog.consentRecorded": "تم التأكيد ({date}) · السياسة v{version}",
+  "privacyDialog.consentPending": "بانتظار التأكيد",
+  "privacyDialog.dataClassNote":
+    "بيانات شخصية أساسية فقط (البريد الإلكتروني، والاسم المعروض، والصورة الرمزية). تنتهي صلاحية التسجيلات تلقائياً بعد 7 أيام؛ وتُحذف الحسابات التجريبية المنتهية وغير النشطة تلقائياً بعد 30 يوماً.",
+  "privacyDialog.displayNameLabel": "الاسم المعروض",
+  "privacyDialog.displayNamePlaceholder": "أدخل الاسم المعروض…",
+  "privacyDialog.saveName": "حفظ الاسم",
+  "privacyDialog.nameSavedToast": "تم تحديث الاسم المعروض",
+  "privacyDialog.exportTitle": "تصدير البيانات الشخصية",
+  "privacyDialog.exportDesc":
+    "نزّل نسخة JSON تحتوي على ملفك الشخصي والقنوات المراقَبة والبيانات الوصفية للتسجيلات وسجل الموافقة.",
+  "privacyDialog.exportBtn": "تنزيل JSON",
+  "privacyDialog.exportSuccessToast": "تم تصدير البيانات الشخصية",
+  "privacyDialog.deleteTitle": "سحب الموافقة وحذف الحساب",
+  "privacyDialog.deleteDesc":
+    "يوقف مراقبة القنوات فوراً، ويزيل روابط التسجيلات، ويمسح البيانات الشخصية من السجلات، ويحذف حسابك نهائياً. لا يمكن التراجع عن هذا الإجراء.",
+  "privacyDialog.deleteConfirmCheck": "أفهم أن هذا الإجراء سيحذف حسابي نهائياً ويسحب موافقتي.",
+  "privacyDialog.deleteBtn": "حذف حسابي نهائياً",
+  "privacyDialog.deletingBtn": "جارٍ حذف الحساب…",
+  "privacyDialog.deletedToast": "تم حذف الحساب",
+  "privacyDialog.deletedDesc": "تمت إزالة بياناتك الشخصية وجلستك نهائياً.",
+  "privacyDialog.adminProtected": "لا يمكن لحسابات المشرف العام حذف نفسها من مربع الحوار هذا.",
 
   "auth.authorizing": "جارٍ توثيق الجلسة…",
   "auth.checking": "جارٍ التحقق من الجلسة…",

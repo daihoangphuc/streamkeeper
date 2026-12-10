@@ -22,7 +22,7 @@ const viPrivacy: PrivacyLegalCopy = {
       shortTitle: "Phạm vi & Dữ liệu thu thập",
       title: "Phạm vi áp dụng & Thông tin chúng tôi thu thập",
       intro:
-        "Chính sách Bảo mật này áp dụng cho toàn bộ người dùng truy cập và sử dụng nền tảng StreamKeeper. Chúng tôi chỉ thu thập lượng thông tin tối thiểu cần thiết để vận hành dịch vụ ổn định và an toàn:",
+        "Chính sách Bảo mật này áp dụng cho toàn bộ người dùng truy cập và sử dụng nền tảng StreamKeeper. Chúng tôi chỉ thu thập dữ liệu cá nhân cơ bản ở mức tối thiểu cần thiết để vận hành dịch vụ an toàn (không thu thập dữ liệu cá nhân nhạy cảm hay hồ sơ theo dõi hành vi quảng cáo):",
       bulletGoogle:
         "Thông tin tài khoản Google: địa chỉ email, tên hiển thị và ảnh đại diện để khởi tạo và định danh tài khoản của bạn.",
       bulletActivity:
@@ -65,7 +65,7 @@ const viPrivacy: PrivacyLegalCopy = {
       bulletGoogle:
         "Google Identity Services: xác thực đăng nhập bằng tài khoản Google khi bạn chọn đăng nhập.",
       bulletNetwork:
-        "Hạ tầng bảo mật và phân phối nội dung toàn cầu: bảo vệ kết nối an toàn và tăng tốc độ tải video trên mọi thiết bị.",
+        "Hạ tầng bảo mật mạng và điện toán đám mây toàn cầu: bảo vệ kết nối, tăng tốc phát video đa khu vực và có thể xử lý hoặc lưu trữ dữ liệu trên máy chủ đám mây quốc tế với mã hóa TLS/AES-256-GCM.",
       bulletPayment:
         "Đơn vị trung gian xác nhận thanh toán (khi bạn nâng cấp gói): chỉ tiếp nhận mã đơn hàng và số tiền giao dịch để xác nhận kích hoạt gói.",
     },
@@ -73,8 +73,8 @@ const viPrivacy: PrivacyLegalCopy = {
       shortTitle: "Lưu giữ & Tự động dọn dẹp",
       title: "Lưu giữ bản ghi & Cơ chế tự động dọn dẹp",
       paragraphs: [
-        "Các bản ghi livestream được lưu trữ trên hạ tầng đám mây phía máy chủ theo chính sách lưu giữ hiện hành của hệ thống. Để đảm bảo hiệu năng và dung lượng cho mọi người dùng, các bản ghi quá thời hạn lưu giữ hoặc các tệp tạm xuất MP4 đã hết hạn sẽ được dọn dẹp tự động.",
-        "Khi bạn tự tay xóa một bản ghi hoặc ngừng theo dõi một kênh trong tài khoản, liên kết sở hữu của bạn được gỡ ngay lập tức; khi không còn tài khoản nào giữ liên kết tới bản ghi đó, hệ thống sẽ xóa vĩnh viễn tệp lưu trữ gốc.",
+        "Các bản ghi livestream được lưu trữ theo chính sách lưu giữ hiện hành (mặc định 7 ngày). Các bản ghi quá hạn lưu trữ, tệp tạm xuất MP4 hết hạn và các tài khoản dùng thử miễn phí hết hạn không còn hoạt động (sau 30 ngày kể từ khi hết hạn) sẽ được hệ thống tự động dọn dẹp.",
+        "Khi bạn tự xóa bản ghi, gỡ kênh hoặc xóa tài khoản tại Tài khoản → Quyền riêng tư & Dữ liệu, dữ liệu cá nhân và liên kết sở hữu của bạn được xóa ngay lập tức; tệp lưu trữ gốc sẽ bị xóa vĩnh viễn khi không còn tài khoản nào tham chiếu.",
       ],
     },
     userRights: {
@@ -88,7 +88,7 @@ const viPrivacy: PrivacyLegalCopy = {
       bulletManage:
         "Chủ động thêm, tạm dừng hoặc xóa bất kỳ kênh theo dõi và bản ghi nào gắn với tài khoản của bạn.",
       bulletDelete:
-        "Yêu cầu xóa hoàn toàn tài khoản và toàn bộ dữ liệu cá nhân liên quan bằng cách liên hệ trực tiếp với quản trị viên hệ thống.",
+        "Chủ động tải bản sao JSON dữ liệu cá nhân, chỉnh sửa tên hiển thị, hoặc rút lại sự đồng ý và xóa vĩnh viễn tài khoản ngay lập tức tại mục Tài khoản → Quyền riêng tư & Dữ liệu. Các yêu cầu gửi quản trị viên được phản hồi trong vòng 2 ngày làm việc.",
       bulletDmca:
         "Gửi yêu cầu gỡ bỏ nội dung vi phạm bản quyền (DMCA) tới quản trị viên StreamKeeper kèm đường dẫn hoặc thông tin nhận diện cụ thể để được xem xét và xử lý kịp thời.",
     },

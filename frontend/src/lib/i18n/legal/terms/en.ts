@@ -84,6 +84,11 @@ export const enTerms: TermsLegalCopy = {
         "Prohibition against denial-of-service attacks, vulnerability scanning, export abuse, or forged payment confirmations.",
         "MP4 export tasks may queue fairly during peak load periods.",
       ],
+      bulletsNoBilling: [
+        "Reasonable request rate limits to keep automated recording reliable for everyone.",
+        "Prohibition against denial-of-service attacks, vulnerability scanning, or automated export abuse.",
+        "MP4 export tasks may queue fairly during peak load periods.",
+      ],
     },
     availability: {
       shortTitle: "Availability & Disclaimer",
@@ -99,6 +104,10 @@ export const enTerms: TermsLegalCopy = {
       paragraphs: [
         "Administrators reserve the right to suspend, restrict, or terminate accounts that materially breach these terms, forge billing transactions, or threaten platform stability.",
         "These Terms of Service may be revised periodically to reflect new capabilities or operational rules. Continued use of StreamKeeper constitutes acceptance of the latest published version.",
+      ],
+      paragraphsNoBilling: [
+        "Administrators reserve the right to suspend, restrict, or terminate accounts that materially breach these terms, abuse shared recording capacity, or threaten platform stability.",
+        "These Terms of Service may be revised periodically to reflect new capabilities or operational rules. Where material data-processing changes occur, we will request updated explicit consent.",
       ],
     },
   },

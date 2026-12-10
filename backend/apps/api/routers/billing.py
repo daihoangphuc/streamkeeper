@@ -808,6 +808,38 @@ async def get_billing_plans() -> BillingPlansOut:
     free_limit = resolve_free_max_targets(settings)
     free_can_export = resolve_free_can_export_mp4(None, settings)
     polar_ready = is_polar_configured(settings)
+    free_plan = BillingPlanOut(
+        id=PLAN_FREE,
+        max_targets=free_limit,
+        can_export_mp4=free_can_export,
+        is_trial=trial_enforced,
+        trial_days=FREE_TRIAL_DAYS if trial_enforced else None,
+        prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_FREE]),
+        prices_vnd=dict(PLAN_PRICES_VND[PLAN_FREE]),
+        cycle_days=dict(BILLING_CYCLE_DAYS),
+    )
+    visible_plans = [free_plan]
+    if public_enabled:
+        visible_plans.extend(
+            [
+                BillingPlanOut(
+                    id=PLAN_PRO,
+                    max_targets=PRO_MAX_TARGETS,
+                    can_export_mp4=True,
+                    prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_PRO]),
+                    prices_vnd=dict(PLAN_PRICES_VND[PLAN_PRO]),
+                    cycle_days=dict(BILLING_CYCLE_DAYS),
+                ),
+                BillingPlanOut(
+                    id=PLAN_STUDIO,
+                    max_targets=STUDIO_MAX_TARGETS,
+                    can_export_mp4=True,
+                    prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_STUDIO]),
+                    prices_vnd=dict(PLAN_PRICES_VND[PLAN_STUDIO]),
+                    cycle_days=dict(BILLING_CYCLE_DAYS),
+                ),
+            ]
+        )
     return BillingPlansOut(
         billing_mode=public_mode,
         billing_enabled=public_enabled,
@@ -821,34 +853,7 @@ async def get_billing_plans() -> BillingPlansOut:
         supported_providers=["polar"] if (public_enabled and polar_ready) else [],
         bank_name=None,
         bank_account_masked=None,
-        plans=[
-            BillingPlanOut(
-                id=PLAN_FREE,
-                max_targets=free_limit,
-                can_export_mp4=free_can_export,
-                is_trial=trial_enforced,
-                trial_days=FREE_TRIAL_DAYS if trial_enforced else None,
-                prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_FREE]),
-                prices_vnd=dict(PLAN_PRICES_VND[PLAN_FREE]),
-                cycle_days=dict(BILLING_CYCLE_DAYS),
-            ),
-            BillingPlanOut(
-                id=PLAN_PRO,
-                max_targets=PRO_MAX_TARGETS,
-                can_export_mp4=True,
-                prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_PRO]),
-                prices_vnd=dict(PLAN_PRICES_VND[PLAN_PRO]),
-                cycle_days=dict(BILLING_CYCLE_DAYS),
-            ),
-            BillingPlanOut(
-                id=PLAN_STUDIO,
-                max_targets=STUDIO_MAX_TARGETS,
-                can_export_mp4=True,
-                prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_STUDIO]),
-                prices_vnd=dict(PLAN_PRICES_VND[PLAN_STUDIO]),
-                cycle_days=dict(BILLING_CYCLE_DAYS),
-            ),
-        ],
+        plans=visible_plans,
     )
 
 
@@ -1854,6 +1859,20 @@ async def _handle_polar_webhook(
                     order_code=order.order_code,
                 )
 
+            order_user = await db.get(User, order.user_id)
+            if order_user is not None and not is_billing_enabled_for_user(order_user, settings):
+                log.warning(
+                    "billing.polar_upgrade_blocked_billing_disabled",
+                    event_type=event_type,
+                    order_code=order.order_code,
+                    user_id=str(order_user.id),
+                )
+                return WebhookResultOut(
+                    ok=True,
+                    status="billing_disabled",
+                    order_code=order.order_code,
+                )
+
             outcome = await _fulfill_order(
                 db,
                 order,
@@ -1900,6 +1919,19 @@ async def _handle_polar_webhook(
             return WebhookResultOut(
                 ok=True,
                 status="user_not_found",
+                order_code=verification.order_code,
+            )
+
+        if not is_billing_enabled_for_user(target_user, settings):
+            log.warning(
+                "billing.polar_upgrade_blocked_billing_disabled",
+                event_type=event_type,
+                order_code=verification.order_code,
+                user_id=str(target_user.id),
+            )
+            return WebhookResultOut(
+                ok=True,
+                status="billing_disabled",
                 order_code=verification.order_code,
             )
 
@@ -2073,6 +2105,18 @@ async def _handle_polar_webhook(
             return WebhookResultOut(ok=True, status="revoked", order_code=verification.order_code)
 
         if sub_status in ("active", "trialing"):
+            if not is_billing_enabled_for_user(target_user, settings):
+                log.warning(
+                    "billing.polar_upgrade_blocked_billing_disabled",
+                    event_type=event_type,
+                    order_code=verification.order_code,
+                    user_id=str(target_user.id),
+                )
+                return WebhookResultOut(
+                    ok=True,
+                    status="billing_disabled",
+                    order_code=verification.order_code,
+                )
             resolved_plan = resolve_plan_from_polar_product(settings, verification.product_id)
             plan_tier = resolved_plan[0] if resolved_plan else verification.plan_tier
             billing_cycle = resolved_plan[1] if resolved_plan else verification.billing_cycle
@@ -2321,6 +2365,23 @@ async def billing_webhook(
             provider=adapter.name,
         )
         return WebhookResultOut(ok=True, status="underpaid", order_code=order_code)
+
+    if settings.normalized_billing_mode == "hidden":
+        log.warning(
+            "billing.webhook_upgrade_blocked_billing_disabled",
+            order_code=order_code,
+            provider=adapter.name,
+        )
+        return WebhookResultOut(ok=True, status="billing_disabled", order_code=order_code)
+    legacy_user = await db.get(User, order.user_id)
+    if legacy_user is not None and not is_billing_enabled_for_user(legacy_user, settings):
+        log.warning(
+            "billing.webhook_upgrade_blocked_billing_disabled",
+            order_code=order_code,
+            provider=adapter.name,
+            user_id=str(legacy_user.id),
+        )
+        return WebhookResultOut(ok=True, status="billing_disabled", order_code=order_code)
 
     outcome = await _fulfill_order(
         db,

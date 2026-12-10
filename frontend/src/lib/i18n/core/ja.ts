@@ -83,6 +83,50 @@ const jaCore: CoreDict = {
   "userMenu.upgradeBadge": "アップグレード",
   "userMenu.installApp": "アプリをインストール",
   "userMenu.installingApp": "インストール中…",
+  "userMenu.privacyAndData": "プライバシーとマイデータ",
+
+  "privacy.consentCheckboxLead":
+    "StreamKeeper のワークスペース運用のみを目的として、基本的な Google アカウント情報（メールアドレス、表示名、プロフィール画像）が以下に従って処理されることに同意します：",
+  "privacy.consentAnd": "および",
+  "privacy.consentRequired": "ログインする前に同意チェックボックスにチェックを入れてください。",
+  "privacy.gateTitle": "データプライバシーへの同意を確認",
+  "privacy.gateDesc":
+    "続行する前に、ワークスペースの運用のみを目的として StreamKeeper が基本的なアカウント情報を処理することに同意してください。",
+  "privacy.gateBulletBasic":
+    "基本的なアカウントデータのみ：Google メールアドレス、表示名、プロフィール画像、および監視チャンネル／録画データ。決済カードや機微な個人情報は扱いません。",
+  "privacy.gateBulletRights":
+    "「アカウント → プライバシーとマイデータ」からいつでも、データのダウンロード、表示名の変更、または同意の撤回とアカウントの完全削除を行えます。",
+  "privacy.gateSubmit": "同意して続行",
+  "privacy.gateSaving": "同意を保存中…",
+  "privacy.gateRecordedToast": "プライバシー同意を記録しました",
+  "privacyDialog.title": "プライバシーとマイデータ",
+  "privacyDialog.desc":
+    "同意履歴の確認、表示名の更新、個人データのコピーのダウンロード、またはアカウントの完全削除を行えます。",
+  "privacyDialog.consentStatusLabel": "同意ステータス",
+  "privacyDialog.consentRecorded": "確認済み（{date}）· ポリシー v{version}",
+  "privacyDialog.consentPending": "確認待ち",
+  "privacyDialog.dataClassNote":
+    "基本的な個人データのみ（メールアドレス、表示名、アバター）。録画は 7 日後に自動期限切れとなり、期限切れで非アクティブなトライアルアカウントは 30 日後に自動消去されます。",
+  "privacyDialog.displayNameLabel": "表示名",
+  "privacyDialog.displayNamePlaceholder": "表示名を入力…",
+  "privacyDialog.saveName": "名前を保存",
+  "privacyDialog.nameSavedToast": "表示名を更新しました",
+  "privacyDialog.exportTitle": "個人データをエクスポート",
+  "privacyDialog.exportDesc":
+    "プロフィール、監視チャンネル、録画メタデータ、同意履歴の JSON コピーをダウンロードします。",
+  "privacyDialog.exportBtn": "JSON をダウンロード",
+  "privacyDialog.exportSuccessToast": "個人データをエクスポートしました",
+  "privacyDialog.deleteTitle": "同意を撤回してアカウントを削除",
+  "privacyDialog.deleteDesc":
+    "チャンネル監視を直ちに停止し、録画リンクを削除、ログから個人データを消去したうえでアカウントを完全に削除します。この操作は取り消せません。",
+  "privacyDialog.deleteConfirmCheck":
+    "この操作により同意が撤回され、アカウントが完全に削除されることを理解しています。",
+  "privacyDialog.deleteBtn": "アカウントを完全に削除",
+  "privacyDialog.deletingBtn": "アカウントを削除中…",
+  "privacyDialog.deletedToast": "アカウントを削除しました",
+  "privacyDialog.deletedDesc": "個人データとセッションは完全に削除されました。",
+  "privacyDialog.adminProtected":
+    "スーパー管理者アカウントはこのダイアログから自己削除できません。",
 
   "auth.authorizing": "セッションを認証中…",
   "auth.checking": "ログイン状態を確認中…",

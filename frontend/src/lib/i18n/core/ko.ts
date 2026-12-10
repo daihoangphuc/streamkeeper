@@ -83,6 +83,49 @@ const koCore: CoreDict = {
   "userMenu.upgradeBadge": "업그레이드",
   "userMenu.installApp": "앱 설치",
   "userMenu.installingApp": "설치 중…",
+  "userMenu.privacyAndData": "개인정보 및 내 데이터",
+
+  "privacy.consentCheckboxLead":
+    "StreamKeeper 워크스페이스 운영 목적에 한해 기본 Google 계정 정보(이메일, 표시 이름, 프로필 사진)가 아래 정책에 따라 처리되는 것에 동의합니다:",
+  "privacy.consentAnd": "및",
+  "privacy.consentRequired": "로그인하기 전에 동의 체크박스를 선택해 주세요.",
+  "privacy.gateTitle": "데이터 개인정보 처리 동의 확인",
+  "privacy.gateDesc":
+    "계속하기 전에 워크스페이스 운영 목적에 한해 StreamKeeper가 기본 계정 정보를 처리하는 것에 동의해 주세요.",
+  "privacy.gateBulletBasic":
+    "기본 계정 데이터만 수집: Google 이메일, 표시 이름, 프로필 사진, 모니터링 채널/녹화본. 결제 카드나 민감한 개인정보는 수집하지 않습니다.",
+  "privacy.gateBulletRights":
+    "언제든지 계정 → 개인정보 및 내 데이터에서 데이터를 다운로드하거나 표시 이름을 변경하거나 동의를 철회하고 계정을 영구 삭제할 수 있습니다.",
+  "privacy.gateSubmit": "동의 및 계속하기",
+  "privacy.gateSaving": "동의 저장 중…",
+  "privacy.gateRecordedToast": "개인정보 동의가 기록되었습니다",
+  "privacyDialog.title": "개인정보 및 내 데이터",
+  "privacyDialog.desc":
+    "동의 기록을 확인하거나 표시 이름을 업데이트하고, 개인 데이터 사본을 다운로드하거나 계정을 영구 삭제할 수 있습니다.",
+  "privacyDialog.consentStatusLabel": "동의 상태",
+  "privacyDialog.consentRecorded": "확인됨 ({date}) · 정책 v{version}",
+  "privacyDialog.consentPending": "확인 대기 중",
+  "privacyDialog.dataClassNote":
+    "기본 개인 데이터만 보관합니다(이메일, 표시 이름, 아바타). 녹화본은 7일 후 자동 만료되며, 만료된 비활성 체험 계정은 30일 후 자동으로 삭제됩니다.",
+  "privacyDialog.displayNameLabel": "표시 이름",
+  "privacyDialog.displayNamePlaceholder": "표시 이름 입력…",
+  "privacyDialog.saveName": "이름 저장",
+  "privacyDialog.nameSavedToast": "표시 이름이 업데이트되었습니다",
+  "privacyDialog.exportTitle": "개인 데이터 내보내기",
+  "privacyDialog.exportDesc":
+    "프로필, 모니터링 채널, 녹화본 메타데이터 및 동의 기록이 포함된 JSON 사본을 다운로드합니다.",
+  "privacyDialog.exportBtn": "JSON 다운로드",
+  "privacyDialog.exportSuccessToast": "개인 데이터를 내보냈습니다",
+  "privacyDialog.deleteTitle": "동의 철회 및 계정 삭제",
+  "privacyDialog.deleteDesc":
+    "채널 모니터링을 즉시 중지하고, 녹화본 링크를 제거하며, 로그의 개인 데이터를 지우고 계정을 영구 삭제합니다. 이 작업은 되돌릴 수 없습니다.",
+  "privacyDialog.deleteConfirmCheck":
+    "이 작업으로 동의가 철회되며 내 계정이 영구 삭제됨을 이해합니다.",
+  "privacyDialog.deleteBtn": "내 계정 영구 삭제",
+  "privacyDialog.deletingBtn": "계정 삭제 중…",
+  "privacyDialog.deletedToast": "계정이 삭제되었습니다",
+  "privacyDialog.deletedDesc": "개인 데이터와 세션이 영구적으로 제거되었습니다.",
+  "privacyDialog.adminProtected": "최고 관리자 계정은 이 대화상자에서 직접 삭제할 수 없습니다.",
 
   "auth.authorizing": "세션 인증 중…",
   "auth.checking": "세션 확인 중…",

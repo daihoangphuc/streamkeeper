@@ -22,7 +22,7 @@ export const enPrivacy: PrivacyLegalCopy = {
       shortTitle: "Scope & Data Collected",
       title: "Scope & Information We Collect",
       intro:
-        "This Privacy Policy applies to all visitors and users accessing StreamKeeper. We collect only the minimum data strictly necessary to operate the platform securely:",
+        "This Privacy Policy applies to all visitors and users accessing StreamKeeper. We collect only basic personal data strictly necessary to operate the platform securely (never sensitive personal data or behavioral advertising profiles):",
       bulletGoogle:
         "Google account profile: email address, display name, and profile picture used to create and identify your account.",
       bulletActivity:
@@ -64,7 +64,7 @@ export const enPrivacy: PrivacyLegalCopy = {
       bulletGoogle:
         "Google Identity Services: authenticates your Google account when you choose to sign in.",
       bulletNetwork:
-        "Global network security & content delivery: protects connections and speeds up video loading across devices.",
+        "Global cloud & network security infrastructure: protects connections, speeds up video delivery across regions, and may process or store data on remote cloud servers outside your country with TLS/AES-256-GCM encryption.",
       bulletPayment:
         "Payment verification partners (when upgrading): receive only the order code and amount required to confirm upgrades.",
     },
@@ -72,8 +72,8 @@ export const enPrivacy: PrivacyLegalCopy = {
       shortTitle: "Retention & Cleanup",
       title: "Recording Retention & Automated Cleanup",
       paragraphs: [
-        "Archived recordings are stored on managed cloud storage according to active platform retention policies. Expired temporary MP4 exports and recordings past retention windows are purged automatically.",
-        "When you delete a recording or remove a channel in your account, your ownership link is removed immediately; underlying storage files are permanently deleted once no remaining account references them.",
+        "Archived recordings are stored on managed cloud storage according to active platform retention policies (default 7 days). Expired temporary MP4 exports, recordings past retention windows, and inactive expired free-trial accounts (after 30 days past expiry) are purged automatically.",
+        "When you delete a recording, remove a channel, or delete your account via Account → Privacy & My Data, your personal data and ownership links are removed immediately; underlying storage files are permanently deleted once no remaining account references them.",
       ],
     },
     userRights: {
@@ -87,7 +87,7 @@ export const enPrivacy: PrivacyLegalCopy = {
       bulletManage:
         "Add, pause, or delete monitored channels and recordings linked to your account at any time.",
       bulletDelete:
-        "Request permanent deletion of your account and associated records by contacting the StreamKeeper administrator.",
+        "Download a JSON copy of your personal data, edit your display name, or withdraw consent and permanently delete your account immediately via Account → Privacy & My Data. Administrator requests are acknowledged within 2 business days.",
       bulletDmca:
         "Submit copyright takedown (DMCA) notices with specific channel or recording links for prompt review and removal.",
     },

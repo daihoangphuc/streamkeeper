@@ -22,7 +22,7 @@ const trPrivacy: PrivacyLegalCopy = {
       shortTitle: "Kapsam ve Toplanan Veriler",
       title: "Kapsam ve Topladığımız Bilgiler",
       intro:
-        "Bu Gizlilik Politikası, StreamKeeper platformuna erişen tüm ziyaretçiler ve kullanıcılar için geçerlidir. Platformu güvenli biçimde işletmek için yalnızca kesinlikle gerekli olan asgari düzeyde veri toplarız:",
+        "Bu Gizlilik Politikası, StreamKeeper platformuna erişen tüm ziyaretçiler ve kullanıcılar için geçerlidir. Platformu güvenli biçimde işletmek için yalnızca kesinlikle gerekli olan temel kişisel verileri toplarız (hiçbir zaman özel nitelikli kişisel veri veya davranışsal reklam profili toplamayız):",
       bulletGoogle:
         "Google hesap profili: Hesabınızı oluşturmak ve tanımlamak için kullanılan e-posta adresi, görünen ad ve profil fotoğrafı.",
       bulletActivity:
@@ -65,7 +65,7 @@ const trPrivacy: PrivacyLegalCopy = {
       bulletGoogle:
         "Google Identity Services: Oturum açmayı seçtiğinizde Google hesabınızı doğrular.",
       bulletNetwork:
-        "Küresel ağ güvenliği ve içerik dağıtımı: Bağlantıları korur ve cihazlar genelinde video yükleme hızını artırır.",
+        "Küresel bulut ve ağ güvenliği altyapısı: Bağlantıları korur, bölgeler arası video dağıtımını hızlandırır ve verileri TLS/AES-256-GCM şifrelemesiyle ülkeniz dışındaki uzak bulut sunucularında işleyebilir veya depolayabilir.",
       bulletPayment:
         "Ödeme doğrulama iş ortakları (yükseltme sırasında): Yalnızca yükseltmeyi onaylamak için gereken sipariş kodunu ve tutarı alır.",
     },
@@ -73,8 +73,8 @@ const trPrivacy: PrivacyLegalCopy = {
       shortTitle: "Saklama ve Temizlik",
       title: "Kayıt Saklama ve Otomatik Temizleme",
       paragraphs: [
-        "Arşivlenen kayıtlar, geçerli platform saklama politikalarına göre yönetilen bulut depolama alanında saklanır. Süresi dolan geçici MP4 dışa aktarımları ve saklama süresini aşan kayıtlar otomatik olarak temizlenir.",
-        "Hesabınızda bir kaydı sildiğinizde veya bir kanalı kaldırdığınızda sahiplik bağlantınız derhal kaldırılır; ilgili dosyaya başka hiçbir hesap referans vermediğinde temel depolama dosyaları kalıcı olarak silinir.",
+        "Arşivlenen kayıtlar, geçerli platform saklama politikalarına göre (varsayılan 7 gün) yönetilen bulut depolama alanında saklanır. Süresi dolan geçici MP4 dışa aktarımları, saklama süresini aşan kayıtlar ve süresi dolmuş etkin olmayan ücretsiz deneme hesapları (süre dolumundan 30 gün sonra) otomatik olarak temizlenir.",
+        "Bir kaydı sildiğinizde, bir kanalı kaldırdığınızda veya Hesap → Gizlilik ve Verilerim üzerinden hesabınızı sildiğinizde kişisel verileriniz ve sahiplik bağlantılarınız derhal kaldırılır; ilgili dosyaya başka hiçbir hesap referans vermediğinde temel depolama dosyaları kalıcı olarak silinir.",
       ],
     },
     userRights: {
@@ -88,7 +88,7 @@ const trPrivacy: PrivacyLegalCopy = {
       bulletManage:
         "Hesabınıza bağlı izlenen kanalları ve kayıtları dilediğiniz zaman ekleyebilir, duraklatabilir veya silebilirsiniz.",
       bulletDelete:
-        "StreamKeeper yöneticisiyle iletişime geçerek hesabınızın ve ilişkili kayıtların kalıcı olarak silinmesini talep edebilirsiniz.",
+        "Hesap → Gizlilik ve Verilerim üzerinden kişisel verilerinizin bir JSON kopyasını indirebilir, görünen adınızı düzenleyebilir veya onayınızı geri çekerek hesabınızı derhal kalıcı olarak silebilirsiniz. Yöneticiye iletilen talepler 2 iş günü içinde yanıtlanır.",
       bulletDmca:
         "Hızlı inceleme ve kaldırma için belirli kanal veya kayıt bağlantılarını içeren telif hakkı kaldırma (DMCA) bildirimleri gönderebilirsiniz.",
     },

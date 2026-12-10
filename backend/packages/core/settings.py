@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     # Blank/"auto" = True when billing is hidden for the user, False when billing is enabled.
     # Explicit "true"/"false" overrides the automatic policy in any billing_mode.
     free_can_export_mp4: str = ""
+    # Privacy & data minimization (Vietnam PDPL 91/2025/QH15 & Decree 356/2025/ND-CP)
+    privacy_policy_version: str = "2026-12-10"
+    # Auto-purge inactive expired non-admin Free Trial accounts (0 paid orders) after N days past expiry (<= 0 disables).
+    expired_trial_purge_days: int = 30
 
     # Billing / Payment Provider Framework (Polar.sh primary MoR + legacy adapters)
     billing_bank_bin: str = ""
@@ -512,6 +516,9 @@ class Settings(BaseSettings):
         self.billing_mode = b_mode
         if self.free_max_targets < 0:
             raise ValueError("FREE_MAX_TARGETS must be >= 0")
+        if self.expired_trial_purge_days < 0:
+            raise ValueError("EXPIRED_TRIAL_PURGE_DAYS must be >= 0")
+        self.privacy_policy_version = (self.privacy_policy_version or "2026-12-10").strip() or "2026-12-10"
         raw_free_mp4 = (
             ""
             if self.free_can_export_mp4 is None

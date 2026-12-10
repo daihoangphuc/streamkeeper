@@ -33,6 +33,9 @@ const LazyMobileNavDrawer = lazy(() =>
   import("@/components/app-shell").then((m) => ({ default: m.MobileNavDrawer })),
 );
 const LazyLiveEventsBridge = lazy(() => import("@/components/live-events-bridge"));
+const LazyPrivacyConsentGate = lazy(() =>
+  import("@/components/privacy-consent-gate").then((m) => ({ default: m.PrivacyConsentGate })),
+);
 const LazyToaster = lazy(() =>
   import("@/components/ui/sonner").then((m) => ({ default: m.Toaster })),
 );
@@ -335,6 +338,11 @@ function RootContent() {
           </main>
         </div>
       )}
+      {currentUser.user && !currentUser.isAdmin && currentUser.requiresPrivacyConsent ? (
+        <Suspense fallback={null}>
+          <LazyPrivacyConsentGate />
+        </Suspense>
+      ) : null}
       {toasterReady ? (
         <Suspense fallback={null}>
           <LazyToaster position={isRtl ? "bottom-left" : "bottom-right"} closeButton richColors />

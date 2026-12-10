@@ -96,7 +96,7 @@ function TermsOfService() {
         shortTitle: s.fairUse.shortTitle,
         title: s.fairUse.title,
         paragraphs: [s.fairUse.intro],
-        bullets: s.fairUse.bullets,
+        bullets: billingVisible ? s.fairUse.bullets : s.fairUse.bulletsNoBilling,
       },
       {
         id: "availability",
@@ -110,7 +110,7 @@ function TermsOfService() {
         icon: ShieldAlert,
         shortTitle: s.enforcement.shortTitle,
         title: s.enforcement.title,
-        paragraphs: s.enforcement.paragraphs,
+        paragraphs: billingVisible ? s.enforcement.paragraphs : s.enforcement.paragraphsNoBilling,
       },
     ];
   }, [copy, billingVisible]);

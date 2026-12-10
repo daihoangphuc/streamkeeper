@@ -83,6 +83,11 @@ const msTerms: TermsLegalCopy = {
         "Larangan terhadap serangan penafian perkhidmatan, pengimbasan kerentanan, penyalahgunaan eksport atau pemalsuan pengesahan pembayaran.",
         "Tugas eksport MP4 mungkin dimasukkan ke dalam baris gilir secara adil semasa tempoh beban puncak.",
       ],
+      bulletsNoBilling: [
+        "Had kadar permintaan yang munasabah untuk memastikan rakaman automatik kekal boleh dipercayai bagi semua pengguna.",
+        "Larangan terhadap serangan penafian perkhidmatan, pengimbasan kerentanan atau penyalahgunaan eksport automatik.",
+        "Tugas eksport MP4 mungkin dimasukkan ke dalam baris gilir secara adil semasa tempoh beban puncak.",
+      ],
     },
     availability: {
       shortTitle: "Ketersediaan & Penafian",
@@ -98,6 +103,10 @@ const msTerms: TermsLegalCopy = {
       paragraphs: [
         "Pentadbir berhak menggantung, mengehadkan atau menamatkan akaun yang melanggar terma ini secara material, memalsukan transaksi pengebilan atau mengancam kestabilan platform.",
         "Terma Perkhidmatan ini mungkin disemak secara berkala untuk mencerminkan keupayaan baharu atau peraturan operasi. Penggunaan berterusan StreamKeeper menandakan penerimaan anda terhadap versi terkini yang diterbitkan.",
+      ],
+      paragraphsNoBilling: [
+        "Pentadbir berhak menggantung, mengehadkan atau menamatkan akaun yang melanggar terma ini secara material, menyalahgunakan kapasiti rakaman kongsi atau mengancam kestabilan platform.",
+        "Terma Perkhidmatan ini mungkin disemak secara berkala untuk mencerminkan keupayaan baharu atau peraturan operasi. Apabila berlaku perubahan material dalam pemprosesan data, kami akan meminta persetujuan jelas yang dikemas kini.",
       ],
     },
   },

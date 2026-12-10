@@ -84,6 +84,11 @@ const trTerms: TermsLegalCopy = {
         "Hizmet reddi (DoS) saldırılarının, güvenlik açığı taramalarının, dışa aktarma istismarının veya sahte ödeme onaylarının yasaklanması.",
         "Yoğun yük dönemlerinde MP4 dışa aktarma görevleri adil bir kuyruk sırasına alınabilir.",
       ],
+      bulletsNoBilling: [
+        "Otomatik kaydın herkes için güvenilir kalmasını sağlamak amacıyla makul istek hızı sınırları.",
+        "Hizmet reddi (DoS) saldırılarının, güvenlik açığı taramalarının veya otomatik dışa aktarma istismarının yasaklanması.",
+        "Yoğun yük dönemlerinde MP4 dışa aktarma görevleri adil bir kuyruk sırasına alınabilir.",
+      ],
     },
     availability: {
       shortTitle: "Erişilebilirlik ve Feragat",
@@ -99,6 +104,10 @@ const trTerms: TermsLegalCopy = {
       paragraphs: [
         "Yöneticiler; bu şartları esaslı biçimde ihlal eden, ödeme işlemlerinde sahtecilik yapan veya platform kararlılığını tehdit eden hesapları askıya alma, kısıtlama ya da sonlandırma hakkını saklı tutar.",
         "Bu Hizmet Şartları, yeni özellikleri veya operasyonel kuralları yansıtmak üzere dönemsel olarak güncellenebilir. StreamKeeper kullanımına devam etmeniz, yayımlanan en güncel sürümü kabul ettiğiniz anlamına gelir.",
+      ],
+      paragraphsNoBilling: [
+        "Yöneticiler; bu şartları esaslı biçimde ihlal eden, paylaşımlı kayıt kapasitesini kötüye kullanan veya platform kararlılığını tehdit eden hesapları askıya alma, kısıtlama ya da sonlandırma hakkını saklı tutar.",
+        "Bu Hizmet Şartları, yeni özellikleri veya operasyonel kuralları yansıtmak üzere dönemsel olarak güncellenebilir. Önemli veri işleme değişiklikleri meydana geldiğinde güncel açık onayınızı talep ederiz.",
       ],
     },
   },

@@ -83,6 +83,50 @@ const msCore: CoreDict = {
   "userMenu.upgradeBadge": "Naik taraf",
   "userMenu.installApp": "Pasang aplikasi",
   "userMenu.installingApp": "Memasang…",
+  "userMenu.privacyAndData": "Privasi & Data Saya",
+
+  "privacy.consentCheckboxLead":
+    "Saya bersetuju dengan pemprosesan maklumat asas akaun Google saya (e-mel, nama paparan, foto profil) semata-mata untuk mengendalikan ruang kerja StreamKeeper saya, selaras dengan",
+  "privacy.consentAnd": "dan",
+  "privacy.consentRequired": "Sila tandakan kotak persetujuan sebelum log masuk.",
+  "privacy.gateTitle": "Sahkan persetujuan privasi data anda",
+  "privacy.gateDesc":
+    "Sebelum meneruskan, sila sahkan persetujuan anda untuk StreamKeeper memproses butiran asas akaun anda semata-mata bagi mengendalikan ruang kerja anda.",
+  "privacy.gateBulletBasic":
+    "Data akaun asas sahaja: e-mel Google, nama paparan, foto profil, serta saluran dipantau/rakaman anda. Tiada kad pembayaran atau data peribadi sensitif.",
+  "privacy.gateBulletRights":
+    "Anda boleh memuat turun data anda, mengemas kini nama paparan, atau menarik balik persetujuan dan memadam akaun anda secara kekal pada bila-bila masa melalui Akaun → Privasi & Data Saya.",
+  "privacy.gateSubmit": "Setuju & Teruskan",
+  "privacy.gateSaving": "Menyimpan persetujuan…",
+  "privacy.gateRecordedToast": "Persetujuan privasi direkodkan",
+  "privacyDialog.title": "Privasi & Data Saya",
+  "privacyDialog.desc":
+    "Semak rekod persetujuan anda, kemas kini nama paparan, muat turun salinan data peribadi anda, atau padam akaun anda secara kekal.",
+  "privacyDialog.consentStatusLabel": "Status persetujuan",
+  "privacyDialog.consentRecorded": "Disahkan ({date}) · Dasar v{version}",
+  "privacyDialog.consentPending": "Menunggu pengesahan",
+  "privacyDialog.dataClassNote":
+    "Data peribadi asas sahaja (e-mel, nama paparan, avatar). Rakaman tamat tempoh secara automatik selepas 7 hari; akaun percubaan tamat tempoh yang tidak aktif akan dipadam secara automatik selepas 30 hari.",
+  "privacyDialog.displayNameLabel": "Nama paparan",
+  "privacyDialog.displayNamePlaceholder": "Masukkan nama paparan…",
+  "privacyDialog.saveName": "Simpan nama",
+  "privacyDialog.nameSavedToast": "Nama paparan dikemas kini",
+  "privacyDialog.exportTitle": "Eksport data peribadi",
+  "privacyDialog.exportDesc":
+    "Muat turun salinan JSON bagi profil anda, saluran dipantau, metadata rakaman dan rekod persetujuan.",
+  "privacyDialog.exportBtn": "Muat turun JSON",
+  "privacyDialog.exportSuccessToast": "Data peribadi dieksport",
+  "privacyDialog.deleteTitle": "Tarik balik persetujuan & padam akaun",
+  "privacyDialog.deleteDesc":
+    "Menghentikan pemantauan saluran serta-merta, mengalih keluar pautan rakaman, membersihkan data peribadi daripada log dan memadam akaun anda secara kekal. Tindakan ini tidak boleh dibuat asal.",
+  "privacyDialog.deleteConfirmCheck":
+    "Saya faham tindakan ini akan memadam akaun saya secara kekal dan menarik balik persetujuan saya.",
+  "privacyDialog.deleteBtn": "Padam akaun saya secara kekal",
+  "privacyDialog.deletingBtn": "Memadam akaun…",
+  "privacyDialog.deletedToast": "Akaun dipadam",
+  "privacyDialog.deletedDesc": "Data peribadi dan sesi anda telah dialih keluar secara kekal.",
+  "privacyDialog.adminProtected":
+    "Akaun pentadbir super tidak boleh memadam diri sendiri daripada dialog ini.",
 
   "auth.authorizing": "Mengesahkan sesi…",
   "auth.checking": "Menyemak sesi…",

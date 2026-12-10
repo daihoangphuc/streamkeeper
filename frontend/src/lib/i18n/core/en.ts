@@ -180,6 +180,50 @@ export const enCore = {
   "userMenu.systemSettings": "System settings",
   "userMenu.installApp": "Install app",
   "userMenu.installingApp": "Installing…",
+  "userMenu.privacyAndData": "Privacy & My Data",
+
+  // Privacy Consent & Self-Service Data Rights (all 12 languages)
+  "privacy.consentCheckboxLead":
+    "I agree to the processing of my basic Google account information (email, display name, profile photo) solely to run my StreamKeeper workspace, in accordance with the",
+  "privacy.consentAnd": "and",
+  "privacy.consentRequired": "Please tick the consent checkbox before signing in.",
+  "privacy.gateTitle": "Confirm your data privacy consent",
+  "privacy.gateDesc":
+    "Before continuing, please confirm your consent for StreamKeeper to process your basic account details solely to operate your workspace.",
+  "privacy.gateBulletBasic":
+    "Basic account data only: Google email, display name, profile photo, and your monitored channels/recordings. No payment cards or sensitive personal data.",
+  "privacy.gateBulletRights":
+    "You can download your data, update your display name, or withdraw consent and permanently delete your account anytime from Account → Privacy & My Data.",
+  "privacy.gateSubmit": "Agree & Continue",
+  "privacy.gateSaving": "Saving consent…",
+  "privacy.gateRecordedToast": "Privacy consent recorded",
+  "privacyDialog.title": "Privacy & My Data",
+  "privacyDialog.desc":
+    "Review your consent record, update your display name, download a copy of your personal data, or permanently delete your account.",
+  "privacyDialog.consentStatusLabel": "Consent status",
+  "privacyDialog.consentRecorded": "Confirmed ({date}) · Policy v{version}",
+  "privacyDialog.consentPending": "Pending confirmation",
+  "privacyDialog.dataClassNote":
+    "Basic personal data only (email, display name, avatar). Recordings auto-expire after 7 days; inactive expired trial accounts are purged automatically after 30 days.",
+  "privacyDialog.displayNameLabel": "Display name",
+  "privacyDialog.displayNamePlaceholder": "Enter display name…",
+  "privacyDialog.saveName": "Save name",
+  "privacyDialog.nameSavedToast": "Display name updated",
+  "privacyDialog.exportTitle": "Export personal data",
+  "privacyDialog.exportDesc":
+    "Download a JSON copy of your profile, monitored channels, recordings metadata, and consent record.",
+  "privacyDialog.exportBtn": "Download JSON",
+  "privacyDialog.exportSuccessToast": "Personal data exported",
+  "privacyDialog.deleteTitle": "Withdraw consent & delete account",
+  "privacyDialog.deleteDesc":
+    "Immediately stops channel monitoring, removes recording links, scrubs personal data from logs, and permanently deletes your account. This action cannot be undone.",
+  "privacyDialog.deleteConfirmCheck":
+    "I understand this permanently deletes my account and withdraws my consent.",
+  "privacyDialog.deleteBtn": "Delete my account permanently",
+  "privacyDialog.deletingBtn": "Deleting account…",
+  "privacyDialog.deletedToast": "Account deleted",
+  "privacyDialog.deletedDesc": "Your personal data and session have been permanently removed.",
+  "privacyDialog.adminProtected": "Super-admin accounts cannot self-delete from this dialog.",
 
   // Auth & Login (all 12 languages)
   "auth.authorizing": "Authorizing session…",

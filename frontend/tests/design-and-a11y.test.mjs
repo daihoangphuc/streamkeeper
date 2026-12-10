@@ -604,5 +604,27 @@ await test("design system, a11y and modularity regressions", async () => {
     "routes/targets.$id.tsx must hide Pause/Stop/Delete action bar while inspecting another user",
   );
 
+  // Vietnam PDPL (Law 91/2025/QH15 & Decree 356/2025/ND-CP) + Trial-only safety contracts
+  assert.equal(
+    sitemapSrc.includes("/pricing"),
+    false,
+    "public/sitemap.xml must not expose /pricing while running in trial-only hidden billing mode",
+  );
+  assert.match(
+    loginSrc,
+    /useState\(false\)[\s\S]*privacy\.consentCheckboxLead[\s\S]*markPendingPrivacyConsent/,
+    "routes/login.tsx must require an explicit unchecked opt-in consent checkbox before Google sign-in",
+  );
+  assert.match(
+    userMenuSrc,
+    /LazyPrivacyDataDialog[\s\S]*userMenu\.privacyAndData/,
+    "components/user-menu.tsx must provide self-service Privacy & My Data dialog for export/rectification/erasure",
+  );
+  assert.match(
+    rootSrc,
+    /LazyPrivacyConsentGate[\s\S]*requiresPrivacyConsent/,
+    "routes/__root.tsx must mount LazyPrivacyConsentGate for unconsented non-admin users",
+  );
+
   console.log("design system, a11y & modularity regressions: OK");
 });

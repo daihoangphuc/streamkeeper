@@ -335,6 +335,14 @@ async def ensure_schema_compatibility() -> None:
                     sync_conn.execute(
                         sqlalchemy.text("ALTER TABLE users ADD COLUMN suspended_reason TEXT")
                     )
+                if "privacy_consent_at" not in u_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE users ADD COLUMN privacy_consent_at TIMESTAMP")
+                    )
+                if "privacy_policy_version" not in u_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE users ADD COLUMN privacy_policy_version TEXT")
+                    )
                 for s3_col in (
                     "s3_endpoint_url",
                     "s3_region",

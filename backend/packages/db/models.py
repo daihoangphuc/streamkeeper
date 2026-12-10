@@ -101,6 +101,8 @@ class User(Base):
     plan_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
     is_suspended: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     suspended_reason: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    privacy_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    privacy_policy_version: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     telegram_chat_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     telegram_bot_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     s3_endpoint_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
