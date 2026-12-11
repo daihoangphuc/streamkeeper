@@ -9,7 +9,6 @@ export const LANDING_LOADERS: Partial<Record<Lang, () => Promise<{ default: Land
   "zh-TW": () => import("./zh-TW"),
   ja: () => import("./ja"),
   tr: () => import("./tr"),
-  vi: () => import("./vi"),
   pt: () => import("./pt"),
   ko: () => import("./ko"),
   ru: () => import("./ru"),

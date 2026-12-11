@@ -43,6 +43,13 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
   const r2ProbeFile = path.resolve(probeDir, "__worker_r2_probe.mjs");
   fs.writeFileSync(r2ProbeFile, r2Js);
 
+  const geoSrcPath = path.resolve(root, "worker-geo.ts");
+  const geoJs = ts.transpileModule(fs.readFileSync(geoSrcPath, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const geoProbeFile = path.resolve(probeDir, "__worker_geo_probe.mjs");
+  fs.writeFileSync(geoProbeFile, geoJs);
+
   function getSetCookies(res) {
     if (typeof res.headers.getSetCookie === "function") {
       return res.headers.getSetCookie();
@@ -1092,6 +1099,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         .readFileSync(path.resolve(root, "worker.ts"), "utf8")
         .replace("./worker-bff", "./__worker_bff_probe.mjs")
         .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
+        .replace("./worker-geo", "./__worker_geo_probe.mjs")
         .replace("./worker-r2", "./__worker_r2_probe.mjs")
         .replace("./worker-uptime", "./__worker_uptime_probe.mjs");
       const workerJs = ts.transpileModule(workerSrc, {
@@ -1876,6 +1884,277 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(fullGetCalls, 0);
       assert.equal(rangedGetCalls, 1);
     }
+
+    // 14) Edge Geo-Blocking (BLOCKED_COUNTRIES="VN") + owner bypass (cookie & IP) + origin HMAC
+    {
+      const geoMod = await import(pathToFileURL(geoProbeFile).href);
+      const geoWorkerSrc = fs
+        .readFileSync(path.resolve(root, "worker.ts"), "utf8")
+        .replace("./worker-bff", "./__worker_bff_probe.mjs")
+        .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
+        .replace("./worker-geo", "./__worker_geo_probe.mjs")
+        .replace("./worker-r2", "./__worker_r2_probe.mjs")
+        .replace("./worker-uptime", "./__worker_uptime_probe.mjs");
+      const geoWorkerJs = ts.transpileModule(geoWorkerSrc, {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+      }).outputText;
+      const geoWorkerFile = path.resolve(probeDir, "__worker_geo_main_probe.mjs");
+      fs.writeFileSync(geoWorkerFile, geoWorkerJs);
+      try {
+        const w = await import(pathToFileURL(geoWorkerFile).href);
+        const capturedHeaders = [];
+        globalThis.fetch = async (input, init) => {
+          const reqHeaders = new Headers(
+            init?.headers || (input instanceof Request ? input.headers : undefined),
+          );
+          capturedHeaders.push(reqHeaders);
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        };
+        const geoEnv = {
+          ASSETS: {
+            async fetch() {
+              return new Response("<html>SPA</html>", {
+                status: 200,
+                headers: { "Content-Type": "text/html" },
+              });
+            },
+          },
+          ORIGIN_URL: "https://origin.internal.test",
+          BFF_COOKIE_SECRET: "super-secret-32-byte-key-for-edge-bff-tests!",
+          BLOCKED_COUNTRIES: "VN",
+          GEO_BYPASS_SECRET: "owner-bypass-secret-at-least-24-chars!",
+          GEO_BYPASS_IPS: "203.0.113.99",
+          MEDIA_SIGNING_SECRET: "shared-origin-signing-secret-32chars!",
+        };
+
+        // (a) VN visitor on HTML page -> 451 HTML
+        const vnHtml = await w.default.fetch(
+          new Request("https://app.example.com/login", {
+            headers: { "CF-IPCountry": "VN", Accept: "text/html" },
+          }),
+          geoEnv,
+        );
+        assert.equal(vnHtml.status, 451);
+        assert.match(vnHtml.headers.get("content-type") || "", /text\/html/);
+        assert.match(await vnHtml.text(), /Not Available in Your Region/);
+
+        // (b) VN visitor on API route -> 451 JSON
+        const vnApi = await w.default.fetch(
+          new Request("https://app.example.com/api/v1/users/me", {
+            headers: { "CF-IPCountry": "VN" },
+          }),
+          geoEnv,
+        );
+        assert.equal(vnApi.status, 451);
+        const vnApiJson = await vnApi.json();
+        assert.equal(vnApiJson.code, "region_blocked");
+        assert.equal(vnApiJson.country, "VN");
+
+        // (c) /healthz remains exempt even from VN
+        const vnHealth = await w.default.fetch(
+          new Request("https://app.example.com/healthz", {
+            headers: { "CF-IPCountry": "VN" },
+          }),
+          geoEnv,
+        );
+        assert.equal(vnHealth.status, 200);
+
+        // (d) Non-VN visitor (FR) passes cleanly without bypass token
+        capturedHeaders.length = 0;
+        const frHtml = await w.default.fetch(
+          new Request("https://app.example.com/login", {
+            headers: { "CF-IPCountry": "FR", Accept: "text/html" },
+          }),
+          geoEnv,
+        );
+        assert.equal(frHtml.status, 200);
+        assert.equal(await frHtml.text(), "<html>SPA</html>");
+
+        // (e) Wrong unlock key returns 451 (does not leak secret configuration)
+        const badUnlock = await w.default.fetch(
+          new Request("https://app.example.com/bff/geo-unlock?key=wrong-key", {
+            headers: { "CF-IPCountry": "VN" },
+          }),
+          geoEnv,
+        );
+        assert.equal(badUnlock.status, 451);
+
+        // (f) Valid unlock key sets HttpOnly __Host-sk_geo_bypass cookie & redirects to /login
+        const goodUnlock = await w.default.fetch(
+          new Request(
+            `https://app.example.com/bff/geo-unlock?key=${encodeURIComponent(geoEnv.GEO_BYPASS_SECRET)}`,
+            { headers: { "CF-IPCountry": "VN" } },
+          ),
+          geoEnv,
+        );
+        assert.equal(goodUnlock.status, 302);
+        assert.equal(goodUnlock.headers.get("location"), "https://app.example.com/login");
+        assert.equal(goodUnlock.headers.get("referrer-policy"), "no-referrer");
+        const setCookie = goodUnlock.headers.get("set-cookie") || "";
+        assert.match(setCookie, /__Host-sk_geo_bypass=\d+\.[a-f0-9]{64}/);
+        const cookiePair = setCookie.split(";")[0];
+
+        // (g) Subsequent VN request with valid bypass cookie passes & signs X-SK-Geo-Bypass for origin
+        capturedHeaders.length = 0;
+        const bypassedApi = await w.default.fetch(
+          new Request("https://app.example.com/api/v1/billing/plans", {
+            headers: {
+              "CF-IPCountry": "VN",
+              Cookie: cookiePair,
+              "X-SK-Geo-Bypass": "spoofed-client-header",
+            },
+          }),
+          geoEnv,
+        );
+        assert.equal(bypassedApi.status, 200);
+        assert.equal(capturedHeaders.length, 1);
+        const sentBypass = capturedHeaders[0].get("x-sk-geo-bypass") || "";
+        assert.match(sentBypass, /^\d+\.[a-f0-9]{64}$/);
+        assert.notEqual(sentBypass, "spoofed-client-header");
+
+        // (h) GEO_BYPASS_IPS allows operator IP from VN
+        const ipBypassHtml = await w.default.fetch(
+          new Request("https://app.example.com/", {
+            headers: { "CF-IPCountry": "VN", "CF-Connecting-IP": "203.0.113.99" },
+          }),
+          geoEnv,
+        );
+        assert.equal(ipBypassHtml.status, 200);
+
+        // (i) /bff/geo-lock clears bypass cookie
+        const lockRes = await w.default.fetch(
+          new Request("https://app.example.com/bff/geo-lock", {
+            method: "POST",
+            headers: { "CF-IPCountry": "VN", Cookie: cookiePair },
+          }),
+          geoEnv,
+        );
+        assert.equal(lockRes.status, 200);
+        assert.match(lockRes.headers.get("set-cookie") || "", /Max-Age=0/);
+        assert.ok(typeof geoMod.signOriginGeoBypassToken === "function");
+
+        // 15) Deleted-user upstream 401 + X-SK-Clear-Session wipes BFF cookie, revokes KV + Google RT,
+        //     and preserves immutable createdAt across silent refreshes.
+        bff.resetBffRateLimits();
+        const kvMap = new Map();
+        const mockKv = {
+          async get(k) {
+            return kvMap.has(k) ? kvMap.get(k) : null;
+          },
+          async put(k, v) {
+            kvMap.set(k, v);
+          },
+        };
+        const revEnv = {
+          ...geoEnv,
+          BLOCKED_COUNTRIES: "",
+          GOOGLE_CLIENT_ID: "639804421045-rev.apps.googleusercontent.com",
+          GOOGLE_CLIENT_SECRET: "GOCSPX-rev-secret",
+          SK_EDGE_STATE: mockKv,
+        };
+        const originalCreatedAt = Math.floor(Date.now() / 1000) - 600;
+        const expiringIdToken = makeFakeJwt({
+          iss: "https://accounts.google.com",
+          sub: "100200300",
+          email: "deleted@gmail.com",
+          iat: originalCreatedAt,
+        });
+        const refreshedIdToken = makeFakeJwt({
+          iss: "https://accounts.google.com",
+          sub: "100200300",
+          email: "deleted@gmail.com",
+          iat: Math.floor(Date.now() / 1000) + 10,
+        });
+        const expiringCookieVal = await bff.sealJson(
+          {
+            mode: "google",
+            token: expiringIdToken,
+            idToken: expiringIdToken,
+            refreshToken: "1//rt_deleted_user",
+            email: "deleted@gmail.com",
+            exp: Math.floor(Date.now() / 1000) + 30,
+            createdAt: originalCreatedAt,
+          },
+          revEnv.BFF_COOKIE_SECRET,
+        );
+
+        let sentSessionMeta = null;
+        let revokedGoogleRt = null;
+        let originHitCount = 0;
+        globalThis.fetch = async (input, init) => {
+          const targetUrl = String(input);
+          if (targetUrl === "https://oauth2.googleapis.com/token") {
+            return new Response(JSON.stringify({ id_token: refreshedIdToken, expires_in: 3600 }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          if (targetUrl === "https://oauth2.googleapis.com/revoke") {
+            revokedGoogleRt = new URLSearchParams(String(init?.body)).get("token");
+            return new Response("", { status: 200 });
+          }
+          originHitCount += 1;
+          const h = new Headers(init?.headers);
+          sentSessionMeta = h.get("x-sk-session-meta");
+          return new Response(JSON.stringify({ detail: "Account has been deleted." }), {
+            status: 401,
+            headers: {
+              "Content-Type": "application/json",
+              "X-SK-Clear-Session": "1",
+            },
+          });
+        };
+
+        const kickedRes = await w.default.fetch(
+          new Request("https://app.example.com/api/v1/users/me", {
+            headers: {
+              Cookie: `__Host-sk_session=${expiringCookieVal}`,
+              "X-SK-Session-Meta": "9999999999.spoofed",
+            },
+          }),
+          revEnv,
+        );
+        assert.equal(kickedRes.status, 401);
+        assert.equal(kickedRes.headers.get("x-sk-clear-session"), "1");
+        assert.equal(originHitCount, 1);
+        assert.ok(
+          sentSessionMeta && sentSessionMeta.startsWith(`${originalCreatedAt}.`),
+          `expected X-SK-Session-Meta to preserve original createdAt=${originalCreatedAt}, got ${sentSessionMeta}`,
+        );
+        const expectedMetaSig = crypto
+          .createHmac("sha256", revEnv.MEDIA_SIGNING_SECRET)
+          .update(`sk-sess-meta:${originalCreatedAt}`)
+          .digest("hex");
+        assert.equal(sentSessionMeta, `${originalCreatedAt}.${expectedMetaSig}`);
+        assert.equal(revokedGoogleRt, "1//rt_deleted_user");
+        const kickedCookies = getSetCookies(kickedRes);
+        assert.ok(
+          kickedCookies.some((c) => /^__Host-sk_session=;.*Max-Age=0/i.test(c)),
+          `expected __Host-sk_session cleared with Max-Age=0, got ${JSON.stringify(kickedCookies)}`,
+        );
+        assert.ok(
+          !kickedCookies.some((c) => /^__Host-sk_session=[^;]/.test(c)),
+          "must NOT emit a refreshed session cookie when upstream rejected with X-SK-Clear-Session: 1",
+        );
+        assert.equal(kvMap.size, 1, "revoked session digest must be written to SK_EDGE_STATE KV");
+
+        // Replaying the same cookie now hits Edge KV revocation directly without calling origin
+        const replayRes = await w.default.fetch(
+          new Request("https://app.example.com/api/v1/users/me", {
+            headers: { Cookie: `__Host-sk_session=${expiringCookieVal}` },
+          }),
+          revEnv,
+        );
+        assert.equal(replayRes.status, 401);
+        assert.equal(replayRes.headers.get("x-sk-clear-session"), "1");
+        assert.equal(originHitCount, 1, "KV-revoked cookie must not reach origin");
+      } finally {
+        fs.rmSync(geoWorkerFile, { force: true, maxRetries: 5, retryDelay: 50 });
+      }
+    }
   } finally {
     globalThis.fetch = origFetch;
     const rmOpts = { force: true, maxRetries: 5, retryDelay: 50 };
@@ -1883,6 +2162,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     fs.rmSync(queueProbeFile, rmOpts);
     fs.rmSync(uptimeProbeFile, rmOpts);
     fs.rmSync(r2ProbeFile, rmOpts);
+    fs.rmSync(geoProbeFile, rmOpts);
   }
 
   console.log("edge BFF session, chunking, PKCE, CSRF & proxy regressions: OK");

@@ -20,7 +20,7 @@ import { fmtTime } from "@/lib/format";
 import type { WorkerNodeWithInfo } from "@/lib/api-types";
 import type { Lang } from "@/lib/i18n";
 
-function NodeStatusBadge({ node, lang }: { node: WorkerNodeWithInfo; lang: Lang }) {
+function NodeStatusBadge({ node }: { node: WorkerNodeWithInfo }) {
   if (!node.is_online) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
@@ -32,13 +32,7 @@ function NodeStatusBadge({ node, lang }: { node: WorkerNodeWithInfo; lang: Lang 
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-warn/10 px-2 py-0.5 text-xs font-medium text-warn">
         <PauseCircle className="h-3 w-3" aria-hidden="true" />
-        {node.status === "paused"
-          ? lang === "vi"
-            ? "Tạm dừng"
-            : "Paused"
-          : lang === "vi"
-            ? "Đang drain"
-            : "Draining"}
+        {node.status === "paused" ? "Paused" : "Draining"}
       </span>
     );
   }
@@ -51,7 +45,6 @@ function NodeStatusBadge({ node, lang }: { node: WorkerNodeWithInfo; lang: Lang 
 
 export const NodeCard = memo(function NodeCard({
   node,
-  lang,
   revoking,
   onSelectDetail,
   onUpdateNode,
@@ -60,7 +53,7 @@ export const NodeCard = memo(function NodeCard({
   onRotate,
 }: {
   node: WorkerNodeWithInfo;
-  lang: Lang;
+  lang?: Lang;
   revoking: boolean;
   onSelectDetail: (node: WorkerNodeWithInfo) => void;
   onUpdateNode: (patch: { id: string; status?: string; max_slots?: number }) => void;
@@ -106,11 +99,11 @@ export const NodeCard = memo(function NodeCard({
                 type="button"
                 onClick={() => onSelectDetail(node)}
                 className="touch-expand rounded text-left font-semibold text-foreground transition-colors hover:text-primary"
-                title={lang === "vi" ? "Xem full cấu hình" : "View full configuration"}
+                title="View full configuration"
               >
                 {node.node_name}
               </button>
-              <NodeStatusBadge node={node} lang={lang} />
+              <NodeStatusBadge node={node} />
               <span className="inline-flex items-center gap-1 rounded border border-border/50 bg-accent px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-accent-foreground">
                 <span>{reg.flag}</span>
                 <span>{reg.label}</span>
@@ -171,7 +164,7 @@ export const NodeCard = memo(function NodeCard({
                       {node.system_info.disk.total_gb}G
                     </strong>
                     <span className="text-[10px] text-muted-foreground">
-                      (trống {node.system_info.disk.free_gb}G)
+                      ({node.system_info.disk.free_gb}G free)
                     </span>
                   </span>
                 ) : null}
@@ -188,12 +181,8 @@ export const NodeCard = memo(function NodeCard({
                     className="inline-flex items-center gap-1 rounded border border-primary/20 bg-primary/10 px-2 py-0.5 font-bold text-primary"
                     title={
                       node.system_info.runtime.uptime_scope === "worker"
-                        ? lang === "vi"
-                          ? "Thời gian chạy của Edge Worker / Container"
-                          : "Edge Worker / Container uptime"
-                        : lang === "vi"
-                          ? "Thời gian chạy của máy chủ (Host uptime)"
-                          : "Host uptime"
+                        ? "Edge Worker / Container uptime"
+                        : "Host uptime"
                     }
                   >
                     <Clock className="h-2.5 w-2.5" aria-hidden="true" />
@@ -210,10 +199,8 @@ export const NodeCard = memo(function NodeCard({
               variant="ghost"
               size="iconSm"
               onClick={() => onSelectDetail(node)}
-              title={
-                lang === "vi" ? "Xem full cấu hình & chi tiết node" : "View full node configuration"
-              }
-              aria-label={lang === "vi" ? "Xem chi tiết node" : "View node configuration"}
+              title="View full node configuration"
+              aria-label="View node configuration"
               className="text-muted-foreground hover:text-foreground"
             >
               <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
@@ -224,8 +211,8 @@ export const NodeCard = memo(function NodeCard({
                 variant="ghost"
                 size="iconSm"
                 onClick={() => onUpdateNode({ id: node.id, status: "paused" })}
-                title={lang === "vi" ? "Tạm dừng nhận job" : "Pause job claiming"}
-                aria-label={lang === "vi" ? "Tạm dừng node" : "Pause node"}
+                title="Pause job claiming"
+                aria-label="Pause node"
                 className="text-muted-foreground hover:text-foreground"
               >
                 <PauseCircle className="h-4 w-4" aria-hidden="true" />
@@ -236,8 +223,8 @@ export const NodeCard = memo(function NodeCard({
                 variant="ghost"
                 size="iconSm"
                 onClick={() => onUpdateNode({ id: node.id, status: "online" })}
-                title={lang === "vi" ? "Kích hoạt lại" : "Resume"}
-                aria-label={lang === "vi" ? "Kích hoạt node" : "Resume node"}
+                title="Resume"
+                aria-label="Resume node"
                 className="text-success hover:bg-success/10 hover:text-success"
               >
                 <PlayCircle className="h-4 w-4" aria-hidden="true" />
@@ -248,8 +235,8 @@ export const NodeCard = memo(function NodeCard({
               variant="ghost"
               size="iconSm"
               onClick={() => onRequestDelete(node)}
-              aria-label={lang === "vi" ? "Xoá node" : "Delete node"}
-              title={lang === "vi" ? "Xoá node" : "Delete node"}
+              aria-label="Delete node"
+              title="Delete node"
               className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             >
               <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -260,22 +247,22 @@ export const NodeCard = memo(function NodeCard({
               size="xs"
               onClick={() => onRevoke(node.id)}
               disabled={revoking}
-              title={lang === "vi" ? "Thu hồi node này ngay" : "Revoke this node now"}
-              aria-label={lang === "vi" ? "Thu hồi node" : "Revoke node"}
+              title="Revoke this node now"
+              aria-label="Revoke node"
               className="text-[11px] font-medium text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
-              {lang === "vi" ? "Thu hồi node này" : "Revoke node"}
+              Revoke node
             </Button>
             <Button
               type="button"
               variant="ghost"
               size="xs"
               onClick={() => onRotate(node)}
-              title={lang === "vi" ? "Xoay vòng token 90 ngày" : "Rotate 90-day token"}
-              aria-label={lang === "vi" ? "Xoay token" : "Rotate token"}
+              title="Rotate 90-day token"
+              aria-label="Rotate token"
               className="text-[11px] font-medium text-warn hover:bg-warn/10 hover:text-warn"
             >
-              {lang === "vi" ? "Xoay token" : "Rotate token"}
+              Rotate token
             </Button>
           </div>
         </div>
@@ -362,7 +349,7 @@ export const NodeCard = memo(function NodeCard({
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
         <div className="flex items-center gap-1.5">
           <Activity className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-          <span>{lang === "vi" ? "Đang ghi:" : "Active slots:"} </span>
+          <span>Active slots: </span>
 
           {editingSlots ? (
             <div className="flex items-center gap-1">
@@ -371,7 +358,7 @@ export const NodeCard = memo(function NodeCard({
                 type="number"
                 name="max_slots"
                 inputMode="numeric"
-                aria-label={lang === "vi" ? "Số slots tối đa" : "Max slots"}
+                aria-label="Max slots"
                 min="1"
                 max="100"
                 value={tempSlotsValue}
@@ -398,8 +385,8 @@ export const NodeCard = memo(function NodeCard({
                   setEditingSlots(false);
                 }}
                 className="bg-primary/20 text-primary hover:bg-primary/30"
-                title={lang === "vi" ? "Lưu" : "Save"}
-                aria-label={lang === "vi" ? "Lưu" : "Save"}
+                title="Save"
+                aria-label="Save"
               >
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
@@ -409,8 +396,8 @@ export const NodeCard = memo(function NodeCard({
                 size="iconSm"
                 onClick={() => setEditingSlots(false)}
                 className="text-muted-foreground"
-                title={lang === "vi" ? "Hủy" : "Cancel"}
-                aria-label={lang === "vi" ? "Hủy" : "Cancel"}
+                title="Cancel"
+                aria-label="Cancel"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
@@ -429,8 +416,8 @@ export const NodeCard = memo(function NodeCard({
                   setEditingSlots(true);
                 }}
                 className="opacity-70 hover:text-primary hover:opacity-100"
-                title={lang === "vi" ? "Chỉnh sửa số Slots tối đa" : "Edit Max Slots"}
-                aria-label={lang === "vi" ? "Chỉnh sửa slots" : "Edit slots"}
+                title="Edit Max Slots"
+                aria-label="Edit slots"
               >
                 <Edit2 className="h-3 w-3" aria-hidden="true" />
               </Button>

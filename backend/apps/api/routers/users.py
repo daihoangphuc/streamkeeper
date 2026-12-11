@@ -22,7 +22,7 @@ from apps.api.auth import (
     require_role,
 )
 from apps.api.middleware import extract_client_ip
-from apps.api.oidc import record_audit_log
+from apps.api.oidc import record_audit_log, record_identity_revocation
 from apps.api.schemas import UtcDatetime
 from apps.api.target_service import detach_target, enforce_user_target_cap
 from packages.core.logging import get_logger
@@ -249,6 +249,12 @@ async def erase_user_personal_data(
         )
         orphaned_recordings_queued = int(res_orphan.rowcount or 0)
 
+    await record_identity_revocation(
+        db,
+        auth_subject=target_user.auth_subject,
+        email=target_user.email,
+        reason=action,
+    )
     await db.delete(target_user)
     # Record a zero-PII compliance receipt proving erasure occurred without retaining personal data.
     anon_digest = hashlib.sha256(str(uid).encode("utf-8")).hexdigest()[:16]
@@ -531,6 +537,8 @@ async def delete_my_account(
             )
 
     uid = db_user.id
+    user_auth_subject = db_user.auth_subject
+    user_email = db_user.email
     summary = await erase_user_personal_data(
         db,
         db_user,
@@ -538,7 +546,7 @@ async def delete_my_account(
         consent_withdrawn=payload.withdraw_consent,
     )
     await db.commit()
-    invalidate_api_key_cache(uid)
+    invalidate_api_key_cache(uid, auth_subject=user_auth_subject, email=user_email)
     log.info("user.self_deleted_erasure", **summary)
     return {
         "ok": True,
@@ -1611,6 +1619,7 @@ async def merge_user_into(
         )
 
     source_id = source_user.id
+    source_auth_subject = source_user.auth_subject
     source_email = source_user.email
     target_id = target_user.id
 
@@ -1738,11 +1747,17 @@ async def merge_user_into(
 
     # Flush child transfers/deletes before deleting source_user so ON DELETE CASCADE never hits moved rows.
     await db.flush()
+    await record_identity_revocation(
+        db,
+        auth_subject=source_auth_subject,
+        email=source_email,
+        reason="merged",
+    )
     await db.delete(source_user)
     await db.commit()
     await db.refresh(target_user)
 
-    invalidate_api_key_cache(source_id)
+    invalidate_api_key_cache(source_id, auth_subject=source_auth_subject, email=source_email)
     invalidate_api_key_cache(target_id)
 
     targets_sub, recs_sub = _user_counts_subqueries(target_id)
@@ -1849,6 +1864,7 @@ async def delete_user(
         )
 
     user_email = target_user.email
+    user_auth_subject = target_user.auth_subject
     watched_target_ids = list(
         (await db.execute(select(UserTarget.target_id).where(UserTarget.user_id == uid)))
         .scalars()
@@ -1864,9 +1880,15 @@ async def delete_user(
         if tgt is not None:
             await detach_target(db, tgt)
 
+    await record_identity_revocation(
+        db,
+        auth_subject=user_auth_subject,
+        email=user_email,
+        reason="admin_deleted",
+    )
     await db.delete(target_user)
     await db.commit()
-    invalidate_api_key_cache(uid)
+    invalidate_api_key_cache(uid, auth_subject=user_auth_subject, email=user_email)
 
     log.info("admin.user_deleted", user_id=str(uid), email=user_email, operator=current_user.email)
     return {"ok": True, "message": f"Đã xóa người dùng {user_email} thành công."}

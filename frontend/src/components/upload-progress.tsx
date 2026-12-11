@@ -1,7 +1,7 @@
 import { Loader2, UploadCloud, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fmtBytes } from "@/lib/format";
-import { type I18nKey, useLang, useT } from "@/lib/i18n";
+import { type I18nKey, useT } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/use-current-user";
 import type { DeleteProgress, UploadProgress } from "@/hooks/use-live-events";
 
@@ -24,7 +24,7 @@ const PHASE_KEYS: Record<string, I18nKey> = {
 };
 
 /**
- * Thanh tiến trình lưu trữ sau khi buổi live kết thúc hoặc dừng ghi.
+ * Archive upload progress bar shown after a livestream ends or stops recording.
  */
 export function UploadProgressBar({
   progress,
@@ -36,7 +36,6 @@ export function UploadProgressBar({
   compact?: boolean;
 }) {
   const tr = useT();
-  const vi = useLang() === "vi";
   const { isAdmin } = useCurrentUser();
   const failed = progress.phase === "failed";
   const done = progress.phase === "done" || progress.percent >= 100;
@@ -63,7 +62,7 @@ export function UploadProgressBar({
           <>
             {progress.total > 0 ? (
               <span className="tabular-nums">
-                {progress.done}/{progress.total} {vi ? "phần" : "parts"}
+                {progress.done}/{progress.total} parts
               </span>
             ) : null}
             {progress.bytes_total > 0 ? (
@@ -99,7 +98,7 @@ export function UploadProgressBar({
   );
 }
 
-/** Thanh tiến trình xoá bản ghi (DELETE trả 202, backend xoá nền). */
+/** Recording deletion progress bar (DELETE returns 202, backend deletes asynchronously). */
 export function DeleteProgressBar({
   progress,
   className,
@@ -108,13 +107,12 @@ export function DeleteProgressBar({
   className?: string;
 }) {
   const tr = useT();
-  const vi = useLang() === "vi";
   const { isAdmin } = useCurrentUser();
   const failed = progress.state === "active" && !!progress.error;
   const pct = Math.min(100, Math.max(2, progress.percent ?? 0));
   const statusText = failed
     ? isAdmin
-      ? `${vi ? "Xoá thất bại" : "Delete failed"}: ${progress.error}`
+      ? `Delete failed: ${progress.error}`
       : tr("upload.deleteFailedRetry")
     : progress.state === "deleted"
       ? tr("upload.deleted")

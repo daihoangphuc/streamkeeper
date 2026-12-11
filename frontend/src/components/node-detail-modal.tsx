@@ -15,7 +15,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { describeApiError, getNodeApiOrigin } from "@/lib/api-client";
 import type { WorkerNodeDetailWithInfo, WorkerNodeWithInfo } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
-import { useLang } from "@/lib/i18n";
 import {
   buildLinuxOneShotCommand,
   buildPaasEnvSnippet,
@@ -42,8 +41,6 @@ export function NodeDetailModal({
   onClose,
   workerAuthToken = "",
 }: NodeDetailModalProps) {
-  const lang = useLang();
-  const isVi = lang === "vi";
   const queryClient = useQueryClient();
 
   const [activeTab, setActiveTab] = useState<"system" | "workloads" | "settings">("system");
@@ -111,7 +108,7 @@ export function NodeDetailModal({
       return nodesRepository.update(nodeId, payload);
     },
     onSuccess: () => {
-      toast.success(isVi ? "Cập nhật cấu hình Node thành công!" : "Node configuration saved!");
+      toast.success("Node configuration saved!");
       setIsFormDirty(false);
       void queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
       void queryClient.invalidateQueries({ queryKey: qk.workerNodeDetail(nodeId) });
@@ -126,7 +123,7 @@ export function NodeDetailModal({
       .writeText(text)
       .then(() => {
         setCopiedKey(key);
-        toast.success(isVi ? "Đã sao chép vào bộ nhớ tạm!" : "Copied to clipboard!");
+        toast.success("Copied to clipboard!");
         if (copyTimerRef.current !== null) {
           window.clearTimeout(copyTimerRef.current);
         }
@@ -136,7 +133,7 @@ export function NodeDetailModal({
         }, 2000);
       })
       .catch(() => {
-        toast.error(isVi ? "Không thể sao chép vào bộ nhớ tạm." : "Failed to copy to clipboard.");
+        toast.error("Failed to copy to clipboard.");
       });
   };
 
@@ -237,12 +234,12 @@ docker run -d --name streamkeeper-edge \\
                         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-75" />
                         <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
                       </span>
-                      {isVi ? "Trực tuyến (Online)" : "Online"}
+                      Online
                     </>
                   ) : (
                     <>
                       <span className="h-2 w-2 rounded-full bg-destructive" aria-hidden="true" />
-                      {isVi ? "Ngoại tuyến (Offline)" : "Offline"}
+                      Offline
                     </>
                   )}
                 </span>
@@ -277,9 +274,9 @@ docker run -d --name streamkeeper-edge \\
               variant="ghost"
               onClick={() => void refetch()}
               disabled={isFetching}
-              aria-label={isVi ? "Làm mới dữ liệu phần cứng" : "Refresh hardware specs"}
+              aria-label="Refresh hardware specs"
               className="h-8 text-xs text-muted-foreground hover:text-foreground"
-              title={isVi ? "Làm mới dữ liệu phần cứng" : "Refresh hardware specs"}
+              title="Refresh hardware specs"
             >
               <span
                 className={isFetching ? "sk-spinner mr-1 inline-flex" : "mr-1 inline-flex"}
@@ -287,14 +284,14 @@ docker run -d --name streamkeeper-edge \\
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
-              <span className="hidden sm:inline">{isVi ? "Làm mới" : "Refresh"}</span>
+              <span className="hidden sm:inline">Refresh</span>
             </Button>
             <Button
               type="button"
               size="iconSm"
               variant="ghost"
               onClick={onClose}
-              aria-label={isVi ? "Đóng" : "Close"}
+              aria-label="Close"
               className="h-9 w-9 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <X className="h-5 w-5" aria-hidden="true" />
@@ -308,21 +305,21 @@ docker run -d --name streamkeeper-edge \\
           className="flex min-h-0 flex-1 flex-col"
         >
           <TabsList
-            aria-label={isVi ? "Chi tiết node" : "Node details"}
+            aria-label="Node details"
             className="scroll-x flex h-auto w-full shrink-0 justify-start gap-1 rounded-none border-b border-border bg-background/50 px-4 py-0 sm:px-5"
           >
             {[
               {
                 id: "system",
-                label: isVi ? "🖥️ Cấu hình Hệ thống & Phần cứng" : "🖥️ System & Hardware Specs",
+                label: "🖥️ System & Hardware Specs",
               },
               {
                 id: "workloads",
-                label: `${isVi ? "🎬 Tác vụ đang ghi" : "🎬 Active Workloads"} (${activeSessions.length})`,
+                label: `🎬 Active Workloads (${activeSessions.length})`,
               },
               {
                 id: "settings",
-                label: isVi ? "⚙️ Vận hành & Lệnh Deploy" : "⚙️ Operations & Deployment",
+                label: "⚙️ Operations & Deployment",
               },
             ].map((tab) => (
               <TabsTrigger
@@ -337,19 +334,17 @@ docker run -d --name streamkeeper-edge \\
 
           <div className="flex-1 overflow-y-auto p-5">
             <TabsContent value="system" className="mt-0">
-              <NodeSystemTab node={node} nodeDetail={nodeDetail} isVi={isVi} regBadge={regBadge} />
+              <NodeSystemTab node={node} nodeDetail={nodeDetail} regBadge={regBadge} />
             </TabsContent>
             <TabsContent value="workloads" className="mt-0">
               <NodeWorkloadsTab
                 activeSessions={activeSessions}
-                isVi={isVi}
                 copiedKey={copiedKey}
                 onCopy={handleCopy}
               />
             </TabsContent>
             <TabsContent value="settings" className="mt-0">
               <NodeSettingsTab
-                isVi={isVi}
                 editStatus={editStatus}
                 setEditStatus={setEditStatus}
                 editRegion={editRegion}
@@ -382,7 +377,7 @@ docker run -d --name streamkeeper-edge \\
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Clock className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
-              {isVi ? "Cập nhật lần cuối:" : "Last updated:"}{" "}
+              Last updated:{" "}
               {node.updated_at
                 ? fmtAgo(node.updated_at)
                 : node.created_at
@@ -392,7 +387,7 @@ docker run -d --name streamkeeper-edge \\
           </div>
 
           <Button size="sm" variant="outline" onClick={onClose}>
-            {isVi ? "Đóng" : "Close"}
+            Close
           </Button>
         </div>
       </DialogContent>

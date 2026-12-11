@@ -268,7 +268,7 @@ def test_goi1_member_hardened_endpoints_and_billing_plans(monkeypatch):
     )
 
 
-def test_goi1_quota_error_localized_vi_uses_channel_copy():
+def test_goi1_quota_error_uses_channel_copy_and_falls_back_from_vi():
     member_key = generate_api_key()
     tag = uuid.uuid4().hex[:8]
 
@@ -302,8 +302,10 @@ def test_goi1_quota_error_localized_vi_uses_channel_copy():
         headers={"Authorization": f"Bearer {member_key}", "Accept-Language": "vi"},
     )
     assert res_vi.status_code == 400
-    assert "kênh" in res_vi.json()["detail"].lower()
-    assert "target" not in res_vi.json()["detail"].lower()
+    detail = res_vi.json()["detail"].lower()
+    assert "channel" in detail
+    assert "kênh" not in detail
+    assert "target" not in detail
 
 
 @pytest.mark.asyncio

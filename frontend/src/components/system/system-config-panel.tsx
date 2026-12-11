@@ -38,7 +38,7 @@ export function SystemConfigPanel() {
           </span>
           <div>
             <div className="data-label">Allowlist · secrets masked</div>
-            <h2 className="text-sm font-semibold">Cấu hình Backend / Server config</h2>
+            <h2 className="text-sm font-semibold">Backend Configuration</h2>
           </div>
         </div>
         <Button
@@ -64,7 +64,7 @@ export function SystemConfigPanel() {
           </div>
         ) : null}
         {!data && !error ? (
-          <div role="status" aria-busy="true" aria-label="Đang tải cấu hình server">
+          <div role="status" aria-busy="true" aria-label="Loading server configuration">
             <div className="mb-4 flex flex-wrap gap-2">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="sk-shimmer h-8 w-28 rounded-md bg-surface-2" />
@@ -126,8 +126,8 @@ export function SystemConfigPanel() {
               </div>
             ) : null}
             <p className="mt-4 text-xs text-muted-foreground">
-              {data.total} fields · chỉ đọc. Giá trị nhạy cảm hiển thị <code>******</code>; muốn đổi
-              phải cập nhật biến môi trường backend.
+              {data.total} fields · read-only. Sensitive values are masked as <code>******</code>;
+              update backend environment variables to change them.
             </p>
           </>
         ) : null}

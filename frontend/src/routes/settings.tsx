@@ -30,7 +30,7 @@ import {
   type ProbeResult,
 } from "@/lib/health-api";
 import { usersRepository, type UserS3StorageOut } from "@/lib/repositories/users";
-import { useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { AdminGuard } from "@/components/admin-guard";
 import { useBffSession } from "@/lib/bff-auth";
 import { useCurrentUser } from "@/lib/use-current-user";
@@ -63,7 +63,6 @@ export const Route = createFileRoute("/settings")({
 
 function SettingsPage() {
   const tr = useT();
-  const vi = useLang() === "vi";
   return (
     <>
       <Topbar title={tr("page.settings.title")} subtitle={tr("page.settings.subtitle")} />
@@ -71,30 +70,26 @@ function SettingsPage() {
       <div className="page-container mx-auto w-full max-w-4xl">
         <Section
           eyebrow="Security & account"
-          title={vi ? "Tài khoản Quản trị & Xác thực" : "Admin Account & Authentication"}
+          title="Admin Account & Authentication"
           icon={<ShieldCheck className="h-4 w-4" aria-hidden="true" />}
         >
-          <AdminAccountPanel vi={vi} />
+          <AdminAccountPanel />
         </Section>
 
         <Section
           eyebrow="External archive"
-          title={
-            vi
-              ? "Lưu trữ S3 cá nhân (R2 / Backblaze B2 / S3)"
-              : "S3-Compatible External Archive (R2 / B2 / S3)"
-          }
+          title="S3-Compatible External Archive (R2 / B2 / S3)"
           icon={<HardDrive className="h-4 w-4" aria-hidden="true" />}
         >
-          <S3ByosArchivePanel vi={vi} />
+          <S3ByosArchivePanel />
         </Section>
 
         <Section
           eyebrow="Diagnostics"
-          title={vi ? "Kết nối & Kiểm tra Backend" : "Backend Diagnostics & Probes"}
+          title="Backend Diagnostics & Probes"
           icon={<Server className="h-4 w-4" aria-hidden="true" />}
         >
-          <BackendDiagnosticsPanel vi={vi} />
+          <BackendDiagnosticsPanel />
         </Section>
       </div>
     </>
@@ -135,40 +130,25 @@ function Section({
 /* Admin Account Panel                                                         */
 /* -------------------------------------------------------------------------- */
 
-function AdminAccountPanel({ vi }: { vi: boolean }) {
+function AdminAccountPanel() {
   const { email, role, planTier, maxTargets, isUnlimited, targetsUsed, canExportMp4, isLoading } =
     useCurrentUser();
   const bff = useBffSession();
-  const loadingText = vi ? "Đang tải…" : "Loading…";
+  const loadingText = "Loading…";
 
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        {vi ? (
-          <>
-            Hệ thống StreamKeeper hiện được bảo vệ toàn diện bằng cơ chế{" "}
-            <span className="font-semibold text-foreground">
-              Google OAuth 2.0 (OIDC) & Edge BFF
-            </span>
-            . Toàn bộ phiên làm việc được quản lý tự động, an toàn và phân quyền theo mô hình
-            Role-Based Access Control (RBAC).
-          </>
-        ) : (
-          <>
-            StreamKeeper is protected end-to-end by{" "}
-            <span className="font-semibold text-foreground">
-              Google OAuth 2.0 (OIDC) & Edge BFF
-            </span>
-            . Sessions are managed automatically with Role-Based Access Control (RBAC).
-          </>
-        )}
+        StreamKeeper is protected end-to-end by{" "}
+        <span className="font-semibold text-foreground">Google OAuth 2.0 (OIDC) & Edge BFF</span>.
+        Sessions are managed automatically with Role-Based Access Control (RBAC).
       </p>
 
       <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
           <div className="data-label flex items-center gap-1.5">
             <User className="h-3 w-3 text-primary" aria-hidden="true" />
-            {vi ? "Email Quản trị" : "Admin Email"}
+            Admin Email
           </div>
           <div className="mt-1 truncate font-mono text-sm font-semibold text-foreground">
             {isLoading ? loadingText : email || "—"}
@@ -178,7 +158,7 @@ function AdminAccountPanel({ vi }: { vi: boolean }) {
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
           <div className="data-label flex items-center gap-1.5">
             <ShieldCheck className="h-3 w-3 text-primary" aria-hidden="true" />
-            {vi ? "Vai trò (Role)" : "Role"}
+            Role
           </div>
           <div className="mt-1 font-mono text-sm font-semibold uppercase text-primary">
             {isLoading ? loadingText : role || "OWNER / SUPER ADMIN"}
@@ -188,35 +168,27 @@ function AdminAccountPanel({ vi }: { vi: boolean }) {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
-          <div className="data-label">{vi ? "Gói dịch vụ (Plan)" : "Plan Tier"}</div>
+          <div className="data-label">Plan Tier</div>
           <div className="mt-1 font-mono text-sm font-semibold uppercase text-foreground">
             {isLoading ? loadingText : planTier}
           </div>
         </div>
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
-          <div className="data-label">{vi ? "Hạn mức Targets" : "Targets Quota"}</div>
+          <div className="data-label">Targets Quota</div>
           <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
             {isLoading ? loadingText : `${targetsUsed} / ${isUnlimited ? "∞" : maxTargets}`}
           </div>
         </div>
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
-          <div className="data-label">{vi ? "Xuất / Tải MP4" : "MP4 Export"}</div>
+          <div className="data-label">MP4 Export</div>
           <div className="mt-1 font-mono text-sm font-semibold text-foreground">
-            {isLoading
-              ? loadingText
-              : canExportMp4
-                ? vi
-                  ? "Đã mở khoá"
-                  : "Unlocked"
-                : vi
-                  ? "Khoá (Pro+)"
-                  : "Locked (Pro+)"}
+            {isLoading ? loadingText : canExportMp4 ? "Unlocked" : "Locked (Pro+)"}
           </div>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-surface-2/20 p-3 text-xs text-muted-foreground">
-        <span>{vi ? "Phương thức lưu trữ Token:" : "Token Storage:"}</span>
+        <span>Token Storage:</span>
         <span className="font-mono font-medium text-foreground">
           {bff.enabled
             ? "Edge BFF HttpOnly Cookie (AES-256-GCM · Zero Client Token)"
@@ -281,7 +253,7 @@ function toDisplayItem(
   };
 }
 
-function ProbeCards({ probes, vi }: { probes: ProbeDisplayItem[]; vi: boolean }) {
+function ProbeCards({ probes }: { probes: ProbeDisplayItem[] }) {
   return (
     <div className="grid grid-cols-1 gap-2 pt-1 font-mono text-xs tabular-nums sm:grid-cols-3">
       {probes.map((p) => (
@@ -297,9 +269,7 @@ function ProbeCards({ probes, vi }: { probes: ProbeDisplayItem[]; vi: boolean })
               ? `HTTP ${p.status} (${p.latencyMs}ms)`
               : p.status
                 ? `HTTP ${p.status}`
-                : vi
-                  ? "Lỗi kết nối"
-                  : "Failed"}
+                : "Failed"}
           </div>
         </div>
       ))}
@@ -307,7 +277,7 @@ function ProbeCards({ probes, vi }: { probes: ProbeDisplayItem[]; vi: boolean })
   );
 }
 
-function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
+function BackendDiagnosticsPanel() {
   const [test, setTest] = useState<TestState>({ phase: "idle" });
 
   const baseUrl = getApiBaseUrl();
@@ -356,10 +326,8 @@ function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
             className={`truncate font-mono text-sm ${configured ? "text-foreground" : "text-destructive"}`}
           >
             {configured
-              ? baseUrl || (vi ? "(cùng domain / reverse proxy)" : "(same origin / reverse proxy)")
-              : vi
-                ? "VITE_API_BASE_URL chưa được khai báo"
-                : "VITE_API_BASE_URL is not configured"}
+              ? baseUrl || "(same origin / reverse proxy)"
+              : "VITE_API_BASE_URL is not configured"}
           </span>
         </div>
       </div>
@@ -377,20 +345,13 @@ function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
           ) : (
             <PlugZap className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           )}
-          {testing
-            ? vi
-              ? "Đang kiểm tra kết nối…"
-              : "Checking connection…"
-            : vi
-              ? "Kiểm tra kết nối backend"
-              : "Check backend connection"}
+          {testing ? "Checking connection…" : "Check backend connection"}
         </Button>
       </div>
 
       <p className="text-[11px] text-muted-foreground">
-        {vi
-          ? "Kiểm tra lần lượt /healthz (liveness), /readyz (readiness) và /api/v1/users/me (xác thực Edge BFF → API → DB). Endpoint /metrics được khóa riêng ở tầng Cloudflare WAF cho scraper nội bộ."
-          : "Probes /healthz (liveness), /readyz (readiness), and /api/v1/users/me (end-to-end Edge BFF → API → DB auth). Public /metrics remains locked at Cloudflare WAF for internal scrapers."}
+        Probes /healthz (liveness), /readyz (readiness), and /api/v1/users/me (end-to-end Edge BFF →
+        API → DB auth). Public /metrics remains locked at Cloudflare WAF for internal scrapers.
       </p>
 
       {test.phase === "ok" && (
@@ -400,9 +361,9 @@ function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
         >
           <div className="flex items-center gap-2 text-xs font-semibold text-success">
             <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-            {vi ? "Backend đang trực tuyến và phản hồi tốt" : "Backend is online and healthy"}
+            Backend is online and healthy
           </div>
-          <ProbeCards probes={test.probes} vi={vi} />
+          <ProbeCards probes={test.probes} />
         </div>
       )}
 
@@ -413,7 +374,7 @@ function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
             {test.title}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">{test.message}</p>
-          <ProbeCards probes={test.probes} vi={vi} />
+          <ProbeCards probes={test.probes} />
           {test.hint && (
             <div className="mt-2 font-mono text-[11px] text-muted-foreground">{test.hint}</div>
           )}
@@ -440,7 +401,7 @@ function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
 /* S3-Compatible External Archive (BYOS) Panel                                */
 /* -------------------------------------------------------------------------- */
 
-function S3ByosArchivePanel({ vi }: { vi: boolean }) {
+function S3ByosArchivePanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -492,9 +453,7 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
       setStored(saved);
       setAccessKeyId("");
       setSecretAccessKey("");
-      const msg = vi
-        ? "Đã lưu cấu hình S3 Archive (khoá bí mật được mã hoá tại DB)."
-        : "S3 Archive configuration saved (credentials encrypted at rest).";
+      const msg = "S3 Archive configuration saved (credentials encrypted at rest).";
       setStatusMsg({ kind: "ok", text: msg });
       toast.success(msg);
     } catch (err) {
@@ -519,9 +478,7 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
         access_key_id: accessKeyId.trim() || undefined,
         secret_access_key: secretAccessKey.trim() || undefined,
       });
-      const msg = vi
-        ? `Kết nối thành công tới bucket ${res.bucket ?? bucket} (region: ${res.region ?? region}).`
-        : `Connection verified for bucket ${res.bucket ?? bucket} (region: ${res.region ?? region}).`;
+      const msg = `Connection verified for bucket ${res.bucket ?? bucket} (region: ${res.region ?? region}).`;
       setStatusMsg({ kind: "ok", text: msg });
       toast.success(msg);
     } catch (err) {
@@ -546,7 +503,7 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
       setPrefix("");
       setAccessKeyId("");
       setSecretAccessKey("");
-      const msg = vi ? "Đã ngắt kết nối S3 Archive." : "S3 Archive disconnected.";
+      const msg = "S3 Archive disconnected.";
       setStatusMsg({ kind: "ok", text: msg });
       toast.info(msg);
     } catch (err) {
@@ -565,9 +522,9 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
   return (
     <form onSubmit={(e) => void saveConfig(e)} className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        {vi
-          ? "Tự động sao lưu metadata và bản ghi theo chuẩn mở S3v4 sang bucket Cloudflare R2, Backblaze B2 hoặc AWS S3 riêng của bạn. Không phụ thuộc nhà cung cấp, bảo vệ chống SSRF (chỉ chấp nhận HTTPS công khai)."
-          : "Automatically mirror recording metadata and local artifacts to your own S3v4-compatible bucket (Cloudflare R2, Backblaze B2, or AWS S3). Open-standard archival with zero vendor lock-in and strict HTTPS SSRF protection."}
+        Automatically mirror recording metadata and local artifacts to your own S3v4-compatible
+        bucket (Cloudflare R2, Backblaze B2, or AWS S3). Open-standard archival with zero vendor
+        lock-in and strict HTTPS SSRF protection.
       </p>
 
       {stored?.configured ? (
@@ -575,8 +532,7 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
           <div className="flex items-center gap-2 font-medium text-success">
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
-              {vi ? "Đang bật sao lưu tới" : "Archiving to"}{" "}
-              <span className="font-mono">{stored.bucket}</span>
+              Archiving to <span className="font-mono">{stored.bucket}</span>
               {stored.access_key_id_masked ? ` · Key ${stored.access_key_id_masked}` : ""}
             </span>
           </div>
@@ -589,7 +545,7 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
             className="text-destructive hover:bg-destructive/10 hover:text-destructive"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            {vi ? "Ngắt kết nối" : "Disconnect"}
+            Disconnect
           </Button>
         </div>
       ) : null}
@@ -611,7 +567,7 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="s3-bucket">{vi ? "Tên Bucket" : "Bucket Name"}</Label>
+          <Label htmlFor="s3-bucket">Bucket Name</Label>
           <Input
             id="s3-bucket"
             name="bucket"
@@ -652,7 +608,7 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
             onChange={(e) => setAccessKeyId(e.target.value)}
             placeholder={
               stored?.access_key_id_masked
-                ? `${stored.access_key_id_masked} (${vi ? "để trống để giữ nguyên" : "leave blank to keep"})`
+                ? `${stored.access_key_id_masked} (leave blank to keep)`
                 : "AKIA… / 004…"
             }
             className="font-mono"
@@ -669,21 +625,13 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
             spellCheck={false}
             value={secretAccessKey}
             onChange={(e) => setSecretAccessKey(e.target.value)}
-            placeholder={
-              stored?.has_secret_key
-                ? vi
-                  ? "•••••••• (để trống để giữ nguyên)"
-                  : "•••••••• (leave blank to keep)"
-                : "••••••••"
-            }
+            placeholder={stored?.has_secret_key ? "•••••••• (leave blank to keep)" : "••••••••"}
             className="font-mono"
           />
         </div>
 
         <div className="space-y-1.5 sm:col-span-2">
-          <Label htmlFor="s3-prefix">
-            {vi ? "Thư mục gốc (Prefix, tùy chọn)" : "Key Prefix (optional)"}
-          </Label>
+          <Label htmlFor="s3-prefix">Key Prefix (optional)</Label>
           <Input
             id="s3-prefix"
             name="prefix"
@@ -701,7 +649,7 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={saving || testing || !endpointUrl.trim() || !bucket.trim()}>
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
-          {vi ? "Lưu cấu hình S3" : "Save S3 config"}
+          Save S3 config
         </Button>
         <Button
           type="button"
@@ -714,7 +662,7 @@ function S3ByosArchivePanel({ vi }: { vi: boolean }) {
           ) : (
             <PlugZap className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           )}
-          {vi ? "Kiểm tra kết nối" : "Test connection"}
+          Test connection
         </Button>
       </div>
 

@@ -32,7 +32,7 @@ import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
 import { describeApiError } from "@/lib/api-client";
 import type { TargetOut } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
-import { useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { qk, usePlatforms, useTargets } from "@/lib/queries";
 import { targetsRepository } from "@/lib/repositories/targets";
 import { useCurrentUser } from "@/lib/use-current-user";
@@ -88,8 +88,6 @@ const PAGE_SIZES = [5, 10, 15, 20, 50, 100] as const;
 
 function TargetsPage() {
   const tr = useT();
-  const lang = useLang();
-  const vi = lang === "vi";
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
@@ -192,15 +190,11 @@ function TargetsPage() {
               : tr("shell.planTrial7d");
   const subtitle = targetsState.initialLoading
     ? isAdmin
-      ? vi
-        ? "Đang tải targets…"
-        : "Loading targets…"
+      ? "Loading targets…"
       : tr("targets.loadingChannels")
     : targetsState.error
       ? isAdmin
-        ? vi
-          ? "Không tải được danh sách targets"
-          : "Could not load targets"
+        ? "Could not load targets"
         : tr("targets.loadChannelsError")
       : isAdmin
         ? tr("targets.subtitlePage")
@@ -461,7 +455,6 @@ const TargetRow = memo(function TargetRow({
   onChanged: () => void;
 }) {
   const tr = useT();
-  const vi = useLang() === "vi";
   const live = useIsLive(target);
   const upload = useUploadProgress(target.id);
   const [busy, setBusy] = useState<"toggle" | "delete" | null>(null);
@@ -623,9 +616,7 @@ const TargetRow = memo(function TargetRow({
                 ? tr("common.resume")
                 : isError
                   ? isAdmin
-                    ? vi
-                      ? "Thử lại target (xoá lỗi)"
-                      : "Retry target"
+                    ? "Retry target"
                     : tr("targets.retryMonitoring")
                   : tr("common.pause")
             }

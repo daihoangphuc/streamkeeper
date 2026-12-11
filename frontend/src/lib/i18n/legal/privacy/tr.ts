@@ -22,7 +22,7 @@ const trPrivacy: PrivacyLegalCopy = {
       shortTitle: "Kapsam ve Toplanan Veriler",
       title: "Kapsam ve Topladığımız Bilgiler",
       intro:
-        "Bu Gizlilik Politikası, StreamKeeper platformuna erişen tüm ziyaretçiler ve kullanıcılar için geçerlidir. Platformu güvenli biçimde işletmek için yalnızca kesinlikle gerekli olan temel kişisel verileri toplarız (hiçbir zaman özel nitelikli kişisel veri veya davranışsal reklam profili toplamayız):",
+        "Bu Gizlilik Politikası, Vietnam dışından StreamKeeper platformuna erişen uygun uluslararası ziyaretçiler ve kullanıcılar için geçerlidir. Hizmet Vietnam'da sunulmamaktadır ve Vietnam'da bulunan kullanıcılardan bilerek kişisel veri toplamaz. Platformu güvenli biçimde işletmek için yalnızca kesinlikle gerekli olan temel kişisel verileri toplarız (hiçbir zaman özel nitelikli kişisel veri veya davranışsal reklam profili toplamayız):",
       bulletGoogle:
         "Google hesap profili: Hesabınızı oluşturmak ve tanımlamak için kullanılan e-posta adresi, görünen ad ve profil fotoğrafı.",
       bulletActivity:
@@ -65,7 +65,7 @@ const trPrivacy: PrivacyLegalCopy = {
       bulletGoogle:
         "Google Identity Services: Oturum açmayı seçtiğinizde Google hesabınızı doğrular.",
       bulletNetwork:
-        "Küresel bulut ve ağ güvenliği altyapısı: Bağlantıları korur, bölgeler arası video dağıtımını hızlandırır ve verileri TLS/AES-256-GCM şifrelemesiyle ülkeniz dışındaki uzak bulut sunucularında işleyebilir veya depolayabilir.",
+        "AB ve küresel bulut güvenliği altyapısı: Birincil hesap ve uygulama sunucuları Fransa'da (Avrupa Birliği) barındırılır; TLS ve AES-256-GCM şifrelemesiyle Cloudflare'in küresel uç ağı üzerinden korunur ve iletilir.",
       bulletPayment:
         "Ödeme doğrulama iş ortakları (yükseltme sırasında): Yalnızca yükseltmeyi onaylamak için gereken sipariş kodunu ve tutarı alır.",
     },

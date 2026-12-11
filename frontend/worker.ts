@@ -9,7 +9,12 @@
  * - /media/* dung signed URL (exp/sig), co the bypass thang bang Workers Routes
  *   hoac proxy + Edge Cache tai Worker.
  */
-import { type BffEnv, handleBffRequest, prepareBffApiProxy } from "./worker-bff";
+import {
+  type BffEnv,
+  clearBffSessionOnUpstreamReject,
+  handleBffRequest,
+  prepareBffApiProxy,
+} from "./worker-bff";
 import {
   type BillingQueueEnv,
   type BillingWebhookQueueMessage,
@@ -18,10 +23,11 @@ import {
   handleEdgeBillingWebhook,
   matchBillingWebhookProvider,
 } from "./worker-billing-queue";
+import { type GeoEnv, checkEdgeGeoAccess, signOriginGeoBypassToken } from "./worker-geo";
 import { type R2AssetsEnv, tryServeSignedR2Asset } from "./worker-r2";
 import { type UptimeEnv, runEdgeUptimeCheck } from "./worker-uptime";
 
-type WorkerEnv = BffEnv & BillingQueueEnv & UptimeEnv & R2AssetsEnv;
+type WorkerEnv = BffEnv & BillingQueueEnv & GeoEnv & UptimeEnv & R2AssetsEnv;
 
 interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
@@ -275,11 +281,21 @@ function resolveOrigin(
 export default {
   async fetch(request: Request, env: WorkerEnv, ctx?: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url);
+    const geo = await checkEdgeGeoAccess(request, url, env);
+    if (geo.response) {
+      return geo.response;
+    }
+
+    const originGeoBypassToken =
+      geo.bypassed && env.MEDIA_SIGNING_SECRET?.trim()
+        ? await signOriginGeoBypassToken(env.MEDIA_SIGNING_SECRET.trim())
+        : null;
+
     const isBffRoute = url.pathname === "/bff" || url.pathname.startsWith("/bff/");
 
     if (isBffRoute) {
       const resolved = resolveOrigin(env, url);
-      return handleBffRequest(request, env, resolved.origin ?? null);
+      return handleBffRequest(request, env, resolved.origin ?? null, originGeoBypassToken);
     }
 
     if (
@@ -369,6 +385,10 @@ export default {
     // va luon loai bo/ghi de cac header forwarding de client khong the gia mao.
     headers.delete("forwarded");
     headers.delete("true-client-ip");
+    headers.delete("x-sk-geo-bypass");
+    if (originGeoBypassToken) {
+      headers.set("x-sk-geo-bypass", originGeoBypassToken);
+    }
     headers.set("x-forwarded-host", url.host);
     headers.set("x-forwarded-proto", url.protocol === "https:" ? "https" : "http");
     const clientIp = request.headers.get("cf-connecting-ip")?.trim();
@@ -403,6 +423,29 @@ export default {
       // Tra thang upstream Response (zero-copy streaming cho SSE va HLS Range 206,
       // giu nguyen status/headers va toi uu CPU time 10ms cua goi Free).
       const upstream = await fetch(target, init);
+      if (
+        upstream.status === 401 &&
+        upstream.headers.get("x-sk-clear-session") === "1" &&
+        proxyAuth.hadBffSession
+      ) {
+        const clearCookies = await clearBffSessionOnUpstreamReject(
+          request,
+          url,
+          env,
+          proxyAuth,
+          ctx,
+        );
+        const res = new Response(upstream.body, upstream);
+        if (!res.headers.has("x-content-type-options")) {
+          res.headers.set("X-Content-Type-Options", "nosniff");
+        }
+        for (const cookie of clearCookies) {
+          res.headers.append("Set-Cookie", cookie);
+        }
+        res.headers.set("Cache-Control", "private, no-store");
+        return res;
+      }
+
       const isOriginVodManifest =
         isSignedManifest && upstream.headers.get("x-streamkeeper-vod") === "1";
       const shouldStoreInEdgeCache =

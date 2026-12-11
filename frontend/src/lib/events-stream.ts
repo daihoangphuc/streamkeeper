@@ -58,16 +58,16 @@ export function openEventStream(handlers: EventStreamHandlers): (() => void) | n
   if (typeof window === "undefined" || typeof EventSource === "undefined") return null;
   if (!isApiBaseUrlConfigured()) {
     handlers.onError?.({
-      message: "Chưa cấu hình VITE_API_BASE_URL nên không mở được event stream.",
-      hint: "Tạo .env từ .env.example rồi khởi động lại dev server.",
+      message: "VITE_API_BASE_URL is not configured; cannot open event stream.",
+      hint: "Create .env from .env.example and restart the dev server.",
     });
     return null;
   }
 
   if (!hasAnyAuthCredential()) {
     handlers.onError?.({
-      message: "Chưa xác thực nên không mở được event stream.",
-      hint: "Đăng nhập để xem sự kiện trực tiếp.",
+      message: "Not authenticated; cannot open event stream.",
+      hint: "Sign in to view live events.",
     });
     return null;
   }
@@ -122,8 +122,8 @@ export function openEventStream(handlers: EventStreamHandlers): (() => void) | n
       es.close();
       source = null;
       scheduleReconnect({
-        message: "Mất kết nối tới event stream, đang thử lại…",
-        hint: "Kiểm tra backend có đang chạy không.",
+        message: "Lost connection to event stream, retrying…",
+        hint: "Check that the backend is running.",
       });
     };
   };
@@ -156,7 +156,7 @@ export function openEventStream(handlers: EventStreamHandlers): (() => void) | n
         // Dừng sau 3 lần, yêu cầu re-login.
         if (consecutiveTicketFailures >= 3) {
           scheduleReconnect(
-            { message: "Phiên đăng nhập hết hạn, vui lòng đăng nhập lại.", hint: info.hint },
+            { message: "Session expired, please sign in again.", hint: info.hint },
             true,
           );
           return;

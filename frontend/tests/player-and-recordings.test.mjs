@@ -241,13 +241,13 @@ await test("player and recordings regressions", async () => {
         recording: {
           storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
           created_at: "2026-11-30T13:15:00Z",
-          title: "Chơi game cùng fan tối nay",
+          title: "Late night gaming stream",
         },
         session: { title: "Fallback session title" },
-        target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
-        lang: "vi",
+        target: { username: "alex_live", display_name: "Alex Stream" },
+        lang: "en",
       }),
-      "Chơi game cùng fan tối nay",
+      "Late night gaming stream",
     );
 
     assert.equal(
@@ -256,11 +256,11 @@ await test("player and recordings regressions", async () => {
           storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
           created_at: "2026-11-30T13:15:00Z",
         },
-        session: { title: "Tâm sự đêm khuya" },
-        target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
-        lang: "vi",
+        session: { title: "Evening Q&A session" },
+        target: { username: "alex_live", display_name: "Alex Stream" },
+        lang: "en",
       }),
-      "Tâm sự đêm khuya",
+      "Evening Q&A session",
     );
 
     assert.equal(
@@ -274,16 +274,16 @@ await test("player and recordings regressions", async () => {
       "luna.streams · 2026-07-20 · session-4",
     );
 
-    const fallbackVi = recDisplay.formatRecordingTitle({
+    const fallbackEn = recDisplay.formatRecordingTitle({
       recording: {
         storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
         created_at: "2026-11-30T13:15:00Z",
       },
-      target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
-      lang: "vi",
+      target: { username: "alex_live", display_name: "Alex Stream" },
+      lang: "en",
     });
-    assert.match(fallbackVi, /^Phiên live của Nguyễn Hong · /);
-    assert.doesNotMatch(fallbackVi, /b8cf22c7/i);
+    assert.match(fallbackEn, /^Alex Stream live · /);
+    assert.doesNotMatch(fallbackEn, /b8cf22c7/i);
 
     const fallbackTargetDetailEn = recDisplay.formatRecordingTitle({
       recording: {

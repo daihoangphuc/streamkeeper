@@ -14,7 +14,12 @@ export type IssueTokenOverrides = {
   maxSlots?: number;
 };
 
-export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
+export function useNodeProvisioning(
+  onOpenSetupModalOrLang: (() => void) | Lang,
+  maybeOnOpenSetupModal?: () => void,
+) {
+  const onOpenSetupModal =
+    typeof onOpenSetupModalOrLang === "function" ? onOpenSetupModalOrLang : maybeOnOpenSetupModal;
   const queryClient = useQueryClient();
   const [workerAuthToken, setWorkerAuthToken] = useState("");
   const [provisionedOnce, setProvisionedOnce] = useState(false);
@@ -62,11 +67,7 @@ export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
         setWorkerAuthToken(result.worker_token);
         setProvisionedOnce(true);
         await queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
-        toast.success(
-          lang === "vi"
-            ? "Đã cấp token riêng. Hãy sao chép lệnh ngay; token chỉ hiện một lần."
-            : "Node token issued. Copy the command now; this token is shown only once.",
-        );
+        toast.success("Node token issued. Copy the command now; this token is shown only once.");
       } catch (err) {
         toast.error(describeApiError(err).message);
       } finally {
@@ -77,7 +78,6 @@ export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
       customMaxSlots,
       customNodeName,
       customNodeRegion,
-      lang,
       pendingOverridesRef,
       provisionedOnce,
       queryClient,
@@ -91,14 +91,14 @@ export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
       try {
         await nodesRepository.revoke(id);
         await queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
-        toast.success(lang === "vi" ? "Đã thu hồi token node" : "Node token revoked");
+        toast.success("Node token revoked");
       } catch (err) {
         toast.error(describeApiError(err).message);
       } finally {
         setRevokingNodeId(null);
       }
     },
-    [lang, queryClient],
+    [queryClient],
   );
 
   const rotateNode = useCallback(
@@ -111,17 +111,15 @@ export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
         setCustomNodeRegion(node.region);
         setCustomMaxSlots(node.max_slots);
         setProvisionedOnce(true);
-        onOpenSetupModal();
+        onOpenSetupModal?.();
         toast.success(
-          lang === "vi"
-            ? "Token mới hiển thị một lần trong hướng dẫn. Cập nhật cấu hình và khởi động lại node."
-            : "The new token is shown once in setup. Update the worker config and restart it.",
+          "The new token is shown once in setup. Update the worker config and restart it.",
         );
       } catch (err) {
         toast.error(describeApiError(err).message);
       }
     },
-    [lang, onOpenSetupModal],
+    [onOpenSetupModal],
   );
 
   return {

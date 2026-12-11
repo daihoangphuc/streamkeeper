@@ -12,7 +12,6 @@ export const CORE_LOADERS: Partial<Record<Lang, CoreLoader>> = {
   "zh-TW": () => import("./zh-TW"),
   ja: () => import("./ja"),
   tr: () => import("./tr"),
-  vi: () => import("./vi"),
   pt: () => import("./pt"),
   ko: () => import("./ko"),
   ru: () => import("./ru"),

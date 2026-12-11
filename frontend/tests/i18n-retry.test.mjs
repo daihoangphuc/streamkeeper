@@ -1,7 +1,7 @@
-// Behavioural regressions for 12-language i18n engine:
+// Behavioural regressions for 11-language i18n engine:
 // 1) Lazy core & page bundle chunk retry after transient 404/network failure.
 // 2) Locale tag normalization, browser auto-detection, RTL detection, Turnstile & Intl mapping.
-// 3) 100% key coverage, structural schema parity, and {placeholder} parity across all 12 locales.
+// 3) 100% key coverage, structural schema parity, and {placeholder} parity across all 11 locales.
 // Run with: npm test  (from frontend/)
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -75,7 +75,7 @@ function assertBundleParity(enNode, locNode, label) {
   assert.equal(locNode, enNode, `${label} must match`);
 }
 
-await test("i18n lazy chunk retry, locale detection, and 12-language parity", async () => {
+await test("i18n lazy chunk retry, locale detection, and 11-language parity", async () => {
   const probeFiles = [];
   const registerProbe = (p) => {
     probeFiles.push(p);
@@ -111,7 +111,6 @@ await test("i18n lazy chunk retry, locale detection, and 12-language parity", as
       `export const CORE_LOADERS = {
   ja: () => globalThis.__loadCoreChunk("ja"),
   ar: () => globalThis.__loadCoreChunk("ar"),
-  vi: () => globalThis.__loadCoreChunk("vi"),
 };
 `,
     );
@@ -196,12 +195,15 @@ await test("i18n lazy chunk retry, locale detection, and 12-language parity", as
     assert.equal(bundleCalls, 2, "failed page bundle load must be cleared for retry");
 
     // 3) Locale normalization, browser detection, RTL & metadata
-    assert.equal(cfg.SUPPORTED_LANGS.length, 12);
+    assert.equal(cfg.SUPPORTED_LANGS.length, 11);
     assert.deepEqual(
       cfg.LANG_OPTIONS.map((o) => o.badge),
-      ["ZH", "TW", "EN", "JA", "TR", "VI", "PT", "KO", "RU", "AR", "ES", "MY"],
-      "language switcher must preserve the exact 12-badge order",
+      ["ZH", "TW", "EN", "JA", "TR", "PT", "KO", "RU", "AR", "ES", "MY"],
+      "language switcher must preserve the exact 11-badge order (Vietnamese removed)",
     );
+    assert.equal(cfg.normalizeLangTag("vi"), null, "Vietnamese 'vi' must not be supported");
+    assert.equal(cfg.normalizeLangTag("vi-VN"), null, "Vietnamese 'vi-VN' must not be supported");
+    assert.equal(cfg.normalizeStoredLang("vi"), null, "legacy stored 'vi' must fall back to EN");
     assert.equal(cfg.normalizeLangTag("zh-TW"), "zh-TW");
     assert.equal(cfg.normalizeLangTag("zh-HK"), "zh-TW");
     assert.equal(cfg.normalizeLangTag("zh-MO"), "zh-TW");
@@ -220,6 +222,7 @@ await test("i18n lazy chunk retry, locale detection, and 12-language parity", as
     assert.equal(cfg.normalizeLangTag("fr-FR"), null);
 
     assert.equal(cfg.detectBrowserLang(["fr-FR", "zh-HK", "en-US"]), "zh-TW");
+    assert.equal(cfg.detectBrowserLang(["vi-VN", "vi"]), "en");
     assert.equal(cfg.detectBrowserLang(["my-MM", "de-DE"]), "en");
     assert.equal(cfg.detectBrowserLang(["ms-MY"]), "ms");
     assert.equal(cfg.detectBrowserLang([]), "en");
@@ -230,7 +233,7 @@ await test("i18n lazy chunk retry, locale detection, and 12-language parity", as
       assert.ok(cfg.getTurnstileLang(lang).length > 0);
     }
 
-    // 4) Full 12-language completeness & {placeholder} parity across all 5 namespaces
+    // 4) Full 11-language completeness & {placeholder} parity across all 5 namespaces
     const enCore = enCoreMod.enCore;
     const adminOnly = enCoreMod.ADMIN_ONLY_CORE_KEYS;
     const allCoreKeys = Object.keys(enCore);
@@ -251,8 +254,7 @@ await test("i18n lazy chunk retry, locale detection, and 12-language parity", as
     for (const lang of cfg.SUPPORTED_LANGS) {
       if (lang === "en") continue;
       const dict = await loadLocaleTs(`i18n/core/${lang}.ts`);
-      const requiredKeys = lang === "vi" ? allCoreKeys : publicCoreKeys;
-      const missing = requiredKeys.filter((k) => !(k in dict));
+      const missing = publicCoreKeys.filter((k) => !(k in dict));
       assert.deepEqual(
         missing,
         [],
@@ -287,5 +289,5 @@ await test("i18n lazy chunk retry, locale detection, and 12-language parity", as
       fs.rmSync(f, { force: true, maxRetries: 5, retryDelay: 50 });
     }
   }
-  console.log("i18n retry, locale detection, and 12-language parity: OK");
+  console.log("i18n retry, locale detection, and 11-language parity: OK");
 });

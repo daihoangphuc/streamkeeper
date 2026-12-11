@@ -871,7 +871,7 @@ export function useHlsPlayer({
             }
             setError(
               isAdminRef.current
-                ? "Trình duyệt này không hỗ trợ phát HLS."
+                ? "This browser does not support HLS playback."
                 : translate("player.errUnsupported"),
             );
             return;
@@ -1151,7 +1151,7 @@ export function useHlsPlayer({
                         if (destroyed || !mountedRef.current) return;
                         failPlayback(
                           isAdminRef.current
-                            ? `Không tải được video (403, ${data.details ?? "network error"}). Link phát hết hạn hoặc segment không còn khả dụng. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
+                            ? `Failed to load video (403, ${data.details ?? "network error"}). Playback link expired or segment is no longer available. Click Retry to resume from the current position.`
                             : translate("player.errLinkExpired"),
                         );
                       });
@@ -1162,11 +1162,11 @@ export function useHlsPlayer({
                   resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
                   const reason =
                     status !== 403 && status !== 404
-                      ? "Máy chủ media đang lỗi tạm thời."
-                      : "Link phát hết hạn hoặc segment không còn khả dụng.";
+                      ? "Media server encountered a temporary error."
+                      : "Playback link expired or segment is no longer available.";
                   failPlayback(
                     isAdminRef.current
-                      ? `Không tải được video (${status || "Network"}, ${data.details ?? "network error"}). ${reason} Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
+                      ? `Failed to load video (${status || "Network"}, ${data.details ?? "network error"}). ${reason} Click Retry to resume from the current position.`
                       : translate("player.errLoadFailed"),
                     data.frag &&
                       Number.isFinite(data.frag.start) &&
@@ -1193,7 +1193,7 @@ export function useHlsPlayer({
                   resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
                   failPlayback(
                     isAdminRef.current
-                      ? `Lỗi giải mã video (${data.details ?? "media error"}): đã thử phục hồi ${mediaErrors} lần. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
+                      ? `Video decoding error (${data.details ?? "media error"}): recovery failed after ${mediaErrors} attempts. Click Retry to resume from the current position.`
                       : translate("player.errMediaPlayback"),
                   );
                 }
@@ -1201,7 +1201,7 @@ export function useHlsPlayer({
                 resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
                 failPlayback(
                   isAdminRef.current
-                    ? `Lỗi phát HLS: ${data.details ?? "unknown"}. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
+                    ? `HLS playback error: ${data.details ?? "unknown"}. Click Retry to resume from the current position.`
                     : translate("player.errGeneric"),
                 );
               }
@@ -1324,7 +1324,7 @@ export function useHlsPlayer({
           if (!destroyed) {
             setError(
               isAdminRef.current
-                ? "Không nạp được module trình phát video (hls.js)."
+                ? "Failed to load video player module (hls.js)."
                 : translate("player.errInitFailed"),
             );
           }
@@ -1551,7 +1551,7 @@ export function useHlsPlayer({
           if (!url) {
             setError(
               isAdminRef.current
-                ? "Backend không trả về URL phát."
+                ? "Backend did not return a playback URL."
                 : translate("player.errNoSource"),
             );
             return;

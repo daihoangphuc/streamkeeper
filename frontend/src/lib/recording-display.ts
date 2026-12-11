@@ -57,14 +57,6 @@ const BROADCAST_COPY: Record<Lang, BroadcastCopy> = {
     noCreator: "Canlı yayın",
     noCreatorNoTs: "Canlı yayın kaydı",
   },
-  vi: {
-    locale: "vi-VN",
-    monthStyle: "2-digit",
-    withCreator: (c) => `Phiên live của ${c}`,
-    withCreatorNoTs: (c) => `Phiên live của ${c}`,
-    noCreator: "Phiên phát sóng",
-    noCreatorNoTs: "Bản ghi phát sóng",
-  },
   pt: {
     locale: "pt-BR",
     monthStyle: "short",

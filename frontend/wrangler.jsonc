@@ -10,6 +10,9 @@
     // Progressive monetization rollout flag exposed via /bff/session:
     // "hidden" (default) | "beta" (guests stay hidden; backend allowlist controls logged-in users) | "enabled"
     "BILLING_MODE": "hidden",
+    // Territorial access restriction enforced at Cloudflare Edge (HTTP 451):
+    // Service is hosted in France (EU) for international users outside Vietnam.
+    "BLOCKED_COUNTRIES": "VN",
   },
   "observability": {
     "enabled": true,
@@ -73,21 +76,20 @@
     "directory": "./dist",
     "not_found_handling": "single-page-application",
     "binding": "ASSETS",
-    // Khuyen nghi cho goi Free khi dung Edge BFF: /bff/* va /api/* di qua worker.ts
-    // de quan ly HttpOnly cookie & gan Bearer token; con domain/media/* co the dat
-    // Worker = None tren Workers Routes de video segment di thang Tunnel -> VPS.
+    // Run Worker first for all SPA HTML routes + /bff/* + /api/* + /media/* so
+    // Edge geo-blocking (BLOCKED_COUNTRIES="VN") and HttpOnly BFF session auth
+    // apply uniformly, while static hashed assets still serve directly at $0 Worker invocations.
     "run_worker_first": [
-      "/bff/*",
-      "/api/*",
-      "/media/*",
-      "/healthz",
-      "/readyz",
-      "/metrics",
-      "/openapi.json",
-      "/docs",
-      "/docs/*",
-      "/redoc",
-      "/redoc/*",
+      "/*",
+      "!/assets/*",
+      "!/fonts/*",
+      "!/favicon.ico",
+      "!/favicon.svg",
+      "!/logo.svg",
+      "!/logo-icon.svg",
+      "!/manifest.webmanifest",
+      "!/robots.txt",
+      "!/sitemap.xml",
     ],
   },
 }

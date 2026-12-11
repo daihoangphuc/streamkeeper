@@ -187,7 +187,7 @@ function LogPanel() {
           source = null;
           setConnected(false);
           if (!cancelled) {
-            setError("Kết nối log bị ngắt, đang thử lại…");
+            setError("Log stream disconnected, retrying…");
             scheduleReconnect();
           }
         };

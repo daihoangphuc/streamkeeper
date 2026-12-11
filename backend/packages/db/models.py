@@ -500,3 +500,20 @@ class ProcessedWebhookEvent(Base):
         UniqueConstraint("provider", "webhook_id", name="uq_processed_webhook_provider_id"),
     )
 
+
+class RevokedIdentity(Base):
+    """Zero-PII revocation tombstones preventing stale OIDC tokens from re-creating deleted users."""
+
+    __tablename__ = "revoked_identities"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
+    identity_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reason: Mapped[str] = mapped_column(
+        Text, nullable=False, default="deleted", server_default="deleted"
+    )
+
+    __table_args__ = (
+        Index("ix_revoked_identities_identity_hash", "identity_hash", unique=True),
+    )
+

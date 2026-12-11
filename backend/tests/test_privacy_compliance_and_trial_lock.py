@@ -325,3 +325,59 @@ async def test_expired_trial_auto_purge_minimization(monkeypatch):
         assert await session.get(User, stale_id) is None
         assert await session.get(User, recent_id) is not None
         assert await session.get(User, paid_hist_id) is not None
+
+
+def test_geo_block_middleware_blocks_vn_and_allows_signed_bypass(monkeypatch):
+    import hashlib
+    import hmac
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from apps.api.main import app
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "blocked_countries", "VN")
+    monkeypatch.setattr(settings, "secret_key", "unit-test-geo-bypass-secret-32bytes!")
+
+    with TestClient(app) as client:
+        # Health endpoints remain exempt regardless of country
+        h = client.get("/healthz", headers={"CF-IPCountry": "VN"})
+        assert h.status_code == 200
+
+        # Non-VN visitors are allowed normally
+        fr = client.get("/api/v1/billing/plans", headers={"CF-IPCountry": "FR"})
+        assert fr.status_code != 451
+
+        # Direct VN traffic without bypass is blocked with HTTP 451
+        vn_blocked = client.get("/api/v1/billing/plans", headers={"CF-IPCountry": "VN"})
+        assert vn_blocked.status_code == 451
+        body = vn_blocked.json()
+        assert body["code"] == "region_blocked"
+        assert body["country"] == "VN"
+
+        # Forged or stale bypass token stays blocked
+        stale_ts = int(time.time()) - 300
+        stale_sig = hmac.new(
+            settings.secret_key.encode("utf-8"),
+            f"geo-bypass:{stale_ts}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        vn_stale = client.get(
+            "/api/v1/billing/plans",
+            headers={"CF-IPCountry": "VN", "X-SK-Geo-Bypass": f"{stale_ts}.{stale_sig}"},
+        )
+        assert vn_stale.status_code == 451
+
+        # Valid short-lived HMAC token from Cloudflare Worker bypasses cleanly
+        fresh_ts = int(time.time())
+        fresh_sig = hmac.new(
+            settings.secret_key.encode("utf-8"),
+            f"geo-bypass:{fresh_ts}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        vn_ok = client.get(
+            "/api/v1/billing/plans",
+            headers={"CF-IPCountry": "VN", "X-SK-Geo-Bypass": f"{fresh_ts}.{fresh_sig}"},
+        )
+        assert vn_ok.status_code != 451

@@ -31,6 +31,7 @@ const trTerms: TermsLegalCopy = {
       paragraphs: [
         "StreamKeeper üzerinde bir hesap oluşturarak, oturum açarak veya herhangi bir özelliği kullanarak bu Hizmet Şartları ile bağlı olmayı kabul etmiş olursunuz.",
         "StreamKeeper; kişisel yedeklemeleri ve içerik üreticisi arşivleme iş akışlarını desteklemek amacıyla, herkese açık canlı yayınlar için otomatik yayın izleme, kayıt, çevrim içi akış oynatma ve MP4 indirme araçları sunar.",
+        "Bölgesel erişilebilirlik: StreamKeeper, yalnızca Vietnam dışındaki uluslararası kullanıcılar için Fransa'daki (Avrupa Birliği) altyapı üzerinden işletilmektedir. Hizmet, Vietnam'da bulunan kullanıcılara sunulmaz, bu kullanıcılara yönelik değildir ve kullanımlarına açık değildir; Vietnam'dan erişim teknik olarak kısıtlanmıştır ve coğrafi kısıtlamaları aşmak için VPN, proxy veya başka yöntemlerin kullanılması bu Şartların ihlalidir.",
       ],
     },
     accountSecurity: {

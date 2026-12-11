@@ -77,7 +77,6 @@ function LiveElapsed({ startedAt }: { startedAt: string | null | undefined }) {
 function TargetDetailPage() {
   const tr = useT();
   const lang = useLang();
-  const vi = lang === "vi";
   const { isAdmin } = useCurrentUser();
   const { id } = Route.useParams();
   const routeSearch = Route.useSearch();
@@ -131,7 +130,7 @@ function TargetDetailPage() {
 
   // Hook must run unconditionally, before any early return below.
   const liveOverride = useIsLive({ id, is_live: target?.is_live ?? false });
-  // Tien trinh upload len Cloud Archive sau khi bam Stop (SSE session.upload_progress).
+  // Cloud Archive upload progress after clicking Stop (SSE session.upload_progress).
   const upload = useUploadProgress(id);
   const [busy, setBusy] = useState<"toggle" | "stop" | "delete" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -252,8 +251,8 @@ function TargetDetailPage() {
         subtitle={showAdminUi ? `${target.platform} · ${target.id}` : `@${target.username}`}
         actions={
           inspectUserId ? undefined : (
-            // Trên mobile chỉ hiện icon (có aria-label/title), từ sm hiện cả nhãn —
-            // giữ topbar gọn, tránh phải xuống dòng nhiều lần.
+            // On mobile show icon only (with aria-label/title); from sm show labels
+            // to keep the topbar compact without wrapping.
             <div className="flex items-center gap-1.5 sm:gap-2">
               <Button
                 type="button"
@@ -326,9 +325,7 @@ function TargetDetailPage() {
             <div className="flex items-center gap-2 text-foreground">
               <Eye className="h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
               <span>
-                {vi
-                  ? `Đang xem kênh theo dõi của ${inspectEmail || inspectUserId} (Chế độ chỉ đọc — các nút tạm dừng/dừng/xoá đã ẩn).`
-                  : `Inspecting monitored channel for ${inspectEmail || inspectUserId} (Read-only mode — edit controls hidden).`}
+                {`Inspecting monitored channel for ${inspectEmail || inspectUserId} (Read-only mode — edit controls hidden).`}
               </span>
             </div>
             <Button
@@ -349,12 +346,12 @@ function TargetDetailPage() {
               {isUserPreview ? (
                 <>
                   <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  {vi ? "Góc nhìn Quản trị" : "Admin view"}
+                  Admin view
                 </>
               ) : (
                 <>
                   <UserIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                  {vi ? "Xem trước UI User" : "Preview User UI"}
+                  Preview User UI
                 </>
               )}
             </Button>
@@ -372,9 +369,7 @@ function TargetDetailPage() {
             className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-            {vi
-              ? `Quay lại không gian của ${inspectEmail || "người dùng"}`
-              : `Back to ${inspectEmail || "user"}'s workspace`}
+            {`Back to ${inspectEmail || "user"}'s workspace`}
           </Link>
         ) : (
           <Link

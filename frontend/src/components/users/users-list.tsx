@@ -34,7 +34,7 @@ import { Button } from "@/components/ui/button";
 import type { Lang } from "@/lib/i18n";
 import type { UserAdminItem } from "@/lib/repositories/users";
 
-function RoleBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
+function RoleBadge({ u }: { u: UserAdminItem }) {
   const isAdminRole =
     u.is_admin || u.role === "owner" || u.role === "admin" || Boolean(u.is_env_admin);
   const label = isAdminRole ? "Admin" : u.role === "viewer" ? "Viewer" : "User";
@@ -50,11 +50,7 @@ function RoleBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
       {u.is_env_admin ? (
         <Badge
           variant="outline"
-          title={
-            lang === "vi"
-              ? "Cấu hình qua biến môi trường ADMIN_EMAILS"
-              : "Configured via ADMIN_EMAILS environment variable"
-          }
+          title="Configured via ADMIN_EMAILS environment variable"
           className="border-signal/35 bg-signal/10 px-1.5 py-0 font-mono text-[10px] font-normal text-signal"
         >
           ADMIN_EMAILS
@@ -87,19 +83,15 @@ const PLAN_CONFIG: Record<string, { label: string; color: string }> = {
   },
 };
 
-function PlanBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
+function PlanBadge({ u }: { u: UserAdminItem }) {
   const cfg = PLAN_CONFIG[u.plan_tier] || PLAN_CONFIG.free;
   const label =
     u.plan_tier === "expired"
-      ? lang === "vi"
-        ? "Hết hạn"
-        : "Expired"
+      ? "Expired"
       : u.plan_tier === "free" &&
           typeof u.trial_days_remaining === "number" &&
           u.trial_days_remaining > 0
-        ? lang === "vi"
-          ? `Dùng thử (${u.trial_days_remaining} ngày)`
-          : `Trial (${u.trial_days_remaining}d)`
+        ? `Trial (${u.trial_days_remaining}d)`
         : cfg.label;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -111,7 +103,7 @@ function PlanBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
           variant="outline"
           className="border-warn/40 bg-warn/10 text-[10px] font-normal text-warn"
         >
-          {lang === "vi" ? "Hết hạn" : "Expired"}
+          Expired
         </Badge>
       ) : null}
       {u.is_suspended ? (
@@ -120,7 +112,7 @@ function PlanBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
           title={u.suspended_reason || undefined}
           className="border-destructive/40 bg-destructive/10 text-[10px] font-normal text-destructive"
         >
-          {lang === "vi" ? "Đã khóa" : "Suspended"}
+          Suspended
         </Badge>
       ) : null}
       {(u.risk_flags ?? [])
@@ -131,13 +123,7 @@ function PlanBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
             variant="outline"
             className="border-warn/40 bg-warn/10 text-[10px] font-normal text-warn"
           >
-            {flag === "multiple_refunds"
-              ? lang === "vi"
-                ? "Nhiều hoàn tiền"
-                : "Multi-refund"
-              : lang === "vi"
-                ? "Spam đơn"
-                : "Checkout spam"}
+            {flag === "multiple_refunds" ? "Multi-refund" : "Checkout spam"}
           </Badge>
         ))}
     </div>
@@ -172,7 +158,7 @@ function UserAvatar({ u }: { u: UserAdminItem }) {
   );
 }
 
-function AuthStatusBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
+function AuthStatusBadge({ u }: { u: UserAdminItem }) {
   const provider =
     u.auth_provider ??
     ((u.auth_subject ?? "").startsWith("google|")
@@ -201,7 +187,7 @@ function AuthStatusBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
         className="inline-flex items-center gap-1 border-success/40 bg-success/10 text-[11px] font-normal text-success"
       >
         <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-        {lang === "vi" ? "Đã liên kết" : "Connected"}
+        Connected
       </Badge>
     );
   }
@@ -222,7 +208,7 @@ function AuthStatusBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
       className="inline-flex items-center gap-1 border-warn/40 bg-warn/10 text-[11px] font-normal text-warn"
     >
       <Clock className="h-3 w-3" aria-hidden="true" />
-      {lang === "vi" ? "Chờ đăng nhập" : "Pending login"}
+      Pending login
     </Badge>
   );
 }
@@ -235,7 +221,6 @@ export function UsersList({
   totalPages,
   isLoading,
   error,
-  lang,
   currentUserEmail,
   currentUserId,
   canManageOwners = false,
@@ -253,7 +238,7 @@ export function UsersList({
   totalPages: number;
   isLoading: boolean;
   error: unknown;
-  lang: Lang;
+  lang?: Lang;
   currentUserId?: string;
   currentUserEmail?: string;
   canManageOwners?: boolean;
@@ -277,31 +262,17 @@ export function UsersList({
     const canInspect = isSelf || !isProtectedTarget;
     const canDelete = !isSelf && !u.is_env_admin && !isProtectedTarget;
 
-    const editTitle = !canEdit
-      ? lang === "vi"
-        ? "Chỉ quản trị viên chính mới có quyền chỉnh sửa tài khoản này"
-        : "Only primary administrators can edit this account"
-      : undefined;
+    const editTitle = !canEdit ? "Only primary administrators can edit this account" : undefined;
 
     const deleteTitle = isSelf
-      ? lang === "vi"
-        ? "Không thể tự xóa tài khoản của bạn"
-        : "Cannot delete your own account"
+      ? "Cannot delete your own account"
       : u.is_env_admin
-        ? lang === "vi"
-          ? "Không thể xóa tài khoản được cấu hình trong ADMIN_EMAILS"
-          : "Cannot delete an account listed in ADMIN_EMAILS"
+        ? "Cannot delete an account listed in ADMIN_EMAILS"
         : isProtectedTarget
-          ? lang === "vi"
-            ? "Chỉ quản trị viên chính mới có quyền xóa tài khoản này"
-            : "Only primary administrators can delete this account"
+          ? "Only primary administrators can delete this account"
           : undefined;
 
-    const mergeTitle = !canDelete
-      ? deleteTitle
-      : lang === "vi"
-        ? `Gộp dữ liệu và xóa ${u.email}`
-        : `Merge data and delete ${u.email}`;
+    const mergeTitle = !canDelete ? deleteTitle : `Merge data and delete ${u.email}`;
 
     return { isSelf, canEdit, canInspect, canDelete, editTitle, mergeTitle, deleteTitle };
   };
@@ -340,9 +311,7 @@ export function UsersList({
       ) : users.length === 0 ? (
         <div className="py-16 text-center text-sm text-muted-foreground">
           <UsersIcon className="mx-auto mb-3 h-10 w-10 opacity-30" aria-hidden="true" />
-          {lang === "vi"
-            ? "Không tìm thấy người dùng nào phù hợp."
-            : "No users found matching criteria."}
+          No users found matching criteria.
         </div>
       ) : (
         <div className="sk-fade-in">
@@ -367,7 +336,7 @@ export function UsersList({
                               variant="outline"
                               className="border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary"
                             >
-                              {lang === "vi" ? "Bạn" : "You"}
+                              You
                             </Badge>
                           ) : null}
                         </div>
@@ -387,16 +356,8 @@ export function UsersList({
                           <Link
                             to="/users/$id"
                             params={{ id: u.id }}
-                            title={
-                              lang === "vi"
-                                ? `Xem kênh & bản ghi của ${u.email} (Chỉ đọc)`
-                                : `Inspect channels & recordings of ${u.email} (Read-only)`
-                            }
-                            aria-label={
-                              lang === "vi"
-                                ? `Xem không gian của ${u.email}`
-                                : `Inspect workspace of ${u.email}`
-                            }
+                            title={`Inspect channels & recordings of ${u.email} (Read-only)`}
+                            aria-label={`Inspect workspace of ${u.email}`}
                           >
                             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                           </Link>
@@ -409,7 +370,7 @@ export function UsersList({
                         disabled={!canEdit}
                         title={editTitle}
                         onClick={() => onEdit(u)}
-                        aria-label={lang === "vi" ? `Chỉnh sửa ${u.email}` : `Edit ${u.email}`}
+                        aria-label={`Edit ${u.email}`}
                       >
                         <Edit2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                       </Button>
@@ -419,16 +380,8 @@ export function UsersList({
                           size="iconSm"
                           variant="ghost"
                           className="text-warn hover:bg-warn/10 hover:text-warn"
-                          title={
-                            lang === "vi"
-                              ? `Thu hồi gói / Hoàn tiền / Khóa ${u.email}`
-                              : `Revoke plan / Refund / Suspend ${u.email}`
-                          }
-                          aria-label={
-                            lang === "vi"
-                              ? `Thu hồi gói và hoàn tiền ${u.email}`
-                              : `Revoke and refund ${u.email}`
-                          }
+                          title={`Revoke plan / Refund / Suspend ${u.email}`}
+                          aria-label={`Revoke and refund ${u.email}`}
                           onClick={() => onRevokePlan(u)}
                         >
                           <Ban className="h-3.5 w-3.5" aria-hidden="true" />
@@ -440,11 +393,7 @@ export function UsersList({
                         variant="ghost"
                         className="text-signal hover:bg-signal/10 hover:text-signal"
                         disabled={!canDelete}
-                        aria-label={
-                          lang === "vi"
-                            ? `Gộp dữ liệu và xóa ${u.email}`
-                            : `Merge data and delete ${u.email}`
-                        }
+                        aria-label={`Merge data and delete ${u.email}`}
                         title={mergeTitle}
                         onClick={() => onMerge(u)}
                       >
@@ -456,7 +405,7 @@ export function UsersList({
                         variant="ghost"
                         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                         disabled={!canDelete}
-                        aria-label={lang === "vi" ? `Xóa ${u.email}` : `Delete ${u.email}`}
+                        aria-label={`Delete ${u.email}`}
                         title={deleteTitle}
                         onClick={() => onDelete(u)}
                       >
@@ -466,16 +415,14 @@ export function UsersList({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <RoleBadge u={u} lang={lang} />
-                    <PlanBadge u={u} lang={lang} />
-                    <AuthStatusBadge u={u} lang={lang} />
+                    <RoleBadge u={u} />
+                    <PlanBadge u={u} />
+                    <AuthStatusBadge u={u} />
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 rounded-md border border-border/60 bg-surface-2/40 p-2.5 text-xs tabular-nums">
                     <div>
-                      <div className="data-label">
-                        {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
-                      </div>
+                      <div className="data-label">Targets &amp; Recs</div>
                       <div className="mt-0.5 font-medium text-foreground">
                         {canInspect ? (
                           <Link
@@ -487,7 +434,7 @@ export function UsersList({
                             {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
                               ? "∞"
                               : u.max_targets}{" "}
-                            targets · {u.recordings_count} {lang === "vi" ? "bản ghi" : "recs"}
+                            targets · {u.recordings_count} recs
                           </Link>
                         ) : (
                           <>
@@ -495,15 +442,13 @@ export function UsersList({
                             {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
                               ? "∞"
                               : u.max_targets}{" "}
-                            targets · {u.recordings_count} {lang === "vi" ? "bản ghi" : "recs"}
+                            targets · {u.recordings_count} recs
                           </>
                         )}
                       </div>
                     </div>
                     <div>
-                      <div className="data-label">
-                        {lang === "vi" ? "Lưu trữ / Tạo" : "Storage / Joined"}
-                      </div>
+                      <div className="data-label">Storage / Joined</div>
                       <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
                         {u.storage_channel_id || fmtShortDate(u.created_at)}
                       </div>
@@ -517,34 +462,32 @@ export function UsersList({
           {/* Desktop table view */}
           <div className="scroll-x hidden md:block">
             <table className="w-full text-left text-sm">
-              <caption className="sr-only">
-                {lang === "vi" ? "Danh sách người dùng hệ thống" : "System users list"}
-              </caption>
+              <caption className="sr-only">System users list</caption>
               <thead>
                 <tr className="border-b border-border bg-muted/30 data-label">
                   <th scope="col" className="px-4 py-3">
-                    {lang === "vi" ? "Người dùng" : "User"}
+                    User
                   </th>
                   <th scope="col" className="px-4 py-3">
-                    {lang === "vi" ? "Vai trò" : "Role"}
+                    Role
                   </th>
                   <th scope="col" className="px-4 py-3">
-                    {lang === "vi" ? "Gói / Hạn" : "Plan"}
+                    Plan
                   </th>
                   <th scope="col" className="px-4 py-3">
-                    {lang === "vi" ? "Đăng nhập" : "Sign-in"}
+                    Sign-in
                   </th>
                   <th scope="col" className="px-4 py-3">
-                    {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
+                    Targets &amp; Recs
                   </th>
                   <th scope="col" className="px-4 py-3">
-                    {lang === "vi" ? "Kênh lưu trữ" : "Storage ID"}
+                    Storage ID
                   </th>
                   <th scope="col" className="px-4 py-3">
-                    {lang === "vi" ? "Ngày tạo" : "Joined"}
+                    Joined
                   </th>
                   <th scope="col" className="px-4 py-3 text-right">
-                    {lang === "vi" ? "Thao tác" : "Actions"}
+                    Actions
                   </th>
                 </tr>
               </thead>
@@ -575,7 +518,7 @@ export function UsersList({
                                   variant="outline"
                                   className="border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary"
                                 >
-                                  {lang === "vi" ? "Bạn" : "You"}
+                                  You
                                 </Badge>
                               ) : null}
                             </div>
@@ -587,23 +530,22 @@ export function UsersList({
                       </td>
 
                       <td className="px-4 py-3">
-                        <RoleBadge u={u} lang={lang} />
+                        <RoleBadge u={u} />
                       </td>
 
                       <td className="px-4 py-3">
                         <div className="space-y-0.5">
-                          <PlanBadge u={u} lang={lang} />
+                          <PlanBadge u={u} />
                           {u.plan_expires_at ? (
                             <span className="block font-mono text-[10px] text-muted-foreground">
-                              {lang === "vi" ? "HSD: " : "Exp: "}
-                              {fmtShortDate(u.plan_expires_at)}
+                              Exp: {fmtShortDate(u.plan_expires_at)}
                             </span>
                           ) : null}
                         </div>
                       </td>
 
                       <td className="px-4 py-3">
-                        <AuthStatusBadge u={u} lang={lang} />
+                        <AuthStatusBadge u={u} />
                       </td>
 
                       <td className="px-4 py-3">
@@ -612,11 +554,7 @@ export function UsersList({
                             to="/users/$id"
                             params={{ id: u.id }}
                             className="group inline-block space-y-0.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            title={
-                              lang === "vi"
-                                ? `Xem kênh & bản ghi của ${u.email} (Chỉ đọc)`
-                                : `Inspect channels & recordings of ${u.email} (Read-only)`
-                            }
+                            title={`Inspect channels & recordings of ${u.email} (Read-only)`}
                           >
                             <span className="inline-flex items-center gap-1 font-medium text-foreground group-hover:text-primary">
                               <Radio
@@ -630,7 +568,7 @@ export function UsersList({
                               targets
                             </span>
                             <span className="block text-[11px] text-muted-foreground group-hover:text-foreground">
-                              {u.recordings_count} {lang === "vi" ? "bản ghi" : "recordings"}
+                              {u.recordings_count} recordings
                             </span>
                           </Link>
                         ) : (
@@ -644,7 +582,7 @@ export function UsersList({
                               targets
                             </span>
                             <span className="block text-[11px] text-muted-foreground">
-                              {u.recordings_count} {lang === "vi" ? "bản ghi" : "recordings"}
+                              {u.recordings_count} recordings
                             </span>
                           </div>
                         )}
@@ -680,16 +618,8 @@ export function UsersList({
                               <Link
                                 to="/users/$id"
                                 params={{ id: u.id }}
-                                title={
-                                  lang === "vi"
-                                    ? `Xem kênh & bản ghi của ${u.email} (Chỉ đọc)`
-                                    : `Inspect channels & recordings of ${u.email} (Read-only)`
-                                }
-                                aria-label={
-                                  lang === "vi"
-                                    ? `Xem không gian của ${u.email}`
-                                    : `Inspect workspace of ${u.email}`
-                                }
+                                title={`Inspect channels & recordings of ${u.email} (Read-only)`}
+                                aria-label={`Inspect workspace of ${u.email}`}
                               >
                                 <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span className="sr-only">Inspect</span>
@@ -704,7 +634,7 @@ export function UsersList({
                             disabled={!canEdit}
                             title={editTitle}
                             onClick={() => onEdit(u)}
-                            aria-label={lang === "vi" ? `Chỉnh sửa ${u.email}` : `Edit ${u.email}`}
+                            aria-label={`Edit ${u.email}`}
                           >
                             <Edit2
                               className="h-3.5 w-3.5 text-muted-foreground"
@@ -718,16 +648,8 @@ export function UsersList({
                               size="sm"
                               variant="ghost"
                               className="h-8 px-2.5 text-warn hover:bg-warn/10 hover:text-warn"
-                              title={
-                                lang === "vi"
-                                  ? `Thu hồi gói / Hoàn tiền / Khóa ${u.email}`
-                                  : `Revoke plan / Refund / Suspend ${u.email}`
-                              }
-                              aria-label={
-                                lang === "vi"
-                                  ? `Thu hồi gói và hoàn tiền ${u.email}`
-                                  : `Revoke and refund ${u.email}`
-                              }
+                              title={`Revoke plan / Refund / Suspend ${u.email}`}
+                              aria-label={`Revoke and refund ${u.email}`}
                               onClick={() => onRevokePlan(u)}
                             >
                               <Ban className="h-3.5 w-3.5" aria-hidden="true" />
@@ -740,11 +662,7 @@ export function UsersList({
                             variant="ghost"
                             className="h-8 px-2.5 text-signal hover:bg-signal/10 hover:text-signal"
                             disabled={!canDelete}
-                            aria-label={
-                              lang === "vi"
-                                ? `Gộp dữ liệu và xóa ${u.email}`
-                                : `Merge data and delete ${u.email}`
-                            }
+                            aria-label={`Merge data and delete ${u.email}`}
                             title={mergeTitle}
                             onClick={() => onMerge(u)}
                           >
@@ -757,7 +675,7 @@ export function UsersList({
                             variant="ghost"
                             className="h-8 px-2.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
                             disabled={!canDelete}
-                            aria-label={lang === "vi" ? `Xóa ${u.email}` : `Delete ${u.email}`}
+                            aria-label={`Delete ${u.email}`}
                             title={deleteTitle}
                             onClick={() => onDelete(u)}
                           >
@@ -778,9 +696,7 @@ export function UsersList({
       {totalPages > 1 ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
           <span className="tabular-nums">
-            {lang === "vi"
-              ? `Hiển thị ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} trong số ${total} người dùng`
-              : `Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total} users`}
+            {`Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total} users`}
           </span>
           <div className="flex items-center gap-1.5">
             <Button
@@ -790,7 +706,7 @@ export function UsersList({
               disabled={page <= 1}
               onClick={() => onPageChange(Math.max(1, page - 1))}
             >
-              {lang === "vi" ? "Trước" : "Prev"}
+              Prev
             </Button>
             <span className="px-2 font-medium tabular-nums">
               {page} / {totalPages}
@@ -802,7 +718,7 @@ export function UsersList({
               disabled={page >= totalPages}
               onClick={() => onPageChange(Math.min(totalPages, page + 1))}
             >
-              {lang === "vi" ? "Sau" : "Next"}
+              Next
             </Button>
           </div>
         </div>

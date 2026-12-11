@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { apiRequest } from "@/lib/api-client";
+import { ApiError, apiRequest } from "@/lib/api-client";
 import { type BillingMode, isBffChecked } from "@/lib/bff-auth";
 import { qk } from "@/lib/queries";
 import { readUiBootHint, writeUiBootHint } from "@/lib/ui-boot-hint";
@@ -59,7 +59,12 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     },
     enabled,
     staleTime: 5 * 60 * 1000,
-    retry: 1,
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        return false;
+      }
+      return failureCount < 1;
+    },
   });
 
   const hasLoaded = Boolean(query.data);

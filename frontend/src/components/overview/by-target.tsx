@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { fmtBytes } from "@/lib/format";
-import { useLang } from "@/lib/i18n";
 import type { RecordingOut, TargetOut, TargetStorageOut } from "@/lib/api-types";
 
 export function ByTarget({
@@ -12,7 +11,6 @@ export function ByTarget({
   targetByRecording: Map<string, TargetOut>;
   topTargets?: TargetStorageOut[];
 }) {
-  const vi = useLang() === "vi";
   // Prefer DB-aggregated all-time topTargets; fall back to client-side slice for tests.
   const { rows, max } = useMemo(() => {
     if (topTargets && topTargets.length > 0) {
@@ -25,9 +23,8 @@ export function ByTarget({
       return { rows: normalized, max: maxBytes };
     }
     const totals = new Map<string, { bytes: number; count: number }>();
-    const unknownLabel = vi ? "không xác định" : "unknown";
     for (const r of recordings) {
-      const key = targetByRecording.get(r.id)?.username ?? unknownLabel;
+      const key = targetByRecording.get(r.id)?.username ?? "unknown";
       const cur = totals.get(key) ?? { bytes: 0, count: 0 };
       cur.bytes += r.file_size_bytes ?? 0;
       cur.count += 1;
@@ -39,12 +36,12 @@ export function ByTarget({
       .map(([username, stat]) => ({ username, bytes: stat.bytes, count: stat.count }));
     const maxBytes = Math.max(1, ...sorted.map((r) => r.bytes));
     return { rows: sorted, max: maxBytes };
-  }, [recordings, targetByRecording, topTargets, vi]);
+  }, [recordings, targetByRecording, topTargets]);
 
   if (rows.length === 0) {
     return (
       <div className="py-8 text-center text-xs text-muted-foreground">
-        {vi ? "Chưa có dữ liệu để tổng hợp." : "No data to summarize yet."}
+        No data to summarize yet.
       </div>
     );
   }

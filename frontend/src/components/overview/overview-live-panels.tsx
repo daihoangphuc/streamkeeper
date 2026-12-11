@@ -8,11 +8,10 @@ import { Button } from "@/components/ui/button";
 import { useLiveEvents } from "@/hooks/use-live-events";
 import type { SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtTime } from "@/lib/format";
-import { useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 
 function OverviewEventStreamPanel() {
   const tr = useT();
-  const vi = useLang() === "vi";
   const { events, paused, status, error, togglePaused, clear } = useLiveEvents();
 
   return (
@@ -26,32 +25,14 @@ function OverviewEventStreamPanel() {
               className={`h-1.5 w-1.5 rounded-full ${paused ? "bg-muted-foreground" : "pulse-live bg-live"}`}
               aria-hidden="true"
             />
-            <span className="mr-1 data-label">
-              {paused ? (vi ? "tạm dừng" : "paused") : "live"}
-            </span>
+            <span className="mr-1 data-label">{paused ? "paused" : "live"}</span>
             <Button
               type="button"
               variant="outline"
               size="iconSm"
               onClick={togglePaused}
-              aria-label={
-                paused
-                  ? vi
-                    ? "Tiếp tục luồng"
-                    : "Resume stream"
-                  : vi
-                    ? "Tạm dừng luồng"
-                    : "Pause stream"
-              }
-              title={
-                paused
-                  ? vi
-                    ? "Tiếp tục luồng"
-                    : "Resume stream"
-                  : vi
-                    ? "Tạm dừng luồng"
-                    : "Pause stream"
-              }
+              aria-label={paused ? "Resume stream" : "Pause stream"}
+              title={paused ? "Resume stream" : "Pause stream"}
               className="h-7 w-7 text-muted-foreground"
             >
               {paused ? (
@@ -65,8 +46,8 @@ function OverviewEventStreamPanel() {
               variant="outline"
               size="iconSm"
               onClick={clear}
-              aria-label={vi ? "Xoá nhật ký sự kiện" : "Clear event stream"}
-              title={vi ? "Xoá" : "Clear"}
+              aria-label="Clear event stream"
+              title="Clear"
               className="h-7 w-7 text-muted-foreground"
             >
               <Trash2 className="h-3 w-3" aria-hidden="true" />
@@ -135,7 +116,6 @@ export function OverviewLivePanels({
   targetById: Map<string, TargetOut>;
 }) {
   const tr = useT();
-  const vi = useLang() === "vi";
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -145,7 +125,7 @@ export function OverviewLivePanels({
           title={tr("overview.broadcastingNow")}
           action={
             <Link to="/targets" className="text-xs text-muted-foreground hover:text-foreground">
-              {vi ? "Tất cả targets" : "All targets"}
+              All targets
             </Link>
           }
         />
@@ -177,14 +157,14 @@ export function OverviewLivePanels({
                     <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
                       {t.quality_pref} ·{" "}
                       {sess?.started_at
-                        ? `${vi ? "bắt đầu" : "started"} ${fmtAgo(sess.started_at)}`
+                        ? `started ${fmtAgo(sess.started_at)}`
                         : tr("overview.noSession")}
                     </div>
                   </div>
                   <Link
                     to="/targets/$id"
                     params={{ id: t.id }}
-                    aria-label={vi ? `Xem @${t.username}` : `View @${t.username}`}
+                    aria-label={`View @${t.username}`}
                     className="touch-expand grid h-8 w-8 shrink-0 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />

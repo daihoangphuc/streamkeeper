@@ -34,18 +34,16 @@ export function AdminRefundDialog({
   target,
   open,
   onOpenChange,
-  lang,
   loading,
   onSubmit,
 }: {
   target: AdminRefundTarget | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  lang: string;
+  lang?: string;
   loading: boolean;
   onSubmit: (payload: AdminRefundPayload) => void;
 }) {
-  const vi = lang === "vi";
   const [issueRefund, setIssueRefund] = useState(Boolean(target?.hasPaidOrder));
   const [cancelSub, setCancelSub] = useState(true);
   const [suspendUser, setSuspendUser] = useState(false);
@@ -79,12 +77,10 @@ export function AdminRefundDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Ban className="h-5 w-5 text-destructive" aria-hidden="true" />
-            {vi ? "Thu hồi gói & Hoàn tiền Polar" : "Revoke Plan & Refund Order"}
+            Revoke Plan &amp; Refund Order
           </DialogTitle>
           <DialogDescription>
-            {vi
-              ? `Áp dụng cho ${target.userEmail}${target.orderCode ? ` · Đơn ${target.orderCode}` : ""}${target.amountLabel ? ` (${target.amountLabel})` : ""}.`
-              : `Target: ${target.userEmail}${target.orderCode ? ` · Order ${target.orderCode}` : ""}${target.amountLabel ? ` (${target.amountLabel})` : ""}.`}
+            {`Target: ${target.userEmail}${target.orderCode ? ` · Order ${target.orderCode}` : ""}${target.amountLabel ? ` (${target.amountLabel})` : ""}.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -99,12 +95,11 @@ export function AdminRefundDialog({
                 />
                 <span className="leading-snug">
                   <span className="block font-semibold text-foreground">
-                    {vi ? "Hoàn tiền qua Polar.sh (Refund)" : "Issue Polar.sh gateway refund"}
+                    Issue Polar.sh gateway refund
                   </span>
                   <span className="text-muted-foreground">
-                    {vi
-                      ? "Gọi API hoàn tiền về thẻ khách hàng (cần quyền refunds:write trên Polar Token)."
-                      : "Calls Polar refund API back to customer's payment method (requires refunds:write)."}
+                    Calls Polar refund API back to customer&apos;s payment method (requires
+                    refunds:write).
                   </span>
                 </span>
               </label>
@@ -118,14 +113,11 @@ export function AdminRefundDialog({
               />
               <span className="leading-snug">
                 <span className="block font-semibold text-foreground">
-                  {vi
-                    ? "Huỷ gói định kỳ trên Polar (ngừng gia hạn)"
-                    : "Cancel recurring subscription on Polar"}
+                  Cancel recurring subscription on Polar
                 </span>
                 <span className="text-muted-foreground">
-                  {vi
-                    ? "Hủy ngay subscription để kỳ sau không tự động thu tiền (cần subscriptions:write)."
-                    : "Immediately revokes active recurring billing on Polar (requires subscriptions:write)."}
+                  Immediately revokes active recurring billing on Polar (requires
+                  subscriptions:write).
                 </span>
               </span>
             </label>
@@ -138,21 +130,17 @@ export function AdminRefundDialog({
               />
               <span className="leading-snug">
                 <span className="block font-semibold text-destructive">
-                  {vi
-                    ? "Tạm khóa tài khoản vi phạm (Suspend)"
-                    : "Suspend account for policy violation"}
+                  Suspend account for policy violation
                 </span>
                 <span className="text-muted-foreground">
-                  {vi
-                    ? "Tạm dừng toàn bộ kênh đang theo dõi và chặn thêm kênh/thanh toán/tải video mới."
-                    : "Pauses all watched channels and blocks new mutations, checkouts, and downloads."}
+                  Pauses all watched channels and blocks new mutations, checkouts, and downloads.
                 </span>
               </span>
             </label>
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="refund-reason">{vi ? "Lý do xử lý" : "Reason"}</Label>
+            <Label htmlFor="refund-reason">Reason</Label>
             <Select
               value={reason}
               onValueChange={(v) => setReason(v as RefundReason)}
@@ -162,37 +150,21 @@ export function AdminRefundDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="fraudulent">
-                  {vi ? "Vi phạm / Gian lận (Fraudulent)" : "Fraudulent / Policy violation"}
-                </SelectItem>
-                <SelectItem value="customer_request">
-                  {vi ? "Khách yêu cầu hoàn tiền (Customer request)" : "Customer request"}
-                </SelectItem>
-                <SelectItem value="duplicate">
-                  {vi ? "Thanh toán trùng lặp (Duplicate)" : "Duplicate payment"}
-                </SelectItem>
-                <SelectItem value="service_disruption">
-                  {vi ? "Sự cố dịch vụ (Service disruption)" : "Service disruption"}
-                </SelectItem>
-                <SelectItem value="satisfaction_guarantee">
-                  {vi ? "Cam kết hài lòng (Satisfaction guarantee)" : "Satisfaction guarantee"}
-                </SelectItem>
-                <SelectItem value="other">{vi ? "Lý do khác (Other)" : "Other"}</SelectItem>
+                <SelectItem value="fraudulent">Fraudulent / Policy violation</SelectItem>
+                <SelectItem value="customer_request">Customer request</SelectItem>
+                <SelectItem value="duplicate">Duplicate payment</SelectItem>
+                <SelectItem value="service_disruption">Service disruption</SelectItem>
+                <SelectItem value="satisfaction_guarantee">Satisfaction guarantee</SelectItem>
+                <SelectItem value="other">Other</SelectItem>
               </SelectContent>
             </Select>
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="refund-comment">
-              {vi ? "Ghi chú nội bộ / Audit log (tuỳ chọn)" : "Audit note (optional)"}
-            </Label>
+            <Label htmlFor="refund-comment">Audit note (optional)</Label>
             <Input
               id="refund-comment"
-              placeholder={
-                vi
-                  ? "VD: Phát hiện lạm dụng hệ thống / spam kênh…"
-                  : "e.g. Detected automated abuse / ToS violation…"
-              }
+              placeholder="e.g. Detected automated abuse / ToS violation…"
               value={comment}
               onChange={(e) => setComment(e.target.value)}
               disabled={loading}
@@ -202,9 +174,8 @@ export function AdminRefundDialog({
           <div className="flex items-start gap-2 rounded-md border border-warn/35 bg-warn/10 p-3 text-xs text-warn">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
-              {vi
-                ? "Tài khoản sẽ hạ về Free ngay lập tức và hệ thống tự động tạm dừng mọi kênh vượt quá hạn mức gói mới (hoặc toàn bộ kênh nếu bật Tạm khóa)."
-                : "Account immediately reverts to Free and excess active channels above the new cap (or all channels if suspended) are paused automatically."}
+              Account immediately reverts to Free and excess active channels above the new cap (or
+              all channels if suspended) are paused automatically.
             </span>
           </div>
 
@@ -215,17 +186,11 @@ export function AdminRefundDialog({
               onClick={() => onOpenChange(false)}
               disabled={loading}
             >
-              {vi ? "Đóng" : "Cancel"}
+              Cancel
             </Button>
             <Button type="submit" variant="destructive" disabled={loading}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
-              {target.hasPaidOrder && issueRefund
-                ? vi
-                  ? "Xác nhận hoàn tiền & thu hồi"
-                  : "Confirm Refund & Revoke"
-                : vi
-                  ? "Xác nhận thu hồi gói"
-                  : "Confirm Revoke"}
+              {target.hasPaidOrder && issueRefund ? "Confirm Refund & Revoke" : "Confirm Revoke"}
             </Button>
           </DialogFooter>
         </form>

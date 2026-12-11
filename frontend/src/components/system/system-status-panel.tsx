@@ -104,10 +104,10 @@ export function SystemStatusPanel() {
             <Activity className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
-            <div className="data-label" title="Server cache 5s · FE tự refresh mỗi 10s">
+            <div className="data-label" title="Server cache 5s · FE auto-refreshes every 10s">
               Realtime · cache 5s · poll 10s
             </div>
-            <h2 className="text-sm font-semibold">Trạng thái Server / System status</h2>
+            <h2 className="text-sm font-semibold">System Status</h2>
           </div>
         </div>
         <Button
@@ -133,7 +133,7 @@ export function SystemStatusPanel() {
           </div>
         ) : null}
         {!data && !error ? (
-          <div role="status" aria-busy="true" aria-label="Đang tải trạng thái server">
+          <div role="status" aria-busy="true" aria-label="Loading server status">
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               {Array.from({ length: 4 }).map((_, i) => (
                 <div key={i} className="panel p-4">
@@ -237,7 +237,7 @@ export function SystemStatusPanel() {
                 <div className="mt-1 text-xs text-muted-foreground">
                   {data.workers.last_heartbeat_at
                     ? `heartbeat ${new Date(data.workers.last_heartbeat_at).toLocaleTimeString()}`
-                    : "chưa có heartbeat"}
+                    : "no heartbeat yet"}
                 </div>
               </div>
               <div className="rounded-md border border-border bg-surface-2/40 p-3">
@@ -250,7 +250,7 @@ export function SystemStatusPanel() {
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground">
                   env {data.env} · cgroup {data.cgroup.version ?? "n/a"} · log events{" "}
-                  <span title="Tổng số sự kiện log đã phát (bộ đệm giữ tối đa 1000 dòng)">
+                  <span title="Total emitted log events (ring buffer retains up to 1000 lines)">
                     {data.log_buffer}
                   </span>
                 </div>

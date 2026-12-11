@@ -32,7 +32,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { api, describeApiError } from "@/lib/api-client";
-import { useLang } from "@/lib/i18n";
 import { qk } from "@/lib/queries";
 
 function ProxiesGuard() {
@@ -83,8 +82,6 @@ function maskProxyCredentials(rawUrl: string): { masked: string; hasSecret: bool
 }
 
 function ProxiesPage() {
-  const lang = useLang();
-  const vi = lang === "vi";
   const queryClient = useQueryClient();
   const [newProxiesText, setNewProxiesText] = useState("");
   const [addError, setAddError] = useState<string | null>(null);
@@ -114,12 +111,12 @@ function ProxiesPage() {
         if (apiErr?.status === 400 || apiErr?.status === 404) {
           return {
             status: "not_configured",
-            message: vi ? "Chưa cấu hình Captcha Solver" : "Captcha Solver not configured",
+            message: "Captcha Solver not configured",
           };
         }
         return {
           status: "error",
-          message: apiErr?.message || (vi ? "Lỗi kết nối máy chủ" : "Server connection error"),
+          message: apiErr?.message || "Server connection error",
         };
       }
     },
@@ -131,11 +128,7 @@ function ProxiesPage() {
       return res.data;
     },
     onSuccess: (res) => {
-      toast.success(
-        vi
-          ? `Đã test ${res.total} proxy (${res.healthy_count} hoạt động tốt)`
-          : `Tested ${res.total} proxies (${res.healthy_count} healthy)`,
-      );
+      toast.success(`Tested ${res.total} proxies (${res.healthy_count} healthy)`);
       void queryClient.invalidateQueries({ queryKey: qk.proxies() });
     },
     onError: (err: unknown) => {
@@ -149,7 +142,7 @@ function ProxiesPage() {
       return res.data;
     },
     onSuccess: (res) => {
-      toast.success(vi ? `Đã thêm ${res.added_count} proxy` : `Added ${res.added_count} proxies`);
+      toast.success(`Added ${res.added_count} proxies`);
       setNewProxiesText("");
       setAddError(null);
       setShowAddModal(false);
@@ -166,7 +159,7 @@ function ProxiesPage() {
       return res.data;
     },
     onSuccess: () => {
-      toast.success(vi ? "Đã xóa proxy" : "Proxy removed");
+      toast.success("Proxy removed");
       void queryClient.invalidateQueries({ queryKey: qk.proxies() });
     },
     onError: (err: unknown) => {
@@ -207,7 +200,7 @@ function ProxiesPage() {
                 className={`h-3.5 w-3.5 text-primary ${captchaMutation.isPending ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
-              {vi ? "Kiểm tra Captcha" : "Check Captcha"}
+              Check Captcha
             </Button>
             <Button
               type="button"
@@ -220,7 +213,7 @@ function ProxiesPage() {
                 className={`h-3.5 w-3.5 text-warn ${testProxiesMutation.isPending ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
-              {vi ? "Kiểm tra Ping" : "Test Ping"}
+              Test Ping
             </Button>
             <Button
               type="button"
@@ -231,7 +224,7 @@ function ProxiesPage() {
               }}
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              {vi ? "Thêm Proxy" : "Add Proxy"}
+              Add Proxy
             </Button>
           </div>
         }
@@ -241,24 +234,24 @@ function ProxiesPage() {
         {/* Overview Cards */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <KpiCard
-            label={vi ? "Tổng Proxy Trong Pool" : "Total Proxies"}
+            label="Total Proxies"
             icon={<Layers className="h-4 w-4" />}
             value={data?.total_count || 0}
-            note={vi ? "proxy trong danh sách" : "configured proxies"}
+            note="configured proxies"
             accent="signal"
           />
           <KpiCard
-            label={vi ? "Hoạt Động Tốt" : "Healthy & Available"}
+            label="Healthy & Available"
             icon={<CheckCircle2 className="h-4 w-4" />}
             value={healthyCount}
-            note={vi ? "sẵn sàng định tuyến" : "ready for scraping"}
+            note="ready for scraping"
             accent="success"
           />
           <KpiCard
-            label={vi ? "Đang Cooldown (403/429)" : "In Cooldown"}
+            label="In Cooldown"
             icon={<AlertTriangle className="h-4 w-4" />}
             value={cooldownCount}
-            note={vi ? "tạm dừng xoay vòng" : "backed off temporarily"}
+            note="backed off temporarily"
             accent="warn"
           />
           <KpiCard
@@ -266,29 +259,19 @@ function ProxiesPage() {
             icon={<Sparkles className="h-4 w-4" />}
             value={
               captchaMutation.isPending
-                ? vi
-                  ? "Đang kiểm…"
-                  : "Checking…"
+                ? "Checking…"
                 : captchaStatus?.status === "active"
                   ? String(captchaStatus.provider ?? "Active")
                   : captchaStatus
-                    ? vi
-                      ? "Chưa bật"
-                      : "Inactive"
-                    : vi
-                      ? "Chưa kiểm"
-                      : "On demand"
+                    ? "Inactive"
+                    : "On demand"
             }
             note={
               captchaStatus?.status === "active"
                 ? `Balance: $${captchaStatus.balance_usd}`
                 : captchaStatus
-                  ? String(
-                      captchaStatus.message ?? (vi ? "Cấu hình trong .env" : "Configure in .env"),
-                    )
-                  : vi
-                    ? "Bấm Check Captcha để kiểm tra"
-                    : "Click Check Captcha to probe"
+                  ? String(captchaStatus.message ?? "Configure in .env")
+                  : "Click Check Captcha to probe"
             }
             accent="primary"
           />
@@ -297,9 +280,7 @@ function ProxiesPage() {
         {/* Single responsive Proxy Pool list */}
         <section className="panel overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
-            <h2 className="text-base font-semibold">
-              {vi ? "Danh sách Proxy Pool" : "Active Proxy Pool"}
-            </h2>
+            <h2 className="text-base font-semibold">Active Proxy Pool</h2>
             <span className="font-mono text-xs text-muted-foreground">
               Strategy: {data?.strategy || "least_used"}
             </span>
@@ -325,13 +306,9 @@ function ProxiesPage() {
                 className="mx-auto h-12 w-12 text-muted-foreground/40"
                 aria-hidden="true"
               />
-              <h3 className="mt-4 text-base font-semibold">
-                {vi ? "Chưa cấu hình Proxy nào" : "No Proxies configured"}
-              </h3>
+              <h3 className="mt-4 text-base font-semibold">No Proxies configured</h3>
               <p className="mt-1 text-sm text-muted-foreground">
-                {vi
-                  ? "Thêm danh sách HTTP / SOCKS5 proxy để kích hoạt cơ chế xoay vòng chống ban IP"
-                  : "Add HTTP / SOCKS5 proxies to enable defensive IP rotation"}
+                Add HTTP / SOCKS5 proxies to enable defensive IP rotation
               </p>
               <Button
                 type="button"
@@ -342,7 +319,7 @@ function ProxiesPage() {
                 className="mt-4 gap-2"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                {vi ? "Thêm Proxy ngay" : "Add Proxies"}
+                Add Proxies
               </Button>
             </div>
           ) : (
@@ -387,13 +364,7 @@ function ProxiesPage() {
                             type="button"
                             onClick={() => toggleRevealUrl(p.url)}
                             aria-label={
-                              revealed
-                                ? vi
-                                  ? "Ẩn mật khẩu proxy"
-                                  : "Hide proxy credentials"
-                                : vi
-                                  ? "Hiện mật khẩu proxy"
-                                  : "Reveal proxy credentials"
+                              revealed ? "Hide proxy credentials" : "Reveal proxy credentials"
                             }
                             className="touch-44 grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-surface-2 hover:text-foreground"
                           >
@@ -486,7 +457,7 @@ function ProxiesPage() {
                           variant="ghost"
                           size="iconSm"
                           onClick={() => setProxyToRemove(p.url)}
-                          aria-label={vi ? `Xóa ${masked}` : `Remove ${masked}`}
+                          aria-label={`Remove ${masked}`}
                           className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -504,19 +475,15 @@ function ProxiesPage() {
         <Dialog open={showAddModal} onOpenChange={setShowAddModal}>
           <DialogContent className="max-w-lg">
             <DialogHeader>
-              <DialogTitle className="section-heading">
-                {vi ? "Thêm Proxy Pool" : "Add Proxies to Pool"}
-              </DialogTitle>
+              <DialogTitle className="section-heading">Add Proxies to Pool</DialogTitle>
               <DialogDescription>
-                {vi
-                  ? "Nhập danh sách proxy (mỗi dòng một proxy hoặc phân tách bởi dấu phẩy). Hỗ trợ HTTP, HTTPS, SOCKS5."
-                  : "Enter proxy URLs (one per line or comma-separated). Supports HTTP, HTTPS, SOCKS5."}
+                Enter proxy URLs (one per line or comma-separated). Supports HTTP, HTTPS, SOCKS5.
               </DialogDescription>
             </DialogHeader>
 
             <div>
               <label htmlFor="proxies-bulk-input" className="sr-only">
-                {vi ? "Danh sách Proxy URL" : "Proxy URLs"}
+                Proxy URLs
               </label>
               <textarea
                 id="proxies-bulk-input"
@@ -542,7 +509,7 @@ function ProxiesPage() {
 
             <DialogFooter className="gap-2 sm:gap-0">
               <Button type="button" variant="outline" onClick={() => setShowAddModal(false)}>
-                {vi ? "Hủy" : "Cancel"}
+                Cancel
               </Button>
               <Button
                 type="button"
@@ -552,9 +519,7 @@ function ProxiesPage() {
                     .map((s) => s.trim())
                     .filter(Boolean);
                   if (list.length === 0) {
-                    setAddError(
-                      vi ? "Vui lòng nhập ít nhất 1 proxy" : "Please enter at least 1 proxy",
-                    );
+                    setAddError("Please enter at least 1 proxy");
                     return;
                   }
                   setAddError(null);
@@ -562,13 +527,7 @@ function ProxiesPage() {
                 }}
                 disabled={addProxiesMutation.isPending}
               >
-                {addProxiesMutation.isPending
-                  ? vi
-                    ? "Đang lưu…"
-                    : "Saving…"
-                  : vi
-                    ? "Lưu Proxy"
-                    : "Save Proxies"}
+                {addProxiesMutation.isPending ? "Saving…" : "Save Proxies"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -578,10 +537,10 @@ function ProxiesPage() {
           onOpenChange={(open) => {
             if (!open) setProxyToRemove(null);
           }}
-          title={vi ? "Xác nhận xóa proxy?" : "Remove this proxy?"}
+          title="Remove this proxy?"
           description={proxyToRemove ? maskProxyCredentials(proxyToRemove).masked : ""}
-          confirmLabel={vi ? "Xóa" : "Remove"}
-          cancelLabel={vi ? "Hủy" : "Cancel"}
+          confirmLabel="Remove"
+          cancelLabel="Cancel"
           destructive
           loading={deleteProxyMutation.isPending}
           onConfirm={() => {

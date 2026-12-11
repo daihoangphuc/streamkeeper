@@ -19,7 +19,6 @@ export function OverviewLatestRecordings({
 }) {
   const tr = useT();
   const lang = useLang();
-  const vi = lang === "vi";
 
   return (
     <section className="panel">
@@ -28,7 +27,7 @@ export function OverviewLatestRecordings({
         title={tr("overview.latestRecordings")}
         action={
           <Link to="/recordings" className="text-xs text-muted-foreground hover:text-foreground">
-            {vi ? "Toàn bộ thư viện" : "Full library"}
+            Full library
           </Link>
         }
       />

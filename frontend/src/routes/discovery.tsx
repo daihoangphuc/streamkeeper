@@ -15,7 +15,7 @@ import { usePlatforms, useTargets } from "@/lib/queries";
 import { fmtNumber } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/use-current-user";
 import {
   Select,
@@ -54,7 +54,7 @@ export const Route = createFileRoute("/discovery")({
   component: DiscoveryPage,
 });
 
-// Giới hạn 5 kết quả giống nhất để tối ưu tốc độ realtime typeahead
+// Limit to top 5 closest matches for fast realtime typeahead
 const SEARCH_LIMIT = 5;
 
 function safeExternalHttpUrl(raw: string | null | undefined): string | null {
@@ -69,8 +69,6 @@ function safeExternalHttpUrl(raw: string | null | undefined): string | null {
 
 function DiscoveryPage() {
   const tr = useT();
-  const lang = useLang();
-  const vi = lang === "vi";
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
   const { isAdmin } = useCurrentUser();
@@ -83,7 +81,7 @@ function DiscoveryPage() {
   const platformsState = usePlatforms();
   const targetsState = useTargets();
 
-  // Debounce query 250ms de tim kiem realtime tu dong khi nguoi dung go
+  // Debounce query 250ms for automatic realtime typeahead search
   useEffect(() => {
     const trimmed = q.trim().slice(0, API_LIMITS.discoveryQueryMaxLength);
     const timer = setTimeout(() => {
@@ -237,11 +235,7 @@ function DiscoveryPage() {
               {result && (isAdmin || !result.supported) ? (
                 <div className="mt-2 flex items-center justify-between font-mono text-[10px] tabular-nums">
                   <span className="text-muted-foreground">
-                    {isAdmin
-                      ? vi
-                        ? `${result.results?.length ?? 0} kết quả gợi ý`
-                        : `${result.results?.length ?? 0} suggestions`
-                      : null}
+                    {isAdmin ? `${result.results?.length ?? 0} suggestions` : null}
                   </span>
                   <div>
                     {isAdmin && result.degraded ? (
@@ -329,7 +323,6 @@ function SuggestionCard({
   onTracked: () => void;
 }) {
   const tr = useT();
-  const vi = useLang() === "vi";
   const navigate = useNavigate();
   const [state, setState] = useState<"idle" | "adding" | "added">("idle");
   const [error, setError] = useState<unknown>(null);
@@ -348,11 +341,7 @@ function SuggestionCard({
       setState("added");
       toast.success(tr("page.discovery.addedToast", { username: p.username }), {
         action: {
-          label: isAdmin
-            ? vi
-              ? "Xem Targets"
-              : "View Targets"
-            : tr("page.discovery.viewChannels"),
+          label: isAdmin ? "View Targets" : tr("page.discovery.viewChannels"),
           onClick: () => {
             void navigate({ to: "/targets" });
           },

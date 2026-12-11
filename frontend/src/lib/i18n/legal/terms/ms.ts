@@ -31,6 +31,7 @@ const msTerms: TermsLegalCopy = {
       paragraphs: [
         "Dengan mencipta akaun, log masuk atau menggunakan mana-mana ciri StreamKeeper, anda bersetuju untuk terikat dengan Terma Perkhidmatan ini.",
         "StreamKeeper menyediakan alat pemantauan siaran automatik, rakaman, main balik penstriman dalam talian dan muat turun MP4 bagi siaran langsung yang boleh diakses secara awam untuk menyokong sandaran peribadi serta aliran kerja pengarkiban pencipta.",
+        "Ketersediaan wilayah: StreamKeeper dikendalikan dari infrastruktur di Perancis (Kesatuan Eropah) semata-mata untuk pengguna antarabangsa di luar Vietnam. Perkhidmatan ini tidak ditawarkan, tidak ditujukan dan tidak tersedia kepada pengguna yang berada di Vietnam; akses dari Vietnam dihadkan secara teknikal, dan penggunaan VPN, proksi atau kaedah lain untuk memintas sekatan geografi merupakan pelanggaran terhadap Terma ini.",
       ],
     },
     accountSecurity: {

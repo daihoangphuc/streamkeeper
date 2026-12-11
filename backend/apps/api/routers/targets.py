@@ -115,26 +115,25 @@ def _ensure_active_subscription(
     billing_enabled: bool = True,
 ) -> None:
     """Block creating or re-enabling targets once a 7-day trial or paid plan expires."""
+    _ = lang
     if entitlements.can_record:
         return
     if not billing_enabled:
-        detail = (
-            "Thời gian trải nghiệm miễn phí 7 ngày của bạn đã hết hạn. Các kênh theo dõi đã tạm dừng; vui lòng liên hệ quản trị viên nếu cần gia hạn."
-            if lang == "vi"
-            else "Your 7-day free trial has expired. Automated channel monitoring is paused; please contact the administrator if you need an extension."
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Your 7-day free trial has expired. Automated channel monitoring is paused; "
+                "please contact the administrator if you need an extension."
+            ),
         )
-        raise HTTPException(status_code=403, detail=detail)
     if entitlements.configured_plan_tier == "free":
         detail = (
-            "Gói dùng thử 7 ngày của bạn đã hết hạn. Vui lòng nâng cấp lên gói Pro hoặc Studio để tiếp tục thêm và ghi hình kênh."
-            if lang == "vi"
-            else "Your 7-day free trial has expired. Please upgrade to Pro or Studio to continue adding and recording channels."
+            "Your 7-day free trial has expired. Please upgrade to Pro or Studio to continue "
+            "adding and recording channels."
         )
     else:
         detail = (
-            "Gói đăng ký của bạn đã hết hạn. Vui lòng gia hạn Pro hoặc Studio để tiếp tục ghi hình tự động."
-            if lang == "vi"
-            else "Your subscription has expired. Please renew Pro or Studio to continue automated recording."
+            "Your subscription has expired. Please renew Pro or Studio to continue automated recording."
         )
     raise HTTPException(status_code=403, detail=detail)
 
@@ -147,11 +146,7 @@ def _quota_exceeded_detail(
     billing_enabled: bool,
     lang: str = "en",
 ) -> str:
-    if lang == "vi":
-        kind_vi = "kênh đang theo dõi" if active_only else "kênh theo dõi"
-        if not billing_enabled:
-            return f"Đã đạt giới hạn {quota_limit} {kind_vi}. Hãy xoá bớt kênh để thêm mới."
-        return f"Đã đạt giới hạn {quota_limit} {kind_vi} của gói hiện tại. Hãy xoá bớt kênh hoặc nâng cấp gói để thêm mới."
+    _ = lang
     kind = "active channels" if active_only else "channels"
     if not billing_enabled:
         return f"Channel quota exceeded (max {quota_limit} {kind} per user)"
@@ -160,6 +155,7 @@ def _quota_exceeded_detail(
 
 def _ensure_free_byos_configured(user: User, entitlements, settings, lang: str) -> None:
     """Optionally require Free-trial users to link a personal cloud storage channel."""
+    _ = lang
     if (
         settings.require_byos_storage_for_free
         and entitlements.plan_tier == "free"
@@ -168,9 +164,7 @@ def _ensure_free_byos_configured(user: User, entitlements, settings, lang: str) 
         raise HTTPException(
             status_code=400,
             detail=(
-                "Gói Dùng thử 7 ngày yêu cầu liên kết kênh lưu trữ đám mây cá nhân trước khi thêm target."
-                if lang == "vi"
-                else "7-day Free Trial requires linking a personal cloud storage channel before adding targets."
+                "7-day Free Trial requires linking a personal cloud storage channel before adding targets."
             ),
         )
 

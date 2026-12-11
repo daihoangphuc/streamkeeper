@@ -5,17 +5,17 @@ import { LandingPage } from "@/components/landing-page";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "StreamKeeper — Ghi hình livestream tự động 24/7" },
+      { title: "StreamKeeper — 24/7 Automated Livestream Archiving" },
       {
         name: "description",
         content:
-          "Tự động theo dõi, ghi hình chất lượng gốc 1080p60, phát lại HLS và xuất MP4 không cần tự cài máy chủ.",
+          "Automatically monitor live channels 24/7, record original 1080p60 quality, stream HLS playback, and export MP4 with zero server setup.",
       },
-      { property: "og:title", content: "StreamKeeper — Ghi hình livestream tự động 24/7" },
+      { property: "og:title", content: "StreamKeeper — 24/7 Automated Livestream Archiving" },
       {
         property: "og:description",
         content:
-          "Tự động theo dõi, ghi hình chất lượng gốc 1080p60, phát lại HLS và xuất MP4 không cần tự cài máy chủ.",
+          "Automatically monitor live channels 24/7, record original 1080p60 quality, stream HLS playback, and export MP4 with zero server setup.",
       },
       { property: "og:type", content: "website" },
     ],

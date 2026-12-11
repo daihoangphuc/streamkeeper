@@ -143,20 +143,15 @@ export function fmtDate(iso: string): string {
   return getDateFormatter(locale).format(d);
 }
 
-export function fmtUptime(seconds?: number | null, isVi = false): string {
+export function fmtUptime(seconds?: number | null): string {
   if (!seconds || seconds <= 0) return "N/A";
   const weeks = Math.floor(seconds / (86400 * 7));
   const remDays = Math.floor((seconds % (86400 * 7)) / 86400);
   const days = Math.floor(seconds / 86400);
   const hrs = Math.floor((seconds % 86400) / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
-  if (weeks > 0)
-    return isVi ? `${weeks} tuần ${remDays} ngày ${hrs} giờ` : `${weeks}w ${remDays}d ${hrs}h`;
-  if (days > 0) return isVi ? `${days} ngày ${hrs} giờ ${mins} phút` : `${days}d ${hrs}h ${mins}m`;
-  if (hrs > 0) return isVi ? `${hrs} giờ ${mins} phút` : `${hrs}h ${mins}m`;
-  return isVi ? `${minutesOrZero(mins)} phút` : `${mins}m`;
-}
-
-function minutesOrZero(m: number): number {
-  return Number.isFinite(m) ? m : 0;
+  if (weeks > 0) return `${weeks}w ${remDays}d ${hrs}h`;
+  if (days > 0) return `${days}d ${hrs}h ${mins}m`;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  return `${Number.isFinite(mins) ? mins : 0}m`;
 }

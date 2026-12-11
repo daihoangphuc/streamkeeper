@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import time
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -16,11 +19,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.logging import get_logger
 from packages.core.plans import PLAN_FREE, PLAN_UNLIMITED, default_trial_expires_at
 from packages.core.settings import get_settings
+from packages.core.timeutil import as_utc, utc_now
 from packages.db.models import (
     AuditLog,
     OrganizationMember,
     PaymentOrder,
     RecordingFile,
+    RevokedIdentity,
     User,
     UserRecording,
     UserRecordingWindow,
@@ -65,6 +70,93 @@ def _is_strict_email_verified(value: Any) -> bool:
 def _is_placeholder_email(email: str) -> bool:
     lower = email.strip().lower()
     return any(suffix in lower for suffix in _PLACEHOLDER_EMAIL_SUFFIXES)
+
+
+def hash_identity(kind: str, value: str) -> str:
+    """Compute a keyed, zero-PII HMAC-SHA256 digest for a user identity (sub/email)."""
+    secret = (get_settings().secret_key or "streamkeeper-revocation").encode("utf-8")
+    normalized = f"revoked:{kind.strip().lower()}:{value.strip().lower()}"
+    return hmac.new(secret, normalized.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _collect_identity_hashes(
+    *,
+    auth_subject: str | None = None,
+    email: str | None = None,
+) -> list[str]:
+    hashes: list[str] = []
+    if isinstance(auth_subject, str) and auth_subject.strip():
+        hashes.append(hash_identity("sub", auth_subject))
+    if isinstance(email, str) and email.strip() and not _is_placeholder_email(email):
+        hashes.append(hash_identity("email", email))
+    return list(dict.fromkeys(hashes))
+
+
+async def record_identity_revocation(
+    session: AsyncSession,
+    *,
+    auth_subject: str | None = None,
+    email: str | None = None,
+    reason: str = "deleted",
+    revoked_at: datetime | None = None,
+) -> None:
+    """Upsert zero-PII revocation tombstones for a deleted/merged user's OIDC identities."""
+    hashes = _collect_identity_hashes(auth_subject=auth_subject, email=email)
+    if not hashes:
+        return
+    ts = as_utc(revoked_at) if revoked_at is not None else utc_now()
+    existing_rows = (
+        await session.execute(
+            select(RevokedIdentity).where(RevokedIdentity.identity_hash.in_(hashes))
+        )
+    ).scalars().all()
+    existing_by_hash = {row.identity_hash: row for row in existing_rows}
+    for identity_hash in hashes:
+        row = existing_by_hash.get(identity_hash)
+        if row is not None:
+            row.revoked_at = ts
+            row.reason = reason
+        else:
+            session.add(
+                RevokedIdentity(
+                    identity_hash=identity_hash,
+                    revoked_at=ts,
+                    reason=reason,
+                )
+            )
+    await session.flush()
+
+
+async def _get_latest_revocation_ts(
+    session: AsyncSession,
+    *,
+    sub: str | None,
+    email: str | None,
+) -> float | None:
+    hashes = _collect_identity_hashes(auth_subject=sub, email=email)
+    if not hashes:
+        return None
+    rows = (
+        await session.execute(
+            select(RevokedIdentity.revoked_at).where(RevokedIdentity.identity_hash.in_(hashes))
+        )
+    ).scalars().all()
+    timestamps = [as_utc(dt).timestamp() for dt in rows if dt is not None]
+    return max(timestamps) if timestamps else None
+
+
+async def _clear_revoked_identities(
+    session: AsyncSession,
+    *,
+    sub: str | None,
+    email: str | None,
+) -> None:
+    hashes = _collect_identity_hashes(auth_subject=sub, email=email)
+    if not hashes:
+        return
+    await session.execute(
+        delete(RevokedIdentity).where(RevokedIdentity.identity_hash.in_(hashes))
+    )
 
 
 async def _fetch_jwks_url(cache_key: str, url: str, *, force_refresh: bool = False) -> dict[str, Any]:
@@ -213,6 +305,7 @@ async def get_or_sync_oidc_user(
     session: AsyncSession,
     payload: dict[str, Any],
     hint_email: str | None = None,
+    session_created_at: int | None = None,
 ) -> User:
     """Just-In-Time (JIT) provisioning / synchronization of an OIDC user in local database."""
     sub = payload.get("sub")
@@ -258,6 +351,29 @@ async def get_or_sync_oidc_user(
     initial_role = "owner" if is_admin else "member"
 
     if user is None:
+        revoked_ts = await _get_latest_revocation_ts(session, sub=sub, email=trusted_email)
+        if revoked_ts is not None:
+            token_iat = payload.get("iat")
+            candidates = [
+                float(v)
+                for v in (token_iat, session_created_at)
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+            ]
+            effective_auth_ts = min(candidates) if candidates else 0.0
+            if effective_auth_ts <= revoked_ts:
+                log.info(
+                    "oidc.revoked_session_rejected",
+                    sub=sub,
+                    effective_auth_ts=effective_auth_ts,
+                    revoked_ts=revoked_ts,
+                )
+                raise HTTPException(
+                    status_code=401,
+                    detail="Account has been deleted. Please sign in again.",
+                    headers={"X-SK-Clear-Session": "1"},
+                )
+            await _clear_revoked_identities(session, sub=sub, email=trusted_email)
+
         user = User(
             auth_subject=sub,
             email=user_email,

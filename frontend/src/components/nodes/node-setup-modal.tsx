@@ -23,7 +23,6 @@ type SetupPlatformTab = "docker" | "linux" | "hf" | "colab" | "koyeb";
 export function NodeSetupModal({
   open,
   onClose,
-  lang,
   existingNodes = [],
   workerAuthToken,
   setWorkerAuthToken,
@@ -40,7 +39,7 @@ export function NodeSetupModal({
 }: {
   open: boolean;
   onClose: () => void;
-  lang: string;
+  lang?: string;
   existingNodes?: ReadonlyArray<FleetNodeIdentity>;
   workerAuthToken: string;
   setWorkerAuthToken: (v: string) => void;
@@ -182,11 +181,7 @@ export function NodeSetupModal({
           setCopiedKey((curr) => (curr === key ? null : curr));
         }, 2000);
       })
-      .catch(() =>
-        toast.error(
-          lang === "vi" ? "Không thể sao chép vào bộ nhớ tạm." : "Failed to copy to clipboard.",
-        ),
-      );
+      .catch(() => toast.error("Failed to copy to clipboard."));
   };
 
   const renderCopyIcon = (key: string) =>
@@ -211,12 +206,10 @@ export function NodeSetupModal({
             </div>
             <div className="min-w-0">
               <DialogTitle className="truncate text-base font-bold sm:text-lg">
-                {lang === "vi" ? "Thêm Edge Worker Node Mới" : "Deploy New Edge Worker Node"}
+                Deploy New Edge Worker Node
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground">
-                {lang === "vi"
-                  ? "Chọn nền tảng máy chủ hoặc container SSH để kết nối vào cụm ghi hình phân tán"
-                  : "Choose a cloud host, Docker VPS, or bare Linux SSH container to attach as a worker"}
+                Choose a cloud host, Docker VPS, or bare Linux SSH container to attach as a worker
               </DialogDescription>
             </div>
           </div>
@@ -225,7 +218,7 @@ export function NodeSetupModal({
             variant="ghost"
             size="iconSm"
             onClick={onClose}
-            aria-label={lang === "vi" ? "Đóng" : "Close"}
+            aria-label="Close"
             className="h-9 w-9 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -248,7 +241,7 @@ export function NodeSetupModal({
           className="mt-4 flex min-h-0 flex-1 flex-col"
         >
           <TabsList
-            aria-label={lang === "vi" ? "Nền tảng triển khai" : "Deployment platforms"}
+            aria-label="Deployment platforms"
             className="scroll-x flex h-auto w-full shrink-0 justify-start gap-2 rounded-none border-b border-border bg-transparent p-0 pb-3"
           >
             {[
@@ -280,10 +273,7 @@ export function NodeSetupModal({
               <div className="space-y-2 rounded-xl border border-warn/30 bg-warn/5 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="setup-worker-token" className="text-xs font-semibold text-warn">
-                    🔑{" "}
-                    {lang === "vi"
-                      ? "WORKER_AUTH_TOKEN (token cấp riêng theo node)"
-                      : "WORKER_AUTH_TOKEN (per-node scoped token)"}
+                    🔑 WORKER_AUTH_TOKEN (per-node scoped token)
                   </label>
                   <button
                     type="button"
@@ -295,21 +285,12 @@ export function NodeSetupModal({
                     ) : (
                       <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    <span>
-                      {showPlainToken
-                        ? lang === "vi"
-                          ? "Ẩn token"
-                          : "Hide"
-                        : lang === "vi"
-                          ? "Hiện token"
-                          : "Show"}
-                    </span>
+                    <span>{showPlainToken ? "Hide" : "Show"}</span>
                   </button>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  {lang === "vi"
-                    ? "Mỗi node cần token riêng do Master cấp; token chỉ hiển thị một lần, tự gia hạn 90 ngày khi node còn hoạt động và hết hạn sau 90 ngày ngưng hoạt động."
-                    : "Each node needs its own Master-issued token. Shown once; auto-renews for 90 days while active and expires after 90 days of inactivity."}
+                  Each node needs its own Master-issued token. Shown once; auto-renews for 90 days
+                  while active and expires after 90 days of inactivity.
                 </p>
                 <Button
                   type="button"
@@ -329,13 +310,11 @@ export function NodeSetupModal({
                   }}
                   disabled={isProvisioningNode}
                 >
-                  {lang === "vi" ? "Tạo node và cấp token riêng" : "Create node and issue token"}
+                  Create node and issue token
                 </Button>
                 {provisionedOnce ? (
                   <p className="text-[11px] font-semibold text-warn">
-                    {lang === "vi"
-                      ? "Token sẽ không hiển thị lại. Hãy lưu lệnh khởi chạy an toàn."
-                      : "This token will not be shown again. Save the launch command securely."}
+                    This token will not be shown again. Save the launch command securely.
                   </p>
                 ) : null}
                 <div className="relative">
@@ -345,9 +324,7 @@ export function NodeSetupModal({
                     type={showPlainToken ? "text" : "password"}
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder={
-                      lang === "vi" ? "Dán token vào đây…" : "Paste your auth token here…"
-                    }
+                    placeholder="Paste your auth token here…"
                     value={workerAuthToken}
                     onChange={(e) => setWorkerAuthToken(e.target.value)}
                     className="w-full rounded-lg border border-border bg-background px-3 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -361,7 +338,7 @@ export function NodeSetupModal({
                     htmlFor="setup-node-name"
                     className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground"
                   >
-                    🖥️ {lang === "vi" ? "Tên Node (Tùy chọn)" : "Node Name"}
+                    🖥️ Node Name
                   </label>
                   <input
                     id="setup-node-name"
@@ -386,7 +363,7 @@ export function NodeSetupModal({
                     htmlFor="setup-node-region"
                     className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground"
                   >
-                    🌐 {lang === "vi" ? "Khu vực (Region)" : "Region"}
+                    🌐 Region
                   </label>
                   <input
                     id="setup-node-region"
@@ -394,7 +371,7 @@ export function NodeSetupModal({
                     type="text"
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="default (nhận mọi kênh)…"
+                    placeholder="default (all channels)…"
                     value={draftRegion}
                     onChange={(e) => setDraftRegion(e.target.value)}
                     className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -405,7 +382,7 @@ export function NodeSetupModal({
                     htmlFor="setup-node-slots"
                     className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground"
                   >
-                    ⚡ {lang === "vi" ? "Số luồng (Slots)" : "Max Slots"}
+                    ⚡ Max Slots
                   </label>
                   <input
                     id="setup-node-slots"
@@ -425,28 +402,22 @@ export function NodeSetupModal({
                 </div>
                 <p className="text-[11px] text-muted-foreground sm:col-span-3">
                   {trimmedToken && issuedNodeName
-                    ? lang === "vi"
-                      ? `Token hiện tại gắn cố định với node "${issuedNodeName}" — mọi lệnh và bộ .env bên dưới đã tự đồng bộ sẵn sàng để sao chép.`
-                      : `Active token is bound to "${issuedNodeName}" — all commands and .env blocks below are synced and ready to copy.`
-                    : lang === "vi"
-                      ? 'Nhập Tên Node / Khu vực / Số luồng trước rồi bấm "Tạo node và cấp token riêng" — cả 4 giá trị sẽ tự điền đồng bộ vào khối lệnh / .env bên dưới.'
-                      : 'Enter Node Name / Region / Max Slots first, then click "Create node and issue token" — all 4 fields sync live into every snippet below.'}
+                    ? `Active token is bound to "${issuedNodeName}" — all commands and .env blocks below are synced and ready to copy.`
+                    : 'Enter Node Name / Region / Max Slots first, then click "Create node and issue token" — all 4 fields sync live into every snippet below.'}
                 </p>
               </div>
             </div>
 
             <TabsContent value="docker" className="mt-0 space-y-3">
               <p className="text-xs text-muted-foreground">
-                {lang === "vi"
-                  ? "Chạy container Docker Rust siêu nhẹ (~10MB RAM idle, tích hợp sẵn FFmpeg 7.1) trên bất kỳ máy chủ VPS (Codespaces, DigitalOcean, Oracle, PC ở nhà). Tự động ghi hình và đồng bộ thẳng về Cloud Archive."
-                  : "Run this ultra-lightweight Rust Docker container (~10MB idle RAM, bundled static FFmpeg 7.1) on any remote host. Recorded streams are sliced and synced directly to Cloud Archive."}
+                Run this ultra-lightweight Rust Docker container (~10MB idle RAM, bundled static
+                FFmpeg 7.1) on any remote host. Recorded streams are sliced and synced directly to
+                Cloud Archive.
               </p>
 
               <div className="terminal p-4 text-success">
                 <div className="data-label flex items-center justify-between pb-2">
-                  <span>
-                    1. {lang === "vi" ? "Lệnh khởi chạy Edge Worker" : "Launch Edge Worker"}
-                  </span>
+                  <span>1. Launch Edge Worker</span>
                   <Button
                     type="button"
                     variant="ghost"
@@ -456,17 +427,11 @@ export function NodeSetupModal({
                         ? `  -e WORKER_AUTH_TOKEN="${trimmedToken}" \\\n`
                         : "";
                       const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${nodeApiOrigin}" \\\n  -e NODE_NAME=${dockerNodeNameArg} \\\n  -e NODE_REGION="${dockerRegionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${safeSlots} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker logs -f streamkeeper-edge`;
-                      copySnippet(
-                        "docker-launch",
-                        cmd,
-                        lang === "vi"
-                          ? "Đã sao chép lệnh Edge Worker!"
-                          : "Copied Edge Worker command!",
-                      );
+                      copySnippet("docker-launch", cmd, "Copied Edge Worker command!");
                     }}
                     className="font-semibold text-primary hover:underline"
                   >
-                    {renderCopyIcon("docker-launch")} {lang === "vi" ? "Sao chép 1-Click" : "Copy"}
+                    {renderCopyIcon("docker-launch")} Copy
                   </Button>
                 </div>
                 <code className="block select-all text-[11px] leading-relaxed">
@@ -495,12 +460,7 @@ export function NodeSetupModal({
 
               <div className="terminal p-4 text-signal">
                 <div className="data-label flex items-center justify-between pb-2">
-                  <span>
-                    2.{" "}
-                    {lang === "vi"
-                      ? "Tự động cập nhật 24/7 (Watchtower - Khuyên dùng)"
-                      : "Auto-update 24/7 (Watchtower - Recommended)"}
-                  </span>
+                  <span>2. Auto-update 24/7 (Watchtower - Recommended)</span>
                   <Button
                     type="button"
                     variant="ghost"
@@ -510,14 +470,12 @@ export function NodeSetupModal({
                       copySnippet(
                         "docker-watchtower",
                         `docker rm -f watchtower 2>/dev/null || true\n${cmd}`,
-                        lang === "vi"
-                          ? "Đã sao chép lệnh Watchtower!"
-                          : "Copied Watchtower command!",
+                        "Copied Watchtower command!",
                       );
                     }}
                     className="font-semibold text-primary hover:underline"
                   >
-                    {renderCopyIcon("docker-watchtower")} {lang === "vi" ? "Sao chép" : "Copy"}
+                    {renderCopyIcon("docker-watchtower")} Copy
                   </Button>
                 </div>
                 <code className="block text-[11px] leading-relaxed">
@@ -539,42 +497,30 @@ export function NodeSetupModal({
 
             <TabsContent value="linux" className="mt-0 space-y-3">
               <p className="text-xs text-muted-foreground">
-                {lang === "vi"
-                  ? "Cài đặt và chạy 1-Shot binary Rust tĩnh (~5MB) kèm static FFmpeg — không cần Docker, không cần quyền root, không cần apt hay systemd. Tối ưu cho SSH container (Pterodactyl / proot / LXC), Oracle ARM hoặc VPS tối giản; tự tránh /tmp tmpfs và tự khởi động lại."
-                  : "1-shot static Rust binary (~5MB) + static FFmpeg installer with zero Docker, root, apt, or systemd required. Ideal for SSH containers (Pterodactyl / proot / LXC), Oracle ARM, or bare Linux VPS; keeps scratch off tmpfs and auto-restarts."}
+                1-shot static Rust binary (~5MB) + static FFmpeg installer with zero Docker, root,
+                apt, or systemd required. Ideal for SSH containers (Pterodactyl / proot / LXC),
+                Oracle ARM, or bare Linux VPS; keeps scratch off tmpfs and auto-restarts.
               </p>
 
               <div className="rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-[11px] text-muted-foreground">
-                {lang === "vi"
-                  ? "💡 Gợi ý: Với container proot / Pterodactyl 2 vCPU, đặt 4–6 slots trước khi bấm Tạo node; VPS/VM thường có thể đặt 8–10 slots. Dán lệnh 1 lần là tự tải, xác minh SHA-256 và chạy nền ngay."
-                  : "💡 Tip: For 2-vCPU proot / Pterodactyl containers, set 4–6 slots before issuing a token; native VPS/VMs can use 8–10 slots. Paste once to download, verify SHA-256, and run detached."}
+                💡 Tip: For 2-vCPU proot / Pterodactyl containers, set 4–6 slots before issuing a
+                token; native VPS/VMs can use 8–10 slots. Paste once to download, verify SHA-256,
+                and run detached.
               </div>
 
               <div className="terminal p-4 text-success">
                 <div className="data-label flex items-center justify-between pb-2">
-                  <span>
-                    1.{" "}
-                    {lang === "vi"
-                      ? "Lệnh cài đặt & chạy nền 1-Shot (No-Docker)"
-                      : "1-Shot Install & Launch (No-Docker)"}
-                  </span>
+                  <span>1. 1-Shot Install &amp; Launch (No-Docker)</span>
                   <Button
                     type="button"
                     variant="ghost"
                     size="xs"
                     onClick={() =>
-                      copySnippet(
-                        "linux-oneshot",
-                        linuxCopyCmd,
-                        lang === "vi"
-                          ? "Đã sao chép lệnh 1-Shot Linux SSH!"
-                          : "Copied 1-Shot Linux SSH command!",
-                      )
+                      copySnippet("linux-oneshot", linuxCopyCmd, "Copied 1-Shot Linux SSH command!")
                     }
                     className="font-semibold text-primary hover:underline"
                   >
-                    {renderCopyIcon("linux-oneshot")}{" "}
-                    {lang === "vi" ? "Sao chép 1-Click" : "Copy 1-Click"}
+                    {renderCopyIcon("linux-oneshot")} Copy 1-Click
                   </Button>
                 </div>
                 <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
@@ -584,37 +530,32 @@ export function NodeSetupModal({
 
               <div className="terminal p-4 text-signal">
                 <div className="data-label flex flex-wrap items-center justify-between gap-2 pb-2">
-                  <span>
-                    2.{" "}
-                    {lang === "vi"
-                      ? "Quản lý nhanh sau khi cài (bấm từng nút để sao chép riêng)"
-                      : "Quick Management CLI (copy each action separately)"}
-                  </span>
+                  <span>2. Quick Management CLI (copy each action separately)</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {[
                     {
                       key: "linux-op-status",
                       cmd: linuxOps.status,
-                      label: lang === "vi" ? "Trạng thái" : "Status",
+                      label: "Status",
                       hint: "sk-edge status",
                     },
                     {
                       key: "linux-op-logs",
                       cmd: linuxOps.logs,
-                      label: lang === "vi" ? "Xem log" : "Live Logs",
+                      label: "Live Logs",
                       hint: "sk-edge logs",
                     },
                     {
                       key: "linux-op-restart",
                       cmd: linuxOps.restart,
-                      label: lang === "vi" ? "Khởi động lại" : "Restart",
+                      label: "Restart",
                       hint: "sk-edge restart",
                     },
                     {
                       key: "linux-op-stop",
                       cmd: linuxOps.stop,
-                      label: lang === "vi" ? "Dừng an toàn" : "Graceful Stop",
+                      label: "Graceful Stop",
                       hint: "sk-edge stop",
                     },
                   ].map((item) => (
@@ -623,13 +564,7 @@ export function NodeSetupModal({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() =>
-                        copySnippet(
-                          item.key,
-                          item.cmd,
-                          lang === "vi" ? `Đã sao chép lệnh ${item.hint}!` : `Copied ${item.hint}!`,
-                        )
-                      }
+                      onClick={() => copySnippet(item.key, item.cmd, `Copied ${item.hint}!`)}
                       className="h-auto flex-col items-start gap-0.5 border-border/70 bg-background/70 px-2.5 py-2 text-left hover:bg-accent"
                     >
                       <span className="flex w-full items-center justify-between gap-1 text-[11px] font-semibold text-foreground">
@@ -647,14 +582,13 @@ export function NodeSetupModal({
 
             <TabsContent value="hf" className="mt-0 space-y-3">
               <p className="text-xs text-muted-foreground">
-                {lang === "vi"
-                  ? "Tạo một Space miễn phí trên Hugging Face (chọn Docker SDK). Mỗi Space được miễn phí 2 Core, 16GB RAM chạy 24/7 vĩnh viễn không cần thẻ ngân hàng!"
-                  : "Create a free Docker Space on Hugging Face. Each Space includes 2 CPU, 16GB RAM running 24/7 with zero credit card required."}
+                Create a free Docker Space on Hugging Face. Each Space includes 2 CPU, 16GB RAM
+                running 24/7 with zero credit card required.
               </p>
 
               <div className="terminal p-4 text-record">
                 <div className="data-label flex items-center justify-between pb-2">
-                  <span>{lang === "vi" ? "Nội dung file Dockerfile" : "Dockerfile"}</span>
+                  <span>Dockerfile</span>
                   <Button
                     type="button"
                     variant="ghost"
@@ -664,18 +598,11 @@ export function NodeSetupModal({
                         ? `    WORKER_AUTH_TOKEN="${trimmedToken}" \\\n`
                         : "";
                       const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\n\nENV MASTER_API_URL="${nodeApiOrigin}" \\\n${tokenEnv}    NODE_NAME="${hfNodeName}" \\\n    NODE_REGION="${hfRegion}" \\\n    MAX_CONCURRENT_SLOTS=${hfSlots}`;
-                      copySnippet(
-                        "hf-dockerfile",
-                        code,
-                        lang === "vi"
-                          ? "Đã sao chép Dockerfile cho Hugging Face!"
-                          : "Copied Dockerfile!",
-                      );
+                      copySnippet("hf-dockerfile", code, "Copied Dockerfile!");
                     }}
                     className="font-semibold text-primary hover:underline"
                   >
-                    {renderCopyIcon("hf-dockerfile")}{" "}
-                    {lang === "vi" ? "Sao chép Dockerfile" : "Copy"}
+                    {renderCopyIcon("hf-dockerfile")} Copy
                   </Button>
                 </div>
                 <code className="block text-[11px] leading-relaxed">
@@ -699,16 +626,13 @@ export function NodeSetupModal({
 
             <TabsContent value="colab" className="mt-0 space-y-3">
               <p className="text-xs text-muted-foreground">
-                {lang === "vi"
-                  ? "Chạy trên Google Colab hoặc Kaggle Notebook để tận dụng RAM 12GB - 30GB và mạng Google Fiber 1Gbps miễn phí!"
-                  : "Run directly in Google Colab or Kaggle Notebook to leverage 30GB RAM and Google Fiber networking."}
+                Run directly in Google Colab or Kaggle Notebook to leverage 30GB RAM and Google
+                Fiber networking.
               </p>
 
               <div className="terminal p-4 text-success">
                 <div className="data-label flex items-center justify-between pb-2">
-                  <span>
-                    {lang === "vi" ? "Mã Notebook 1-Click (.ipynb)" : "1-Click Notebook (.ipynb)"}
-                  </span>
+                  <span>1-Click Notebook (.ipynb)</span>
                   <Button
                     type="button"
                     variant="ghost"
@@ -718,16 +642,11 @@ export function NodeSetupModal({
                         ? `os.environ["WORKER_AUTH_TOKEN"] = "${trimmedToken}"\n`
                         : "";
                       const code = `!curl -fsSL https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest/streamkeeper-edge-worker-linux-amd64 -o /tmp/streamkeeper-edge-worker\n!chmod +x /tmp/streamkeeper-edge-worker\nimport os\nos.environ["MASTER_API_URL"] = "${nodeApiOrigin}"\n${tokenLine}os.environ["NODE_NAME"] = "${colabNodeName}"\nos.environ["NODE_REGION"] = "${colabRegion}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${colabSlots}"\n!/tmp/streamkeeper-edge-worker`;
-                      copySnippet(
-                        "colab-notebook",
-                        code,
-                        lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!",
-                      );
+                      copySnippet("colab-notebook", code, "Copied Colab code!");
                     }}
                     className="font-semibold text-primary hover:underline"
                   >
-                    {renderCopyIcon("colab-notebook")}{" "}
-                    {lang === "vi" ? "Sao chép mã Colab" : "Copy"}
+                    {renderCopyIcon("colab-notebook")} Copy
                   </Button>
                 </div>
                 <code className="block text-[11px] leading-relaxed">
@@ -760,16 +679,14 @@ export function NodeSetupModal({
 
             <TabsContent value="koyeb" className="mt-0 space-y-3">
               <p className="text-xs text-muted-foreground">
-                {lang === "vi"
-                  ? "Triển khai 24/7 trên Northflank Free (tối đa 2 services nf-compute-20: 0.2 vCPU / 512MB RAM), Koyeb, Render hoặc bất kỳ PaaS hỗ trợ External Docker Image nào — không cần mở port."
-                  : "Deploy 24/7 on Northflank Free (up to 2 nf-compute-20 services: 0.2 vCPU / 512MB RAM), Koyeb, Render, or any PaaS supporting external Docker images — zero inbound ports required."}
+                Deploy 24/7 on Northflank Free (up to 2 nf-compute-20 services: 0.2 vCPU / 512MB
+                RAM), Koyeb, Render, or any PaaS supporting external Docker images — zero inbound
+                ports required.
               </p>
 
               <div className="space-y-2 rounded-xl border border-border bg-surface-2/70 p-4 text-xs">
                 <div className="font-semibold text-foreground">
-                  {lang === "vi"
-                    ? "1. Cấu hình Service (Northflank / Koyeb / Render):"
-                    : "1. Service Configuration (Northflank / Koyeb / Render):"}
+                  1. Service Configuration (Northflank / Koyeb / Render):
                 </div>
                 <ul className="list-inside list-disc space-y-1 text-[11px] text-muted-foreground">
                   <li>
@@ -781,18 +698,13 @@ export function NodeSetupModal({
                   <li>
                     <strong>Command / Entrypoint:</strong>{" "}
                     <code className="font-mono text-primary">
-                      {lang === "vi"
-                        ? "(Để trống — dùng Rust entrypoint mặc định)"
-                        : "(Leave empty — built-in Rust entrypoint)"}
+                      (Leave empty — built-in Rust entrypoint)
                     </code>
                   </li>
                   <li>
-                    <strong>
-                      {lang === "vi" ? "Tài nguyên & Triển khai:" : "Resources & Rollout:"}
-                    </strong>{" "}
-                    {lang === "vi"
-                      ? "Plan nf-compute-20 (512MB, 3–6 slots), Instances = 1, Pod rollout = Recreate, Grace period = 60s, Ports = Không mở port, Health checks = 0."
-                      : "Plan nf-compute-20 (512MB, 3–6 slots), Instances = 1, Rollout = Recreate, Grace period = 60s, Ports = None, Health checks = 0."}
+                    <strong>Resources &amp; Rollout:</strong> Plan nf-compute-20 (512MB, 3–6 slots),
+                    Instances = 1, Rollout = Recreate, Grace period = 60s, Ports = None, Health
+                    checks = 0.
                   </li>
                 </ul>
               </div>
@@ -801,21 +713,13 @@ export function NodeSetupModal({
                 <div className="space-y-0.5 text-muted-foreground">
                   <div className="font-semibold text-foreground">
                     {isCustomPollInterval
-                      ? lang === "vi"
-                        ? `⏱️ CLAIM_POLL_INTERVAL cố định: ${effectivePaasPollInterval}s`
-                        : `⏱️ Fixed CLAIM_POLL_INTERVAL: ${effectivePaasPollInterval}s`
-                      : lang === "vi"
-                        ? `⏱️ Tự động điều phối từ Master: auto (dự kiến ${paasSuggestion.claimPollInterval}s)`
-                        : `⏱️ Master-managed polling: auto (expected ${paasSuggestion.claimPollInterval}s)`}
+                      ? `⏱️ Fixed CLAIM_POLL_INTERVAL: ${effectivePaasPollInterval}s`
+                      : `⏱️ Master-managed polling: auto (expected ${paasSuggestion.claimPollInterval}s)`}
                   </div>
                   <div>
                     {isCustomPollInterval
-                      ? lang === "vi"
-                        ? "Đang ép cứng giá trị thủ công (Rust worker vẫn tự thêm jitter ±15%). Bấm Tự động để giao Master điều phối."
-                        : "Manual override active (Rust worker still applies ±15% jitter). Click Auto to let Master manage polling."
-                      : lang === "vi"
-                        ? `Cụm đang có ${paasSuggestion.paasCount} PaaS node → Master tự gán ${paasSuggestion.claimPollInterval}s (VPS/SSH 1.5s luôn nhận trước) và tự co giãn khi thêm/xóa node.`
-                        : `Detected ${paasSuggestion.paasCount} existing PaaS node(s) → Master will assign ${paasSuggestion.claimPollInterval}s (VPS/SSH 1.5s claims first) and rebalance automatically.`}
+                      ? "Manual override active (Rust worker still applies ±15% jitter). Click Auto to let Master manage polling."
+                      : `Detected ${paasSuggestion.paasCount} existing PaaS node(s) → Master will assign ${paasSuggestion.claimPollInterval}s (VPS/SSH 1.5s claims first) and rebalance automatically.`}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -842,7 +746,7 @@ export function NodeSetupModal({
                       variant="ghost"
                       onClick={() => setDraftPollInterval("")}
                     >
-                      {lang === "vi" ? "Tự động" : "Auto"}
+                      Auto
                     </Button>
                   ) : null}
                 </div>
@@ -851,10 +755,8 @@ export function NodeSetupModal({
               <div className="terminal p-4 text-success">
                 <div className="data-label flex items-center justify-between pb-2">
                   <span>
-                    2.{" "}
-                    {lang === "vi"
-                      ? "Runtime Variables chuẩn PaaS (dán thẳng vào tab Env của Northflank / Koyeb)"
-                      : "Unified PaaS Runtime Variables (paste directly into Northflank / Koyeb Env tab)"}
+                    2. Unified PaaS Runtime Variables (paste directly into Northflank / Koyeb Env
+                    tab)
                   </span>
                   <Button
                     type="button"
@@ -863,49 +765,34 @@ export function NodeSetupModal({
                     onClick={() => {
                       if (!trimmedToken) {
                         toast.warning(
-                          lang === "vi"
-                            ? 'Bạn chưa cấp WORKER_AUTH_TOKEN — hãy bấm "Tạo node và cấp token riêng" ở trên trước khi dán lên PaaS.'
-                            : 'WORKER_AUTH_TOKEN not issued yet — click "Create node and issue token" above before pasting to PaaS.',
+                          'WORKER_AUTH_TOKEN not issued yet — click "Create node and issue token" above before pasting to PaaS.',
                         );
                       }
-                      copySnippet(
-                        "paas-env",
-                        paasEnvCopy,
-                        lang === "vi"
-                          ? "Đã sao chép bộ Runtime Variables chuẩn!"
-                          : "Copied unified Runtime Variables!",
-                      );
+                      copySnippet("paas-env", paasEnvCopy, "Copied unified Runtime Variables!");
                     }}
                     className="font-semibold text-primary hover:underline"
                   >
-                    {renderCopyIcon("paas-env")} {lang === "vi" ? "Sao chép Env" : "Copy Env"}
+                    {renderCopyIcon("paas-env")} Copy Env
                   </Button>
                 </div>
                 {!trimmedToken ? (
                   <p className="mb-2 rounded border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-[11px] font-medium text-warn">
-                    {lang === "vi"
-                      ? '⚠️ Hãy bấm nút "Tạo node và cấp token riêng" ở trên để tự điền WORKER_AUTH_TOKEN thật trước khi sao chép.'
-                      : '⚠️ Click "Create node and issue token" above first so WORKER_AUTH_TOKEN is filled in automatically.'}
+                    ⚠️ Click &quot;Create node and issue token&quot; above first so
+                    WORKER_AUTH_TOKEN is filled in automatically.
                   </p>
                 ) : null}
                 <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
                   {paasEnvDisplay}
                 </pre>
                 <p className="mt-2 text-[10px] text-muted-foreground">
-                  {lang === "vi"
-                    ? "💡 Bộ chuẩn 10 dòng dùng chung cho mọi PaaS Docker: SCRATCH_DIR đã cố định sẵn trong image (/tmp/streamkeeper-edge, không dán đường dẫn /home/container của Enzonic) và HLS_CONTAINER tự đồng bộ từ Master."
-                    : "💡 Unified 10-line PaaS Docker format: SCRATCH_DIR is preconfigured in the image (/tmp/streamkeeper-edge) and HLS_CONTAINER syncs automatically from Master."}
+                  💡 Unified 10-line PaaS Docker format: SCRATCH_DIR is preconfigured in the image
+                  (/tmp/streamkeeper-edge) and HLS_CONTAINER syncs automatically from Master.
                 </p>
               </div>
 
               <div className="terminal p-4 text-signal">
                 <div className="data-label flex items-center justify-between pb-2">
-                  <span>
-                    3.{" "}
-                    {lang === "vi"
-                      ? "Tự động cập nhật từ GitHub Actions (Secret ENV_NORTHFLANK)"
-                      : "Auto-Redeploy via GitHub Actions (ENV_NORTHFLANK Secret)"}
-                  </span>
+                  <span>3. Auto-Redeploy via GitHub Actions (ENV_NORTHFLANK Secret)</span>
                   <Button
                     type="button"
                     variant="ghost"
@@ -914,24 +801,21 @@ export function NodeSetupModal({
                       copySnippet(
                         "nf-autodeploy",
                         northflankAutoDeployTemplate,
-                        lang === "vi"
-                          ? "Đã sao chép mẫu ENV_NORTHFLANK!"
-                          : "Copied ENV_NORTHFLANK template!",
+                        "Copied ENV_NORTHFLANK template!",
                       )
                     }
                     className="font-semibold text-primary hover:underline"
                   >
-                    {renderCopyIcon("nf-autodeploy")}{" "}
-                    {lang === "vi" ? "Sao chép mẫu" : "Copy Template"}
+                    {renderCopyIcon("nf-autodeploy")} Copy Template
                   </Button>
                 </div>
                 <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
                   {northflankAutoDeployTemplate}
                 </pre>
                 <p className="mt-2 text-[10px] text-muted-foreground">
-                  {lang === "vi"
-                    ? "Thêm 1 GitHub Secret tên ENV_NORTHFLANK (hỗ trợ nhiều dòng cho nhiều project/team; xem mẫu chi tiết tại edge-worker/northflank.env.example). Role Northflank chỉ cần quyền Services → General → Read + Update."
-                    : "Store as a single GitHub Secret named ENV_NORTHFLANK (1 line per project/team; see edge-worker/northflank.env.example). Northflank RBAC role only needs Services → General → Read + Update."}
+                  Store as a single GitHub Secret named ENV_NORTHFLANK (1 line per project/team; see
+                  edge-worker/northflank.env.example). Northflank RBAC role only needs Services →
+                  General → Read + Update.
                 </p>
               </div>
             </TabsContent>
@@ -940,7 +824,7 @@ export function NodeSetupModal({
 
         <div className="mt-5 flex justify-end border-t border-border pt-3">
           <Button type="button" variant="secondary" size="sm" onClick={onClose}>
-            {lang === "vi" ? "Đóng" : "Close"}
+            Close
           </Button>
         </div>
       </DialogContent>

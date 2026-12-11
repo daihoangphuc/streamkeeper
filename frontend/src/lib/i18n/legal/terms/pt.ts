@@ -31,6 +31,7 @@ const ptTerms: TermsLegalCopy = {
       paragraphs: [
         "Ao criar uma conta, fazer login ou utilizar qualquer recurso do StreamKeeper, você concorda em ficar vinculado a estes Termos de Serviço.",
         "O StreamKeeper oferece ferramentas automatizadas de monitoramento de transmissões, gravação, reprodução online por streaming e download em MP4 para transmissões ao vivo publicamente acessíveis, apoiando backups pessoais e fluxos de arquivamento de criadores.",
+        "Disponibilidade territorial: o StreamKeeper é operado a partir de infraestrutura na França (União Europeia) estritamente para usuários internacionais fora do Vietnã. O serviço não é oferecido, destinado nem disponibilizado a usuários localizados no Vietnã; o acesso a partir do Vietnã é tecnicamente restrito, e o uso de VPNs, proxies ou outros métodos para contornar restrições geográficas constitui violação destes Termos.",
       ],
     },
     accountSecurity: {

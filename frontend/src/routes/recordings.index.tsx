@@ -352,10 +352,10 @@ function RecordingsPage() {
     if (failures.length === 0) {
       toast.success(
         isAdmin
-          ? `Đã nhận yêu cầu xoá ${ids.length} bản ghi (202 accepted)`
+          ? `Accepted delete request for ${ids.length} recordings (202 accepted)`
           : tr("recordings.deletedToast", { n: ids.length }),
         isAdmin
-          ? { description: "Backend xoá bất đồng bộ; tiến trình hiện ngay trên từng dòng." }
+          ? { description: "Backend deletes asynchronously; progress appears on each row." }
           : undefined,
       );
     } else {

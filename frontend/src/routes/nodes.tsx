@@ -84,9 +84,7 @@ function NodesPage() {
       return nodesRepository.update(id, payload);
     },
     onSuccess: () => {
-      toast.success(
-        lang === "vi" ? "Đã cập nhật cấu hình Node thành công" : "Node configuration updated",
-      );
+      toast.success("Node configuration updated");
       void queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
     },
     onError: (err: unknown) => {
@@ -97,7 +95,7 @@ function NodesPage() {
   const deleteNodeMutation = useMutation({
     mutationFn: (id: string) => nodesRepository.remove(id),
     onSuccess: () => {
-      toast.success(lang === "vi" ? "Đã xóa Node" : "Node deleted");
+      toast.success("Node deleted");
       void queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
     },
     onError: (err: unknown) => {
@@ -157,11 +155,11 @@ function NodesPage() {
                 className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />{" "}
-              {lang === "vi" ? "Làm mới" : "Refresh"}
+              Refresh
             </Button>
             <Button type="button" size="sm" onClick={() => setShowSetupModal(true)}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              {lang === "vi" ? "Kết nối Node" : "Add Node"}
+              Add Node
             </Button>
           </div>
         }
@@ -170,39 +168,37 @@ function NodesPage() {
       <div className="page-container">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <KpiCard
-            label={lang === "vi" ? "Node Đang Online" : "Online Nodes"}
+            label="Online Nodes"
             icon={<Server className="h-4 w-4" />}
             value={onlineNodes.length}
-            note={`${lang === "vi" ? "trên tổng số" : "out of"} ${nodes.length} nodes`}
+            note={`out of ${nodes.length} nodes`}
             accent="success"
           />
           <KpiCard
-            label={lang === "vi" ? "Luồng Ghi Đồng Thời" : "Active Stream Slots"}
+            label="Active Stream Slots"
             icon={<Activity className="h-4 w-4" />}
             value={activeSlots}
-            note={`${lang === "vi" ? "trên tổng số" : "out of"} ${totalSlots} slots`}
+            note={`out of ${totalSlots} slots`}
             accent="record"
           />
           <KpiCard
-            label={lang === "vi" ? "Tải CPU Trung Bình" : "Avg Fleet CPU"}
+            label="Avg Fleet CPU"
             icon={<Cpu className="h-4 w-4" />}
             value={`${avgCpu}%`}
-            note={lang === "vi" ? "toàn bộ node online" : "across active nodes"}
+            note="across active nodes"
             accent="warn"
           />
           <KpiCard
-            label={lang === "vi" ? "Khu Vực Phủ Sóng" : "Active Regions"}
+            label="Active Regions"
             icon={<Globe className="h-4 w-4" />}
             value={regionCount}
-            note={lang === "vi" ? "khu vực địa lý" : "geographic regions"}
+            note="geographic regions"
             accent="signal"
           />
         </div>
 
         <div className="space-y-4">
-          <h2 className="section-heading">
-            {lang === "vi" ? "Danh sách Edge Nodes" : "Connected Worker Fleet"}
-          </h2>
+          <h2 className="section-heading">Connected Worker Fleet</h2>
 
           {error ? (
             <div className="panel">
@@ -234,17 +230,13 @@ function NodesPage() {
           ) : nodes.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-surface/50 p-10 text-center sm:p-12">
               <Server className="mx-auto h-12 w-12 text-muted-foreground/50" aria-hidden="true" />
-              <h3 className="mt-4 text-base font-semibold">
-                {lang === "vi" ? "Chưa có Edge Worker Node nào" : "No Edge Worker Nodes connected"}
-              </h3>
+              <h3 className="mt-4 text-base font-semibold">No Edge Worker Nodes connected</h3>
               <p className="mt-1 text-sm text-muted-foreground">
-                {lang === "vi"
-                  ? "Kết nối thêm máy chủ phụ để mở rộng khả năng ghi đồng thời hàng trăm live stream"
-                  : "Connect worker VPS to scale recording capacity across multiple servers"}
+                Connect worker VPS to scale recording capacity across multiple servers
               </p>
               <Button type="button" onClick={() => setShowSetupModal(true)} className="mt-4 gap-2">
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                {lang === "vi" ? "Xem hướng dẫn kết nối VPS" : "Setup Edge Worker"}
+                Setup Edge Worker
               </Button>
             </div>
           ) : (
@@ -302,16 +294,10 @@ function NodesPage() {
         <ConfirmDialog
           open={provisioning.confirmReplaceToken}
           onOpenChange={provisioning.setConfirmReplaceToken}
-          title={
-            lang === "vi" ? "Cấp token cho node tiếp theo?" : "Issue a token for another node?"
-          }
-          description={
-            lang === "vi"
-              ? "Token đang hiển thị sẽ bị thay thế và không thể xem lại. Hãy sao chép lệnh hiện tại trước khi tiếp tục."
-              : "The displayed token will be replaced and cannot be recovered. Copy its launch command before continuing."
-          }
-          confirmLabel={lang === "vi" ? "Tiếp tục cấp token" : "Issue next token"}
-          cancelLabel={lang === "vi" ? "Quay lại" : "Go back"}
+          title="Issue a token for another node?"
+          description="The displayed token will be replaced and cannot be recovered. Copy its launch command before continuing."
+          confirmLabel="Issue next token"
+          cancelLabel="Go back"
           onConfirm={() => {
             provisioning.setConfirmReplaceToken(false);
             void provisioning.issueNodeToken(true);
@@ -323,16 +309,14 @@ function NodesPage() {
           onOpenChange={(open) => {
             if (!open) setNodeToDelete(null);
           }}
-          title={lang === "vi" ? "Xóa Edge Node này?" : "Delete this Edge Node?"}
+          title="Delete this Edge Node?"
           description={
             nodeToDelete
-              ? lang === "vi"
-                ? `Node "${nodeToDelete.node_name}" sẽ bị gỡ khỏi fleet. Node đang chạy sẽ tự đăng ký lại khi restart.`
-                : `Node "${nodeToDelete.node_name}" will be removed from the fleet. A running node re-registers on restart.`
+              ? `Node "${nodeToDelete.node_name}" will be removed from the fleet. A running node re-registers on restart.`
               : undefined
           }
-          confirmLabel={lang === "vi" ? "Xóa" : "Delete"}
-          cancelLabel={lang === "vi" ? "Huỷ" : "Cancel"}
+          confirmLabel="Delete"
+          cancelLabel="Cancel"
           destructive
           loading={deleteNodeMutation.isPending}
           onConfirm={() => {

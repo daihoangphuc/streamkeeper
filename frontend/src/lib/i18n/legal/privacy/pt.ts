@@ -22,7 +22,7 @@ const ptPrivacy: PrivacyLegalCopy = {
       shortTitle: "Escopo e Dados Coletados",
       title: "Escopo e Informações que Coletamos",
       intro:
-        "Esta Política de Privacidade aplica-se a todos os visitantes e usuários que acessam o StreamKeeper. Coletamos apenas dados pessoais básicos estritamente necessários para operar a plataforma com segurança (nunca dados pessoais sensíveis nem perfis de publicidade comportamental):",
+        "Esta Política de Privacidade aplica-se a visitantes e usuários internacionais elegíveis que acessam o StreamKeeper fora do Vietnã. O serviço não é oferecido no Vietnã e não coleta conscientemente dados pessoais de usuários localizados no Vietnã. Coletamos apenas dados pessoais básicos estritamente necessários para operar a plataforma com segurança (nunca dados pessoais sensíveis nem perfis de publicidade comportamental):",
       bulletGoogle:
         "Perfil da conta Google: endereço de e-mail, nome de exibição e foto de perfil usados para criar e identificar sua conta.",
       bulletActivity:
@@ -66,7 +66,7 @@ const ptPrivacy: PrivacyLegalCopy = {
       bulletGoogle:
         "Google Identity Services: autentica sua conta Google quando você opta por fazer login.",
       bulletNetwork:
-        "Infraestrutura global de nuvem e segurança de rede: protege as conexões, acelera a entrega de vídeo entre regiões e pode processar ou armazenar dados em servidores em nuvem remotos fora do seu país com criptografia TLS/AES-256-GCM.",
+        "Infraestrutura de segurança em nuvem da UE e global: os servidores principais de conta e de aplicação estão hospedados na França (União Europeia), protegidos e entregues por meio da rede de borda global da Cloudflare com criptografia TLS e AES-256-GCM.",
       bulletPayment:
         "Parceiros de verificação de pagamento (ao fazer upgrade): recebem apenas o código do pedido e o valor necessários para confirmar o upgrade.",
     },

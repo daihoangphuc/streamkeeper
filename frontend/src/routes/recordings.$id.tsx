@@ -97,7 +97,6 @@ function findCachedRecording(recordingId: string): RecordingOut | undefined {
 function RecordingDetail() {
   const tr = useT();
   const lang = useLang();
-  const vi = lang === "vi";
   const { canExportMp4, isAdmin, isPlanExpired } = useCurrentUser();
   const { billingVisible } = useBillingVisibility();
   const { id } = Route.useParams();
@@ -227,9 +226,12 @@ function RecordingDetail() {
     try {
       await recordingsRepository.remove(recording.id);
       toast.success(
-        isAdmin ? "Đã nhận yêu cầu xoá (202 accepted)" : tr("recording.deletedToast"),
+        isAdmin ? "Delete request accepted (202 accepted)" : tr("recording.deletedToast"),
         isAdmin
-          ? { description: "Backend xử lý bất đồng bộ; trạng thái sẽ chuyển sang deleting." }
+          ? {
+              description:
+                "Backend is processing asynchronously; state will transition to deleting.",
+            }
           : undefined,
       );
       setConfirmOpen(false);
@@ -469,17 +471,15 @@ function RecordingDetail() {
       clientExportAbortRef.current?.abort();
       clientExportAbortRef.current = null;
       setExportJob((prev) => (prev ? { ...prev, state: "failed", error: "cancelled" } : null));
-      toast.info(
-        isAdmin ? "Đã huỷ ghép MP4 trên trình duyệt" : tr("recording.exportCancelledToast"),
-      );
+      toast.info(isAdmin ? "Browser MP4 remux cancelled" : tr("recording.exportCancelledToast"));
       return;
     }
     try {
       await recordingsRepository.cancelExportJob(jid);
       setExportJob((prev) => (prev ? { ...prev, state: "failed", error: "cancelled" } : null));
       toast.info(
-        isAdmin ? "Đã huỷ job export" : tr("recording.exportCancelledToast"),
-        isAdmin ? { description: "Job queued đã được gỡ khỏi hàng đợi." } : undefined,
+        isAdmin ? "Export job cancelled" : tr("recording.exportCancelledToast"),
+        isAdmin ? { description: "Queued job has been removed from the queue." } : undefined,
       );
     } catch (err) {
       const status = (err as { status?: number })?.status;
@@ -487,7 +487,7 @@ function RecordingDetail() {
       toast.error(
         isAdmin
           ? status === 409
-            ? "Job đang remux, không huỷ được"
+            ? "Job is remuxing and cannot be cancelled"
             : info.title
           : status === 409
             ? tr("recording.exportFinalizingTitle")
@@ -495,7 +495,7 @@ function RecordingDetail() {
         {
           description: isAdmin
             ? status === 409
-              ? "ffmpeg -c copy chỉ mất vài giây nữa, vui lòng đợi thêm."
+              ? "ffmpeg -c copy takes only a few more seconds, please wait."
               : info.message
             : status === 409
               ? tr("recording.exportFinalizingDesc")
@@ -544,7 +544,7 @@ function RecordingDetail() {
             window.clearInterval(timer);
             toast.error(ctx.tr("recording.exportFailedTitle"), {
               description: ctx.isAdmin
-                ? (next.error ?? "ffmpeg không tạo được file MP4.")
+                ? (next.error ?? "ffmpeg failed to produce the MP4 file.")
                 : ctx.tr("recording.exportFailedUserDesc"),
             });
           }
@@ -557,12 +557,12 @@ function RecordingDetail() {
             window.clearInterval(timer);
             setExportJob((prev) =>
               prev
-                ? { ...prev, state: "failed", error: "Job không tồn tại hoặc đã hết hạn." }
+                ? { ...prev, state: "failed", error: "Job does not exist or has expired." }
                 : null,
             );
             toast.error(ctx.tr("recording.exportTrackFailedTitle"), {
               description: ctx.isAdmin
-                ? "Job export không tồn tại hoặc đã hết hạn trên máy chủ."
+                ? "Export job does not exist or has expired on the server."
                 : ctx.tr("recording.exportExpiredUserDesc"),
             });
           }
@@ -693,9 +693,7 @@ function RecordingDetail() {
             <div className="flex items-center gap-2 text-foreground">
               <Eye className="h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
               <span>
-                {vi
-                  ? `Đang xem bản ghi thuộc tài khoản ${inspectEmail || inspectUserId} (Chế độ chỉ đọc — nút xoá đã ẩn).`
-                  : `Inspecting recording for ${inspectEmail || inspectUserId} (Read-only mode — delete hidden).`}
+                {`Inspecting recording for ${inspectEmail || inspectUserId} (Read-only mode — delete hidden).`}
               </span>
             </div>
             <Button
@@ -716,12 +714,12 @@ function RecordingDetail() {
               {isUserPreview ? (
                 <>
                   <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  {vi ? "Góc nhìn Quản trị" : "Admin view"}
+                  Admin view
                 </>
               ) : (
                 <>
                   <UserIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                  {vi ? "Xem trước UI User" : "Preview User UI"}
+                  Preview User UI
                 </>
               )}
             </Button>
@@ -740,9 +738,7 @@ function RecordingDetail() {
               className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground lg:min-h-7"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-              {vi
-                ? `Quay lại không gian của ${inspectEmail || "người dùng"}`
-                : `Back to ${inspectEmail || "user"}'s workspace`}
+              {`Back to ${inspectEmail || "user"}'s workspace`}
             </Link>
           ) : (
             <Link

@@ -42,7 +42,7 @@ _SECURITY_HEADERS = (
 )
 _STRICT_CSP = (
     "default-src 'self'; "
-    "script-src 'self' 'sha256-u+9ehonuB70bPZasgq7niUF2BFH7p+z+sJHPExBB3ls=' "
+    "script-src 'self' 'sha256-BKvBMIQa2FqDGzJPNTWmEu3mrynp9RBJ1DOrKpEnfHw=' "
     "https://challenges.cloudflare.com https://static.cloudflareinsights.com; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob: https:; "
@@ -637,3 +637,110 @@ class NodeUploadLimitMiddleware:
         except _UploadTooLargeError:
             if not response_started:
                 await _send_json_status(send, 413, "Upload too large")
+
+
+_GEO_BYPASS_MAX_SKEW_SECONDS = 60
+_GEO_EXEMPT_PATHS = frozenset({"/healthz", "/readyz", "/metrics"})
+_ISO_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+
+
+def parse_blocked_countries(raw: str | None) -> frozenset[str]:
+    if not raw:
+        return frozenset()
+    out: set[str] = set()
+    for part in raw.split(","):
+        code = part.strip().upper()
+        if _ISO_COUNTRY_RE.fullmatch(code):
+            out.add(code)
+    return frozenset(out)
+
+
+def verify_origin_geo_bypass_token(token: str | None, secret: str) -> bool:
+    """Verify short-lived HMAC token attached by Cloudflare Worker for authorized operator bypass."""
+    if not token or not secret:
+        return False
+    raw = token.strip()
+    if "." not in raw:
+        return False
+    ts_str, sig = raw.split(".", 1)
+    if not ts_str.isdigit() or len(sig) != 64:
+        return False
+    try:
+        ts = int(ts_str)
+    except ValueError:
+        return False
+    if abs(int(time.time()) - ts) > _GEO_BYPASS_MAX_SKEW_SECONDS:
+        return False
+    expected = hmac.new(
+        secret.encode("utf-8"),
+        f"geo-bypass:{ts}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(sig.lower(), expected.lower())
+
+
+class GeoBlockMiddleware:
+    """Defense-in-depth territorial block (HTTP 451) enforcing `BLOCKED_COUNTRIES` on direct origin traffic.
+
+    Honors Cloudflare's `CF-IPCountry` header only when received from a trusted proxy peer.
+    Operator requests explicitly authorized by Cloudflare Worker bypass carry a short-lived
+    HMAC-SHA256 `X-SK-Geo-Bypass` header signed with `SECRET_KEY`.
+    """
+
+    def __init__(self, app) -> None:  # noqa: ANN001 - ASGI app
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = _normalize_api_path(scope.get("path", ""))
+        if path in _GEO_EXEMPT_PATHS:
+            await self.app(scope, receive, send)
+            return
+
+        settings = get_settings()
+        blocked = parse_blocked_countries(getattr(settings, "blocked_countries", ""))
+        if not blocked:
+            await self.app(scope, receive, send)
+            return
+
+        client = scope.get("client")
+        peer_ip = client[0] if client else ""
+        trust_proxy = bool(getattr(settings, "trust_proxy_headers", False))
+        if not is_trusted_proxy_peer(peer_ip, trust_all=trust_proxy):
+            await self.app(scope, receive, send)
+            return
+
+        header_map = _decode_header_map(scope)
+        country = (header_map.get("cf-ipcountry") or "").strip().upper()
+        if not country or country not in blocked:
+            await self.app(scope, receive, send)
+            return
+
+        bypass_token = header_map.get("x-sk-geo-bypass")
+        if verify_origin_geo_bypass_token(bypass_token, settings.secret_key):
+            await self.app(scope, receive, send)
+            return
+
+        body = json.dumps(
+            {
+                "detail": f"StreamKeeper is not available in your region ({country}).",
+                "code": "region_blocked",
+                "country": country,
+            }
+        ).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 451,
+                "headers": [
+                    (b"content-type", b"application/json; charset=utf-8"),
+                    (b"content-length", str(len(body)).encode("latin-1")),
+                    (b"cache-control", b"no-store"),
+                    (b"x-streamkeeper-geo-block", country.encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})

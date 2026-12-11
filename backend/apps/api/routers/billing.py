@@ -786,15 +786,13 @@ def _ensure_billing_enabled_for_user(
     request: Request | None = None,
 ) -> None:
     """Block self-serve billing actions when billing is hidden or user is not in beta allowlist."""
+    _ = request
     if is_billing_enabled_for_user(user, settings):
         return
-    lang = getattr(getattr(request, "state", None), "lang", "en") if request is not None else "en"
-    detail = (
-        "Tính năng thanh toán hiện chưa được mở cho tài khoản của bạn."
-        if lang == "vi"
-        else "Billing is not currently enabled for this account."
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Billing is not currently enabled for this account.",
     )
-    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
 
 @router.get("/plans", response_model=BillingPlansOut)

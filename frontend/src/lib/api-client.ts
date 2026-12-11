@@ -306,11 +306,16 @@ export async function apiRequest<T = unknown>(
     const cfRay = response.headers.get("cf-ray")?.trim() || bodyRayId;
 
     if (response.status === 401) {
+      const forceClearSession = response.headers.get("x-sk-clear-session") === "1";
       // Do NOT wipe the persisted key on a single 401: a transient race during
       // a hard refresh would log the operator out. defaultUnauthorizedHandler
       // clears only the in-memory token and sends /login?reason=unauthorized,
       // which deliberately skips the "already logged in" auto-redirect.
-      if (!options.suppressUnauthorizedRedirect) unauthorizedHandler();
+      // When the backend explicitly signals X-SK-Clear-Session: 1 (e.g. account
+      // deleted or session revoked), force immediate logout even during initial boot.
+      if (forceClearSession || !options.suppressUnauthorizedRedirect) {
+        unauthorizedHandler();
+      }
     }
 
     const message =

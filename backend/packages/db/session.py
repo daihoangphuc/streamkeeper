@@ -510,6 +510,9 @@ async def ensure_schema_compatibility() -> None:
             if "processed_webhook_events" not in tables:
                 from packages.db.models import ProcessedWebhookEvent
                 ProcessedWebhookEvent.__table__.create(sync_conn, checkfirst=True)
+            if "revoked_identities" not in tables:
+                from packages.db.models import RevokedIdentity
+                RevokedIdentity.__table__.create(sync_conn, checkfirst=True)
             if "webhooks" in tables:
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS ix_webhooks_user_id ON webhooks(user_id)"))
             if "telegram_objects" in tables:

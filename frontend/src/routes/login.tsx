@@ -65,7 +65,7 @@ function Login() {
 
   const consentCheckboxId = useId();
   const [privacyConsent, setPrivacyConsent] = useState(false);
-  const [consentError, setConsentError] = useState("");
+  const [showConsentError, setShowConsentError] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
@@ -205,11 +205,11 @@ function Login() {
                   checked={privacyConsent}
                   onCheckedChange={(next) => {
                     setPrivacyConsent(next === true);
-                    if (consentError) setConsentError("");
+                    if (showConsentError) setShowConsentError(false);
                   }}
                   aria-required="true"
-                  aria-invalid={Boolean(consentError) || undefined}
-                  aria-describedby={consentError ? "privacy-consent-error" : undefined}
+                  aria-invalid={showConsentError || undefined}
+                  aria-describedby={showConsentError ? "privacy-consent-error" : undefined}
                   className="mt-0.5"
                 />
                 <label
@@ -233,9 +233,9 @@ function Login() {
                   .
                 </label>
               </div>
-              {consentError ? (
+              {showConsentError ? (
                 <p id="privacy-consent-error" role="alert" className="text-xs text-destructive">
-                  {consentError}
+                  {tr("privacy.consentRequired")}
                 </p>
               ) : null}
               <Button
@@ -243,7 +243,7 @@ function Login() {
                 size="lg"
                 onClick={() => {
                   if (!privacyConsent) {
-                    setConsentError(tr("privacy.consentRequired"));
+                    setShowConsentError(true);
                     return;
                   }
                   markPendingPrivacyConsent();

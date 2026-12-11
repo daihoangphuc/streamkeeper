@@ -31,6 +31,7 @@ export const enTerms: TermsLegalCopy = {
       paragraphs: [
         "By creating an account, signing in, or using any feature of StreamKeeper, you agree to be bound by these Terms of Service.",
         "StreamKeeper provides automated broadcast monitoring, recording, online streaming playback, and MP4 download tools for publicly accessible livestreams to support personal backups and creator archival workflows.",
+        "Territorial availability: StreamKeeper is operated from infrastructure in France (European Union) strictly for international users outside Vietnam. The service is not offered to, intended for, or available to users located in Vietnam; access from Vietnam is technically restricted, and using VPNs, proxies, or other methods to circumvent geographic restrictions is a violation of these Terms.",
       ],
     },
     accountSecurity: {

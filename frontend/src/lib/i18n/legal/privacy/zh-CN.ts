@@ -22,7 +22,7 @@ const zhCNPrivacy: PrivacyLegalCopy = {
       shortTitle: "适用范围与收集的信息",
       title: "适用范围与我们收集的信息",
       intro:
-        "本隐私政策适用于所有访问和使用 StreamKeeper 的访客与用户。我们仅收集为安全运行平台所严格必需的基本个人数据（绝不收集敏感个人数据或行为广告画像）：",
+        "本隐私政策适用于在越南境外访问 StreamKeeper 且符合条件的国际访客与用户。本服务不在越南提供，亦不会在知情的情况下收集位于越南境内用户的个人数据。我们仅收集为安全运行平台所严格必需的基本个人数据（绝不收集敏感个人数据或行为广告画像）：",
       bulletGoogle: "Google 账户资料：用于创建和识别您账户的电子邮箱地址、显示名称及头像。",
       bulletActivity:
         "工作区活动记录：与您账户关联的监控直播频道、录制偏好设置、采集历史及录制文件。",
@@ -57,7 +57,7 @@ const zhCNPrivacy: PrivacyLegalCopy = {
         "StreamKeeper 绝不会出于广告目的出售、出租或交易您的个人信息。数据仅通过运行服务所必需的基础设施进行传输：",
       bulletGoogle: "Google Identity Services：在您选择登录时验证您的 Google 账户身份。",
       bulletNetwork:
-        "全球云与网络安全基础设施：保护连接安全、加速跨区域视频分发，并可能在您所在国家/地区之外的远程云服务器上采用 TLS/AES-256-GCM 加密方式处理或存储数据。",
+        "欧盟及全球云安全基础设施：主要账户与应用服务器托管于法国（欧盟），并通过 Cloudflare 的全球边缘网络进行保护与分发，采用 TLS 和 AES-256-GCM 加密。",
       bulletPayment: "支付核验合作伙伴（仅在升级时）：仅接收确认升级所需的订单号和交易金额。",
     },
     retention: {

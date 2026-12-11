@@ -27,6 +27,8 @@ export interface BffEnv {
   BILLING_MODE?: string;
   /** Optional Cloudflare Workers KV binding for durable Edge session revocation & banlists. */
   SK_EDGE_STATE?: EdgeStateKvLike;
+  /** Shared HMAC secret (= VPS SECRET_KEY) for signing `X-SK-Session-Meta` to origin. */
+  MEDIA_SIGNING_SECRET?: string;
 }
 
 export type BffSessionMode = "api_key" | "google";
@@ -38,6 +40,8 @@ export type BffSessionPayload = {
   refreshToken?: string;
   email?: string;
   exp: number;
+  /** Immutable Unix-seconds timestamp of the original login (preserved across silent refreshes). */
+  createdAt?: number;
 };
 
 type PkceCookiePayload = {
@@ -70,6 +74,25 @@ export function resetBffRateLimits(): void {
 async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function signSessionMetaHeader(createdAt: number, secret: string): Promise<string> {
+  const ts = Math.max(1, Math.floor(createdAt));
+  const sig = await hmacSha256Hex(secret, `sk-sess-meta:${ts}`);
+  return `${ts}.${sig}`;
 }
 
 async function isKvKeyPresentCached(kv: EdgeStateKvLike, key: string): Promise<boolean> {
@@ -528,6 +551,7 @@ type JwtClaims = {
   iss?: string;
   aud?: string | string[];
   nonce?: string;
+  iat?: number;
 };
 
 function decodeJwtClaims(jwt?: string): JwtClaims | null {
@@ -549,10 +573,26 @@ function decodeJwtClaims(jwt?: string): JwtClaims | null {
           ? (parsed.aud as string | string[])
           : undefined,
       nonce: typeof parsed.nonce === "string" ? parsed.nonce : undefined,
+      iat: typeof parsed.iat === "number" && Number.isFinite(parsed.iat) ? parsed.iat : undefined,
     };
   } catch {
     return null;
   }
+}
+
+function resolveSessionCreatedAt(session: BffSessionPayload): number {
+  if (
+    typeof session.createdAt === "number" &&
+    Number.isFinite(session.createdAt) &&
+    session.createdAt > 0
+  ) {
+    return Math.floor(session.createdAt);
+  }
+  const tokenIat = decodeJwtClaims(session.idToken ?? session.token)?.iat;
+  if (typeof tokenIat === "number" && Number.isFinite(tokenIat) && tokenIat > 0) {
+    return Math.floor(tokenIat);
+  }
+  return Math.max(1, Math.floor(session.exp - 3600));
 }
 
 function decodeJwtEmail(jwt?: string): string | undefined {
@@ -600,6 +640,7 @@ type ReadSessionResult = {
   session: BffSessionPayload | null;
   setCookies: string[];
   blockedReason?: "revoked" | "banned";
+  rawCookie?: string;
 };
 
 async function readAndRefreshSession(
@@ -656,12 +697,12 @@ async function readAndRefreshSession(
         }),
       };
     }
-    return { session: parsed, setCookies: [] };
+    return { session: parsed, setCookies: [], rawCookie };
   }
 
   // Google OAuth session: attempt silent refresh when expiring within 120s.
   if (parsed.exp > now + 120) {
-    return { session: parsed, setCookies: [] };
+    return { session: parsed, setCookies: [], rawCookie };
   }
 
   if (parsed.mode === "google" && parsed.refreshToken && isGoogleBffConfigured(env)) {
@@ -700,6 +741,7 @@ async function readAndRefreshSession(
             refreshToken: tokenData.refresh_token || parsed.refreshToken,
             email: decodeJwtEmail(tokenData.id_token) ?? parsed.email,
             exp: now + expiresIn,
+            createdAt: resolveSessionCreatedAt(parsed),
           };
           const sealed = await sealJson(nextSession, secret);
           const setCookies = buildChunkedSetCookies(baseName, sealed, {
@@ -707,7 +749,7 @@ async function readAndRefreshSession(
             isHttps,
             existingCookies: cookies,
           });
-          return { session: nextSession, setCookies };
+          return { session: nextSession, setCookies, rawCookie };
         }
       }
     } catch {
@@ -725,13 +767,17 @@ async function readAndRefreshSession(
       }),
     };
   }
-  return { session: parsed, setCookies: [] };
+  return { session: parsed, setCookies: [], rawCookie };
 }
 
 export type BffProxyAuthResult = {
   errorResponse?: Response;
   headers: Headers;
   setCookies: string[];
+  hadBffSession?: boolean;
+  rawSessionCookie?: string;
+  sessionExp?: number;
+  googleRefreshToken?: string;
 };
 
 export async function prepareBffApiProxy(
@@ -740,10 +786,11 @@ export async function prepareBffApiProxy(
   env: BffEnv,
 ): Promise<BffProxyAuthResult> {
   const headers = new Headers(request.headers);
-  // Strip internal queue-relay headers so external clients can never spoof trusted relay auth.
+  // Strip internal relay and session-meta headers so external clients can never spoof trusted Edge auth.
   headers.delete("x-sk-queue-relay");
   headers.delete("x-sk-queue-relay-secret");
   headers.delete("x-sk-queue-trace-id");
+  headers.delete("x-sk-session-meta");
   const cleanedCookies = stripBffCookiesFromHeader(request.headers.get("cookie"));
   if (cleanedCookies) headers.set("cookie", cleanedCookies);
   else headers.delete("cookie");
@@ -761,7 +808,11 @@ export async function prepareBffApiProxy(
     return { headers, setCookies: [] };
   }
 
-  const { session, setCookies, blockedReason } = await readAndRefreshSession(request, url, env);
+  const { session, setCookies, blockedReason, rawCookie } = await readAndRefreshSession(
+    request,
+    url,
+    env,
+  );
   if (blockedReason === "banned") {
     return {
       errorResponse: jsonResponse(403, { detail: "Account suspended" }, undefined, setCookies),
@@ -771,7 +822,12 @@ export async function prepareBffApiProxy(
   }
   if (blockedReason === "revoked") {
     return {
-      errorResponse: jsonResponse(401, { detail: "Session revoked" }, undefined, setCookies),
+      errorResponse: jsonResponse(
+        401,
+        { detail: "Session revoked" },
+        { "X-SK-Clear-Session": "1" },
+        setCookies,
+      ),
       headers,
       setCookies,
     };
@@ -785,9 +841,96 @@ export async function prepareBffApiProxy(
       }
     }
     headers.set("Authorization", `Bearer ${session.token}`);
+    const signingSecret = env.MEDIA_SIGNING_SECRET?.trim();
+    if (signingSecret) {
+      const createdAt = resolveSessionCreatedAt(session);
+      headers.set("X-SK-Session-Meta", await signSessionMetaHeader(createdAt, signingSecret));
+    }
+    return {
+      headers,
+      setCookies,
+      hadBffSession: true,
+      rawSessionCookie: rawCookie,
+      sessionExp: session.exp,
+      googleRefreshToken: session.mode === "google" ? session.refreshToken : undefined,
+    };
   }
 
   return { headers, setCookies };
+}
+
+function buildClearAuthCookies(isHttps: boolean, existingCookies: Map<string, string>): string[] {
+  return [
+    ...buildChunkedSetCookies(sessionCookieName(isHttps), "", {
+      maxAge: 0,
+      isHttps,
+      existingCookies,
+    }),
+    ...buildChunkedSetCookies(pkceCookieName(isHttps), "", {
+      maxAge: 0,
+      isHttps,
+      existingCookies,
+    }),
+  ];
+}
+
+async function revokeEdgeSessionState(
+  env: BffEnv,
+  rawSessionCookie?: string,
+  sessionExp?: number,
+  googleRefreshToken?: string,
+  ctx?: { waitUntil(promise: Promise<unknown>): void },
+): Promise<void> {
+  if (rawSessionCookie && env.SK_EDGE_STATE) {
+    const sessKey = `revoked:sess:${await sha256Hex(rawSessionCookie)}`;
+    const remainingSec = sessionExp ? Math.floor(sessionExp - nowSec()) : 3600;
+    const ttl = Math.min(API_KEY_SESSION_TTL_SEC, Math.max(60, remainingSec || 3600));
+    try {
+      await env.SK_EDGE_STATE.put(sessKey, "1", { expirationTtl: ttl });
+      edgeRevocationCache.set(sessKey, {
+        blocked: true,
+        expiresAt: Date.now() + REVOCATION_CACHE_TTL_MS,
+      });
+    } catch {
+      /* best-effort Edge revocation */
+    }
+  }
+
+  if (googleRefreshToken) {
+    const revokeTask = fetch("https://oauth2.googleapis.com/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: googleRefreshToken }).toString(),
+      redirect: "manual",
+      signal: timeoutSignal(10_000),
+    }).catch(() => {
+      /* best-effort upstream token revocation */
+    });
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(revokeTask);
+    } else {
+      await revokeTask;
+    }
+  }
+}
+
+export async function clearBffSessionOnUpstreamReject(
+  request: Request,
+  url: URL,
+  env: BffEnv,
+  proxyAuth: BffProxyAuthResult,
+  ctx?: { waitUntil(promise: Promise<unknown>): void },
+): Promise<string[]> {
+  const isHttps = url.protocol === "https:";
+  const existingCookies = parseCookies(request.headers.get("cookie"));
+  await revokeEdgeSessionState(
+    env,
+    proxyAuth.rawSessionCookie,
+    proxyAuth.sessionExp,
+    proxyAuth.googleRefreshToken,
+    ctx,
+  );
+  return buildClearAuthCookies(isHttps, existingCookies);
 }
 
 function getBillingMode(
@@ -831,7 +974,13 @@ async function handleGetSession(request: Request, url: URL, env: BffEnv, origin:
   );
 }
 
-async function handleLoginWithKey(request: Request, url: URL, env: BffEnv, origin: URL | null) {
+async function handleLoginWithKey(
+  request: Request,
+  url: URL,
+  env: BffEnv,
+  origin: URL | null,
+  originGeoBypassToken?: string | null,
+) {
   if (!isBffConfigured(env) || !origin) {
     return jsonResponse(503, { detail: "Edge BFF is not configured" });
   }
@@ -875,6 +1024,9 @@ async function handleLoginWithKey(request: Request, url: URL, env: BffEnv, origi
     upstreamHeaders["X-Real-IP"] = cfIp;
     upstreamHeaders["X-Forwarded-For"] = cfIp;
   }
+  if (originGeoBypassToken) {
+    upstreamHeaders["X-SK-Geo-Bypass"] = originGeoBypassToken;
+  }
 
   let upstream: Response;
   try {
@@ -914,12 +1066,14 @@ async function handleLoginWithKey(request: Request, url: URL, env: BffEnv, origi
 
   const isHttps = url.protocol === "https:";
   const existingCookies = parseCookies(request.headers.get("cookie"));
+  const issuedAt = nowSec();
   const sealed = await sealJson(
     {
       mode: "api_key",
       token: apiKey,
       email,
-      exp: nowSec() + API_KEY_SESSION_TTL_SEC,
+      exp: issuedAt + API_KEY_SESSION_TTL_SEC,
+      createdAt: issuedAt,
     } satisfies BffSessionPayload,
     env.BFF_COOKIE_SECRET!.trim(),
   );
@@ -1087,13 +1241,15 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
     typeof tokenData.expires_in === "number" && tokenData.expires_in > 0
       ? tokenData.expires_in
       : 3600;
+  const issuedAt = nowSec();
   const session: BffSessionPayload = {
     mode: "google",
     token: tokenData.id_token,
     idToken: tokenData.id_token,
     refreshToken: tokenData.refresh_token,
     email: claims.email,
-    exp: nowSec() + expiresIn,
+    exp: issuedAt + expiresIn,
+    createdAt: issuedAt,
   };
   const sealedSession = await sealJson(session, env.BFF_COOKIE_SECRET!.trim());
   const sessionCookies = buildChunkedSetCookies(sessionCookieName(isHttps), sealedSession, {
@@ -1111,57 +1267,25 @@ async function handleLogout(request: Request, url: URL, env: BffEnv) {
 
   const isHttps = url.protocol === "https:";
   const existingCookies = parseCookies(request.headers.get("cookie"));
+  let rawSessionCookie: string | undefined;
+  let sessionExp: number | undefined;
   let googleRefreshToken: string | undefined;
   if (isBffConfigured(env)) {
     const rawSession = readChunkedCookie(existingCookies, sessionCookieName(isHttps));
     if (rawSession) {
       const parsed = await unsealJson<BffSessionPayload>(rawSession, env.BFF_COOKIE_SECRET!.trim());
-      if (parsed?.mode === "google" && parsed.refreshToken) {
-        googleRefreshToken = parsed.refreshToken;
-      }
-      if (parsed && env.SK_EDGE_STATE) {
-        const sessKey = `revoked:sess:${await sha256Hex(rawSession)}`;
-        const remainingSec = Math.floor(parsed.exp - nowSec());
-        const ttl = Math.min(API_KEY_SESSION_TTL_SEC, Math.max(60, remainingSec || 3600));
-        try {
-          await env.SK_EDGE_STATE.put(sessKey, "1", { expirationTtl: ttl });
-          edgeRevocationCache.set(sessKey, {
-            blocked: true,
-            expiresAt: Date.now() + REVOCATION_CACHE_TTL_MS,
-          });
-        } catch {
-          /* best-effort Edge revocation */
+      if (parsed) {
+        rawSessionCookie = rawSession;
+        sessionExp = parsed.exp;
+        if (parsed.mode === "google" && parsed.refreshToken) {
+          googleRefreshToken = parsed.refreshToken;
         }
       }
     }
   }
 
-  if (googleRefreshToken) {
-    try {
-      await fetch("https://oauth2.googleapis.com/revoke", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ token: googleRefreshToken }).toString(),
-        redirect: "manual",
-        signal: timeoutSignal(10_000),
-      });
-    } catch {
-      /* best-effort upstream token revocation */
-    }
-  }
-
-  const clearCookies = [
-    ...buildChunkedSetCookies(sessionCookieName(isHttps), "", {
-      maxAge: 0,
-      isHttps,
-      existingCookies,
-    }),
-    ...buildChunkedSetCookies(pkceCookieName(isHttps), "", {
-      maxAge: 0,
-      isHttps,
-      existingCookies,
-    }),
-  ];
+  await revokeEdgeSessionState(env, rawSessionCookie, sessionExp, googleRefreshToken);
+  const clearCookies = buildClearAuthCookies(isHttps, existingCookies);
 
   return jsonResponse(
     200,
@@ -1175,6 +1299,7 @@ export async function handleBffRequest(
   request: Request,
   env: BffEnv,
   origin: URL | null,
+  originGeoBypassToken?: string | null,
 ): Promise<Response> {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
@@ -1185,7 +1310,7 @@ export async function handleBffRequest(
   if (url.pathname === "/bff/login/key" && method === "POST") {
     const limited = checkEdgeAuthRateLimit(request, "bff_login_key", 15);
     if (limited) return limited;
-    return handleLoginWithKey(request, url, env, origin);
+    return handleLoginWithKey(request, url, env, origin, originGeoBypassToken);
   }
   if (url.pathname === "/bff/login/google" && method === "GET") {
     const limited = checkEdgeAuthRateLimit(request, "bff_oauth", 30);

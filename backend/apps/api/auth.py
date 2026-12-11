@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 import threading
 import time
@@ -54,18 +55,61 @@ _API_KEY_SNAPSHOT_FIELDS = (
 )
 
 
-def invalidate_api_key_cache(user_id: UUID | str | None = None) -> None:
-    """Drop cached user snapshots (API-key & OIDC JWT), optionally only for one user."""
+def invalidate_api_key_cache(
+    user_id: UUID | str | None = None,
+    *,
+    auth_subject: str | None = None,
+    email: str | None = None,
+) -> None:
+    """Drop cached user snapshots (API-key & OIDC JWT), optionally scoped to one user."""
     target = str(user_id) if user_id is not None else None
+    norm_sub = auth_subject.strip() if isinstance(auth_subject, str) and auth_subject.strip() else None
+    norm_email = email.strip().lower() if isinstance(email, str) and email.strip() else None
     with _API_KEY_CACHE_LOCK:
-        if target is None:
+        if target is None and norm_sub is None and norm_email is None:
             _API_KEY_CACHE.clear()
             _OIDC_TOKEN_CACHE.clear()
             return
         for cache in (_API_KEY_CACHE, _OIDC_TOKEN_CACHE):
-            stale = [key for key, item in cache.items() if str(item[-1].get("id")) == target]
+            stale = []
+            for key, item in cache.items():
+                snap = item[-1]
+                if (
+                    (target is not None and str(snap.get("id")) == target)
+                    or (norm_sub is not None and snap.get("auth_subject") == norm_sub)
+                    or (
+                        norm_email is not None
+                        and str(snap.get("email") or "").strip().lower() == norm_email
+                    )
+                ):
+                    stale.append(key)
             for key in stale:
                 cache.pop(key, None)
+
+
+def verify_session_meta_header(raw_header: str | None, secret: str) -> int | None:
+    """Verify HMAC-signed `X-SK-Session-Meta: <created_at>.<hex_sig>` from Cloudflare Worker."""
+    if not raw_header or not secret:
+        return None
+    raw = raw_header.strip()
+    dot = raw.find(".")
+    if dot <= 0:
+        return None
+    ts_str = raw[:dot]
+    sig = raw[dot + 1 :].lower()
+    if not ts_str.isdigit() or len(sig) != 64:
+        return None
+    created_at = int(ts_str)
+    if created_at <= 0:
+        return None
+    expected = hmac.new(
+        secret.encode("utf-8"),
+        f"sk-sess-meta:{created_at}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return created_at
 
 
 def _prune_cache_locked(cache: dict, cutoff: float) -> None:
@@ -143,6 +187,7 @@ async def authenticate_credential(
     session: AsyncSession,
     raw: str,
     hint_email: str | None = None,
+    session_created_at: int | None = None,
 ) -> tuple[User, str]:
     """Authenticate credential (either Google OIDC ID token or API key).
     Returns (user, auth_type).
@@ -165,6 +210,7 @@ async def authenticate_credential(
                     session,
                     payload,
                     hint_email=hint_email,
+                    session_created_at=session_created_at,
                 )
                 if oidc_hash is not None:
                     _oidc_cache_put(oidc_hash, user, "google_oidc", payload.get("exp"))
@@ -184,7 +230,11 @@ async def authenticate_credential(
     result = await session.execute(select(User).where(User.api_key_hash == key_hash))
     user = result.scalar_one_or_none()
     if user is None:
-        raise HTTPException(status_code=401, detail="Unauthorized: Invalid API key")
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized: Invalid API key",
+            headers={"X-SK-Clear-Session": "1"},
+        )
 
     _api_key_cache_put(key_hash, user)
     # Return a snapshot too, so cached and uncached calls have identical semantics
@@ -214,13 +264,10 @@ def is_admin_user(user: User) -> bool:
 
 def ensure_not_suspended(user: User, lang: str = "en") -> User:
     """Reject actions for suspended accounts while never locking out ADMIN_EMAILS owners."""
+    _ = lang
     if bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user):
         reason = (getattr(user, "suspended_reason", None) or "").strip()
-        base_msg = (
-            "Tài khoản của bạn đã bị tạm ngưng do vi phạm điều khoản sử dụng."
-            if lang == "vi"
-            else "Your account has been suspended due to a policy violation."
-        )
+        base_msg = "Your account has been suspended due to a policy violation."
         detail = f"{base_msg} ({reason})" if reason else base_msg
         raise HTTPException(status_code=403, detail=detail)
     return user
@@ -250,8 +297,14 @@ async def get_current_user_allow_suspended(
         raise HTTPException(status_code=401, detail=t("error.unauthorized", lang))
 
     raw = parts[1].strip()
+    session_created_at = verify_session_meta_header(
+        request.headers.get("x-sk-session-meta"),
+        get_settings().secret_key,
+    )
     try:
-        user, auth_type = await authenticate_credential(session, raw)
+        user, auth_type = await authenticate_credential(
+            session, raw, session_created_at=session_created_at
+        )
         request.state.auth_type = auth_type
         return user
     except HTTPException:

@@ -6,7 +6,8 @@
     "eslint.config.js",
     "worker.ts",
     "worker-bff.ts",
-    "worker-billing-queue.ts"
+    "worker-billing-queue.ts",
+    "worker-geo.ts"
   ],
   "compilerOptions": {
     "target": "ES2022",

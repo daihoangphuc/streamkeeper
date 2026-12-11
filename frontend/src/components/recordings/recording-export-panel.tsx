@@ -2,13 +2,12 @@ import { Download } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { ExportJobOut } from "@/lib/api-types";
-import { type I18nKey, type TranslationParams, useLang, useT } from "@/lib/i18n";
+import { type I18nKey, type TranslationParams, useT } from "@/lib/i18n";
 
-/** Nhan cho tung pha cua job export. */
+/** Label for each export job phase. */
 function exportPhaseLabel(
   job: ExportJobOut,
   tr: (key: I18nKey, params?: TranslationParams) => string,
-  vi: boolean,
   isAdmin: boolean,
 ): string {
   if (job.state === "failed") {
@@ -33,17 +32,9 @@ function exportPhaseLabel(
   }
   if (job.phase === "remuxing") {
     if (job.job_id.startsWith("local-")) {
-      return isAdmin
-        ? vi
-          ? "Đang ghép MP4 trên trình duyệt"
-          : "Remuxing MP4 in browser"
-        : tr("export.phaseFinalizing");
+      return isAdmin ? "Remuxing MP4 in browser" : tr("export.phaseFinalizing");
     }
-    return isAdmin
-      ? vi
-        ? "Đang ghép MP4 (ffmpeg)"
-        : "Remuxing MP4 (ffmpeg)"
-      : tr("export.phaseFinalizing");
+    return isAdmin ? "Remuxing MP4 (ffmpeg)" : tr("export.phaseFinalizing");
   }
   const queue = job.queue_position ?? 0;
   if (queue > 0) {
@@ -66,7 +57,6 @@ export function ExportJobPanel({
   onDownloadAgain: () => void;
 }) {
   const tr = useT();
-  const vi = useLang() === "vi";
   const failed = job.state === "failed";
   const cancelled = failed && job.error === "cancelled";
   const running = job.state === "queued" || job.state === "running";
@@ -122,10 +112,10 @@ export function ExportJobPanel({
         </div>
       ) : null}
       <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-        {exportPhaseLabel(job, tr, vi, isAdmin)}
+        {exportPhaseLabel(job, tr, isAdmin)}
         {isAdmin && failed && job.error && job.error !== "cancelled" ? ` · ${job.error}` : ""}
         {isAdmin && job.state === "done" && durationMs !== null
-          ? ` · ${vi ? "xong trong" : "completed in"} ${(durationMs / 1000).toFixed(1)}s`
+          ? ` · completed in ${(durationMs / 1000).toFixed(1)}s`
           : ""}
       </div>
     </div>

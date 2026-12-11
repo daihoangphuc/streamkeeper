@@ -23,7 +23,7 @@ def test_lazy_locale_loaders_clear_rejected_promises():
     i18n = I18N.read_text(encoding="utf-8")
     core_index = (ROOT / "frontend/src/lib/i18n/core/index.ts").read_text(encoding="utf-8")
     assert "CORE_LOADERS" in i18n
-    assert 'import("./vi")' in core_index.replace("'", '"')
+    assert 'import("./ja")' in core_index.replace("'", '"')
     assert ".catch(" in i18n  # no unhandled rejection
     assert "coreLoads.delete(lang)" in i18n  # rejected core promise is discarded -> retry possible
     assert "bundleLoads.delete(key)" in i18n  # rejected page bundle promise is discarded -> retry possible

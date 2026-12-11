@@ -22,7 +22,7 @@ const msPrivacy: PrivacyLegalCopy = {
       shortTitle: "Skop & Data Dikumpul",
       title: "Skop & Maklumat yang Kami Kumpul",
       intro:
-        "Dasar Privasi ini terpakai kepada semua pelawat dan pengguna yang mengakses StreamKeeper. Kami hanya mengumpul data peribadi asas yang benar-benar diperlukan untuk mengendalikan platform ini dengan selamat (tidak pernah mengumpul data peribadi sensitif atau profil pengiklanan tingkah laku):",
+        "Dasar Privasi ini terpakai kepada pelawat dan pengguna antarabangsa berkelayakan yang mengakses StreamKeeper dari luar Vietnam. Perkhidmatan ini tidak ditawarkan di Vietnam dan tidak mengumpul data peribadi secara sedar daripada pengguna yang berada di Vietnam. Kami hanya mengumpul data peribadi asas yang benar-benar diperlukan untuk mengendalikan platform ini dengan selamat (tidak pernah mengumpul data peribadi sensitif atau profil pengiklanan tingkah laku):",
       bulletGoogle:
         "Profil akaun Google: alamat e-mel, nama paparan dan gambar profil yang digunakan untuk mencipta dan mengenal pasti akaun anda.",
       bulletActivity:
@@ -66,7 +66,7 @@ const msPrivacy: PrivacyLegalCopy = {
       bulletGoogle:
         "Google Identity Services: mengesahkan akaun Google anda apabila anda memilih untuk log masuk.",
       bulletNetwork:
-        "Infrastruktur awan & keselamatan rangkaian global: melindungi sambungan, mempercepatkan penghantaran video merentasi rantau, serta mungkin memproses atau menyimpan data pada pelayan awan jauh di luar negara anda dengan penyulitan TLS/AES-256-GCM.",
+        "Infrastruktur keselamatan awan EU & global: pelayan utama akaun dan aplikasi dihoskan di Perancis (Kesatuan Eropah), dilindungi dan dihantar melalui rangkaian pinggir global Cloudflare dengan penyulitan TLS dan AES-256-GCM.",
       bulletPayment:
         "Rakan pengesahan pembayaran (semasa menaik taraf): hanya menerima kod pesanan dan amaun yang diperlukan untuk mengesahkan naik taraf.",
     },

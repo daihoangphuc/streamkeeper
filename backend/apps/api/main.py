@@ -8,7 +8,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from apps.api.middleware import ContextMiddleware, NodeUploadLimitMiddleware, RateLimitMiddleware
+from apps.api.middleware import (
+    ContextMiddleware,
+    GeoBlockMiddleware,
+    NodeUploadLimitMiddleware,
+    RateLimitMiddleware,
+)
 from apps.api.routers import (
     audit,
     billing,
@@ -121,7 +126,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="StreamKeeper API",
     version="1.0.0",
-    description="Multi-platform live-stream auto-recorder (TikTok-first). EN/VI.",
+    description="Multi-platform live-stream auto-recorder (TikTok-first). International 11-language API.",
     # Keep default JSONResponse so FastAPI uses Rust pydantic-core direct JSON-bytes
     # serialization on typed routes (faster than deprecated ORJSONResponse + jsonable_encoder).
     docs_url=None if is_prod else "/docs",
@@ -130,6 +135,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(RateLimitMiddleware)
+app.add_middleware(GeoBlockMiddleware)
 app.add_middleware(ContextMiddleware)
 app.add_middleware(NodeUploadLimitMiddleware)
 _trusted_hosts = [host.strip() for host in settings.trusted_hosts.split(",") if host.strip()]

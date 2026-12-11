@@ -1,7 +1,7 @@
 /**
- * Zero-dependency 12-language i18n engine for StreamKeeper.
+ * Zero-dependency 11-language i18n engine for StreamKeeper.
  * - EN core is bundled as the canonical fallback dictionary for all locales.
- * - The other 11 core dictionaries and long-form page bundles (landing, pricing,
+ * - The other 10 core dictionaries and long-form page bundles (landing, pricing,
  *   privacy, terms) are lazy-loaded per locale chunk on demand.
  * - First-time visitors auto-detect from navigator.languages (fallback EN), while
  *   explicit selections persist in localStorage["streamkeeper.lang"] across tabs.
@@ -298,5 +298,5 @@ export function useT(): (key: I18nKey, params?: TranslationParams) => string {
   );
 }
 
-// Wire Layer-0 api-error.ts to localize API error fallbacks into all 12 languages.
+// Wire Layer-0 api-error.ts to localize API error fallbacks into all 11 languages.
 registerApiErrorTranslator((key, params) => translate(key, getLang(), params));

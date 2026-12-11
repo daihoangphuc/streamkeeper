@@ -21,7 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError, describeApiError } from "@/lib/api-error";
 import { fmtDate } from "@/lib/format";
-import { interpolate, useLang, useLocaleBundle } from "@/lib/i18n";
+import { interpolate, useLocaleBundle } from "@/lib/i18n";
 import { enPricing, PRICING_LOADERS, type PricingCopy } from "@/lib/i18n/pricing/index";
 import { qk } from "@/lib/queries";
 import {
@@ -142,17 +142,15 @@ const FALLBACK_PRICES_USD_CENTS: Record<BillingPlanId, Record<BillingCycle, numb
 function formatUsdCents(cents: number): string {
   if (cents <= 0) return "$0";
   const dollars = cents / 100;
-  return Number.isInteger(dollars) ? `$${dollars}` : `$${dollars.toFixed(2)}`;
-}
-
-function formatVndLegacy(amount: number): string {
-  if (amount <= 0) return "0đ";
-  return `${new Intl.NumberFormat("vi-VN").format(amount)}đ`;
+  return Number.isInteger(dollars)
+    ? `$${dollars.toLocaleString("en-US")}`
+    : `$${dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function formatOrderAmount(order: PaymentOrderDto): string {
-  if ((order.currency || "").toUpperCase() === "VND") {
-    return formatVndLegacy(order.amount_vnd);
+  const currency = (order.currency || "USD").toUpperCase();
+  if (currency !== "USD") {
+    return `${new Intl.NumberFormat("en-US").format(order.amount_vnd)} ${currency}`;
   }
   return formatUsdCents(order.amount_cents || order.amount_vnd);
 }
@@ -165,8 +163,6 @@ function getMonthlyEquivalentCents(cents: number, cycle: BillingCycle): number {
 }
 
 function PricingPage() {
-  const lang = useLang();
-  const vi = lang === "vi";
   const copy = useLocaleBundle("pricing", PRICING_LOADERS, enPricing);
   const navigate = useNavigate();
   const routeNavigate = Route.useNavigate();
@@ -409,18 +405,12 @@ function PricingPage() {
               <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-warn" aria-hidden="true" />
               <div className="space-y-0.5">
                 <div className="text-sm font-semibold text-foreground">
-                  {vi
-                    ? "Chế độ xem trước Admin — Tính năng thanh toán đang ẩn với người dùng"
-                    : "Admin Preview — Pricing & checkout are hidden from regular users"}
+                  Admin Preview — Pricing & checkout are hidden from regular users
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {billingMode === "beta"
-                    ? vi
-                      ? "Hệ thống đang chạy BILLING_MODE=beta: chỉ email trong BILLING_BETA_EMAILS thấy trang này. Khách và người dùng thường sẽ tự động chuyển hướng."
-                      : "Running in BILLING_MODE=beta: only allowlisted BILLING_BETA_EMAILS see this page. Guests and regular users are redirected automatically."
-                    : vi
-                      ? "Hệ thống đang chạy BILLING_MODE=hidden: khách và người dùng thường không thấy nút Bảng giá và sẽ tự động chuyển hướng nếu vào trực tiếp URL này."
-                      : "Running in BILLING_MODE=hidden: guests and regular users do not see Pricing links and are automatically redirected if they visit this URL directly."}
+                    ? "Running in BILLING_MODE=beta: only allowlisted BILLING_BETA_EMAILS see this page. Guests and regular users are redirected automatically."
+                    : "Running in BILLING_MODE=hidden: guests and regular users do not see Pricing links and are automatically redirected if they visit this URL directly."}
                 </p>
               </div>
             </div>
@@ -431,7 +421,7 @@ function PricingPage() {
               onClick={() => void navigate({ to: "/dashboard" })}
               className="shrink-0"
             >
-              {vi ? "Về bảng điều khiển" : "Back to Console"}
+              Back to Console
             </Button>
           </section>
         ) : null}
@@ -835,9 +825,7 @@ function PricingPage() {
               className="rounded-lg border border-warn/35 bg-warn/10 px-4 py-3 text-xs text-warn"
             >
               {isAdminAccount
-                ? vi
-                  ? "Cổng thanh toán Polar.sh đang chờ quản trị viên hoàn tất cấu hình mã sản phẩm (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."
-                  : "Polar.sh checkout is awaiting administrator product configuration (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."
+                ? "Polar.sh checkout is awaiting administrator product configuration (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."
                 : copy.checkoutUnavailableUser}
             </div>
           ) : null}

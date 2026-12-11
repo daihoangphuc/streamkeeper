@@ -1,4 +1,6 @@
-"""i18n / 12-language switching (no network, no DB)."""
+"""i18n / 11-language switching (no network, no DB)."""
+from pathlib import Path
+
 from packages.core.i18n import SUPPORTED, _load, normalize_lang, t
 
 EXPECTED_SUPPORTED = {
@@ -7,7 +9,6 @@ EXPECTED_SUPPORTED = {
     "en",
     "ja",
     "tr",
-    "vi",
     "pt",
     "ko",
     "ru",
@@ -19,22 +20,26 @@ EXPECTED_SUPPORTED = {
 
 def test_supported_languages():
     assert set(SUPPORTED) == EXPECTED_SUPPORTED
+    assert "vi" not in SUPPORTED
+    locales_dir = Path(__file__).resolve().parents[1] / "locales"
+    assert not (locales_dir / "vi.json").exists()
 
 
 def test_normalize_from_accept_language_and_query():
-    assert normalize_lang("vi-VN,vi;q=0.9,en;q=0.8") == "vi"
+    assert normalize_lang("vi-VN,vi;q=0.9,en;q=0.8") == "en"
     assert normalize_lang("en-US,en;q=0.9") == "en"
-    assert normalize_lang("vi") == "vi"
+    assert normalize_lang("vi") == "en"
     assert normalize_lang("zh-TW,zh;q=0.9,en;q=0.8") == "zh-TW"
-    assert normalize_lang("zh-HK,zh;q=0.9") == "zh-TW"
+    assert normalize_lang("zh-HK,zh;q=0.9,en;q=0.8") == "zh-TW"
     assert normalize_lang("zh-Hant") == "zh-TW"
-    assert normalize_lang("zh-CN,zh;q=0.9") == "zh-CN"
+    assert normalize_lang("zh-CN,zh;q=0.9,en;q=0.8") == "zh-CN"
     assert normalize_lang("zh") == "zh-CN"
     assert normalize_lang("ms-MY,ms;q=0.9") == "ms"
     assert normalize_lang("ja-JP,ja;q=0.9") == "ja"
     assert normalize_lang("ar-SA,ar;q=0.9") == "ar"
     assert normalize_lang("pt-BR,pt;q=0.9") == "pt"
-    assert normalize_lang(None, default="vi") == "vi"
+    assert normalize_lang(None, default="vi") == "en"
+    assert normalize_lang(None, default="ja") == "ja"
     assert normalize_lang("fr") == "en"  # unsupported -> default
     assert normalize_lang("my") == "en"  # Burmese ISO tag != Malay (ms)
 
@@ -47,7 +52,7 @@ def test_translations_exist_and_differ():
         assert set(data.keys()) == en_keys, f"locale {lang} keys mismatch"
         for key in en_keys:
             assert isinstance(data[key], str) and data[key].strip(), f"{lang}:{key} empty"
-    assert t("error.target_not_found", "en") != t("error.target_not_found", "vi")
+    assert t("error.target_not_found", "en") != t("error.target_not_found", "ja")
     assert t("error.target_not_found", "zh-CN") != t("error.target_not_found", "zh-TW")
 
 

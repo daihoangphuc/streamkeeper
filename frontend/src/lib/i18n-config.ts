@@ -1,5 +1,5 @@
 /**
- * Canonical 12-language configuration for StreamKeeper (Layer 0 — zero runtime deps).
+ * Canonical 11-language configuration for StreamKeeper (Layer 0 — zero runtime deps).
  * Order matches the language switcher dropdown design.
  */
 
@@ -9,7 +9,6 @@ export const SUPPORTED_LANGS = [
   "en",
   "ja",
   "tr",
-  "vi",
   "pt",
   "ko",
   "ru",
@@ -78,14 +77,6 @@ export const LANG_OPTIONS: readonly LangMeta[] = [
     dir: "ltr",
   },
   {
-    code: "vi",
-    badge: "VI",
-    nativeName: "Tiếng Việt",
-    intlLocale: "vi-VN",
-    turnstileLang: "vi",
-    dir: "ltr",
-  },
-  {
     code: "pt",
     badge: "PT",
     nativeName: "Português",
@@ -147,7 +138,7 @@ const ZH_TRADITIONAL_TAGS = new Set(["tw", "zh-tw", "zh-hk", "zh-mo", "zh-hant"]
 
 /**
  * Normalize a BCP-47 language tag (from navigator.languages or Accept-Language)
- * into one of the 12 supported Lang codes, or null if unsupported.
+ * into one of the 11 supported Lang codes, or null if unsupported.
  *
  * Intentionally does NOT map "my" (ISO 639-1 for Burmese) to Malay ("ms").
  */
@@ -169,7 +160,8 @@ export function normalizeLangTag(raw: string | null | undefined): Lang | null {
 
 /**
  * Normalize a value persisted in localStorage["streamkeeper.lang"].
- * Supports legacy "vi"/"en" plus canonical codes and badge shorthands ("zh", "tw").
+ * Supports canonical codes and badge shorthands ("zh", "tw"); unsupported legacy
+ * values fall back cleanly to DEFAULT_LANG ("en").
  */
 export function normalizeStoredLang(raw: string | null | undefined): Lang | null {
   if (!raw) return null;

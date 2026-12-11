@@ -722,6 +722,7 @@ async def seek_hint(
 
 def _ensure_export_allowed(user: User, lang: str) -> None:
     """Enforce plan & trial gating for MP4 export and direct download."""
+    _ = lang
     settings = get_settings()
     entitlements = resolve_user_entitlements(user, settings)
     if not entitlements.can_export_mp4:
@@ -729,28 +730,17 @@ def _ensure_export_allowed(user: User, lang: str) -> None:
         if not billing_enabled:
             if entitlements.is_plan_expired:
                 detail = (
-                    "Thời gian trải nghiệm miễn phí 7 ngày đã hết hạn — tính năng xuất/tải MP4 đã tạm dừng. Bạn vẫn có thể xem lại bản ghi trực tuyến."
-                    if lang == "vi"
-                    else "Your 7-day free trial has expired — MP4 export and download are paused. Existing recordings remain viewable online."
+                    "Your 7-day free trial has expired — MP4 export and download are paused. "
+                    "Existing recordings remain viewable online."
                 )
             else:
-                detail = (
-                    "Tính năng Xuất/Tải MP4 hiện đang tạm khóa cho tài khoản của bạn."
-                    if lang == "vi"
-                    else "MP4 export and download are currently disabled for this account."
-                )
+                detail = "MP4 export and download are currently disabled for this account."
         elif entitlements.is_plan_expired:
             detail = (
-                "Gói của bạn đã hết hạn. Vui lòng nâng cấp lên Pro hoặc Studio để xuất và tải file MP4."
-                if lang == "vi"
-                else "Your plan has expired. Upgrade to Pro or Studio to export and download MP4 files."
+                "Your plan has expired. Upgrade to Pro or Studio to export and download MP4 files."
             )
         else:
-            detail = (
-                "Tính năng Xuất/Tải MP4 chỉ dành cho gói Pro trở lên."
-                if lang == "vi"
-                else "MP4 export requires a Pro plan or higher."
-            )
+            detail = "MP4 export requires a Pro plan or higher."
         raise HTTPException(status_code=403, detail=detail)
 
 

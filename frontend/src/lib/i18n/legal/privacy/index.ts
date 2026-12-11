@@ -10,7 +10,6 @@ export const PRIVACY_LOADERS: Partial<Record<Lang, () => Promise<{ default: Priv
     "zh-TW": () => import("./zh-TW"),
     ja: () => import("./ja"),
     tr: () => import("./tr"),
-    vi: () => import("./vi"),
     pt: () => import("./pt"),
     ko: () => import("./ko"),
     ru: () => import("./ru"),

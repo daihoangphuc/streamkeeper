@@ -91,7 +91,7 @@ export function SystemLogsView({
           </span>
           <div>
             <div className="data-label">SSE · API process</div>
-            <h2 className="text-sm font-semibold">Log realtime / Live application logs</h2>
+            <h2 className="text-sm font-semibold">Live Application Logs</h2>
           </div>
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
@@ -104,7 +104,7 @@ export function SystemLogsView({
           </Badge>
           <select
             aria-label="Log level"
-            title="DEBUG chỉ xuất hiện nếu server chạy với LOG_LEVEL=DEBUG (mặc định INFO)"
+            title="DEBUG entries appear only when the server runs with LOG_LEVEL=DEBUG (default INFO)"
             value={level}
             onChange={(e) => onLevelChange(e.target.value)}
             className="h-10 rounded-md border border-border bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9"
@@ -122,8 +122,8 @@ export function SystemLogsView({
             spellCheck={false}
             value={queryInput}
             onChange={(e) => onQueryInputChange(e.target.value)}
-            placeholder="Tìm trong log…"
-            aria-label="Tìm trong log"
+            placeholder="Search logs…"
+            aria-label="Search logs"
             className="h-10 min-w-0 flex-1 text-xs sm:h-9 sm:w-44 sm:flex-none"
           />
           <Button type="button" variant="outline" size="sm" onClick={onTogglePaused}>
@@ -149,8 +149,8 @@ export function SystemLogsView({
             onChange={(e) => onAutoScrollChange(e.target.checked)}
             className="accent-primary"
           />
-          Tự cuộn xuống cuối / Auto-scroll
-          <span className="ml-auto font-mono tabular-nums">{visible.length} dòng</span>
+          Auto-scroll
+          <span className="ml-auto font-mono tabular-nums">{visible.length} lines</span>
         </label>
 
         {error ? (
@@ -169,7 +169,7 @@ export function SystemLogsView({
         >
           {visible.length === 0 ? (
             <div className="py-10 text-center text-muted-foreground">
-              Chưa có log. Chọn level thấp hơn hoặc đợi sự kiện…
+              No logs yet. Select a lower level or wait for events…
             </div>
           ) : null}
           {visible.map((ev) => (
@@ -177,7 +177,7 @@ export function SystemLogsView({
           ))}
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
-          Log của tiến trình API (structlog, đã ẩn token). Log của worker xem bằng{" "}
+          API process logs (structlog, tokens redacted). Inspect worker logs via{" "}
           <code>docker logs worker</code>.
         </p>
       </div>

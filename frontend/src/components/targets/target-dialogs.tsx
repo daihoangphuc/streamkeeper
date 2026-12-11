@@ -6,7 +6,7 @@ import { lazyToast as toast } from "@/lib/lazy-toast";
 import { InlineApiError } from "@/components/load-error";
 import { API_LIMITS, type PlatformOut, type QualityPref } from "@/lib/api-types";
 import { targetsRepository } from "@/lib/repositories/targets";
-import { useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { Button } from "@/components/ui/button";
@@ -43,7 +43,6 @@ export function AddTargetDialog({
   targetsCount?: number;
 }) {
   const tr = useT();
-  const vi = useLang() === "vi";
   const { isAdmin, isUnlimited, canRecord, isPlanExpired } = useCurrentUser();
   const { billingVisible } = useBillingVisibility();
   const [open, setOpen] = useState(false);
@@ -89,14 +88,12 @@ export function AddTargetDialog({
       <DialogTrigger asChild>
         <Button type="button" size="sm">
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-          {isAdmin ? (vi ? "Thêm target" : "Add target") : tr("targetDialog.addChannel")}
+          {isAdmin ? "Add target" : tr("targetDialog.addChannel")}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>
-            {isAdmin ? (vi ? "Thêm target mới" : "Add target") : tr("targetDialog.addChannelTitle")}
-          </DialogTitle>
+          <DialogTitle>{isAdmin ? "Add target" : tr("targetDialog.addChannelTitle")}</DialogTitle>
           <DialogDescription>{tr("targetDialog.addDesc")}</DialogDescription>
         </DialogHeader>
         <div className="flex items-center justify-between gap-2 rounded-md border border-primary/20 bg-primary/5 p-2.5 text-[11px] text-muted-foreground">
@@ -205,15 +202,15 @@ export function AddTargetDialog({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={String(API_LIMITS.checkIntervalSeconds.min)}>
-                      {API_LIMITS.checkIntervalSeconds.min}s ({vi ? "tối thiểu" : "min"})
+                      {API_LIMITS.checkIntervalSeconds.min}s (min)
                     </SelectItem>
                     <SelectItem value="10">10s</SelectItem>
                     <SelectItem value="30">30s</SelectItem>
                     <SelectItem value="60">60s</SelectItem>
-                    <SelectItem value="300">{vi ? "5 phút" : "5m"}</SelectItem>
-                    <SelectItem value="900">{vi ? "15 phút" : "15m"}</SelectItem>
+                    <SelectItem value="300">5m</SelectItem>
+                    <SelectItem value="900">15m</SelectItem>
                     <SelectItem value={String(API_LIMITS.checkIntervalSeconds.max)}>
-                      {vi ? "1 giờ (tối đa)" : "1h (max)"}
+                      1h (max)
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -234,7 +231,7 @@ export function AddTargetDialog({
               {submitting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : null}{" "}
-              {isAdmin ? (vi ? "Thêm target" : "Add target") : tr("targetDialog.addChannel")}
+              {isAdmin ? "Add target" : tr("targetDialog.addChannel")}
             </Button>
           </DialogFooter>
         </form>
@@ -429,8 +426,8 @@ export function BulkAddTargetDialog({
                   <SelectContent>
                     <SelectItem value="30">30s</SelectItem>
                     <SelectItem value="60">60s</SelectItem>
-                    <SelectItem value="120">2 phút</SelectItem>
-                    <SelectItem value="300">5 phút</SelectItem>
+                    <SelectItem value="120">2m</SelectItem>
+                    <SelectItem value="300">5m</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

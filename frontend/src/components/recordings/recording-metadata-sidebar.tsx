@@ -1,7 +1,6 @@
 import { StatusPill } from "@/components/badges";
 import type { RecordingOut, SessionOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
-import { useLang } from "@/lib/i18n";
 
 function Field({ label, value }: { label: string; value: string }) {
   return (
@@ -21,33 +20,25 @@ export function RecordingMetadataSidebar({
   displayDurationSeconds: number | null | undefined;
   session: SessionOut | null;
 }) {
-  const vi = useLang() === "vi";
-
   return (
     <div className="space-y-6">
       <section className="panel p-4 sm:p-5">
-        <h2 className="data-label">{vi ? "Thông tin tệp" : "Metadata"}</h2>
+        <h2 className="data-label">Metadata</h2>
         <dl className="mt-3 space-y-2 text-xs">
-          <Field
-            label={vi ? "Thời lượng" : "Duration"}
-            value={fmtDuration(displayDurationSeconds)}
-          />
-          <Field
-            label={vi ? "Dung lượng" : "File size"}
-            value={fmtBytes(recording.file_size_bytes)}
-          />
-          <Field label={vi ? "Độ phân giải" : "Resolution"} value={recording.resolution ?? "—"} />
+          <Field label="Duration" value={fmtDuration(displayDurationSeconds)} />
+          <Field label="File size" value={fmtBytes(recording.file_size_bytes)} />
+          <Field label="Resolution" value={recording.resolution ?? "—"} />
           <Field label="Video codec" value={recording.video_codec ?? "—"} />
           <Field label="Audio codec" value={recording.audio_codec ?? "—"} />
-          <Field label={vi ? "Định dạng" : "Format"} value={recording.format} />
-          <Field label={vi ? "Lưu trữ" : "Storage tier"} value={recording.storage_tier} />
-          <Field label={vi ? "Trạng thái" : "State"} value={recording.state} />
-          <Field label={vi ? "Thời gian tạo" : "Created"} value={fmtAgo(recording.created_at)} />
+          <Field label="Format" value={recording.format} />
+          <Field label="Storage tier" value={recording.storage_tier} />
+          <Field label="State" value={recording.state} />
+          <Field label="Created" value={fmtAgo(recording.created_at)} />
         </dl>
       </section>
 
       <section className="panel p-4 sm:p-5">
-        <h2 className="data-label">{vi ? "Phiên ghi hình" : "Recording session"}</h2>
+        <h2 className="data-label">Recording session</h2>
         {session ? (
           <div className="mt-4 space-y-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">

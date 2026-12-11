@@ -71,7 +71,7 @@ export const Route = createFileRoute("/users")({
     return out;
   },
   head: () => ({
-    meta: [{ title: "Quản lý người dùng — StreamKeeper" }, { name: "robots", content: "noindex" }],
+    meta: [{ title: "User Management — StreamKeeper" }, { name: "robots", content: "noindex" }],
   }),
   component: UsersGuard,
 });
@@ -140,11 +140,7 @@ function UsersPage() {
     onSuccess: (newUser) => {
       void queryClient.invalidateQueries({ queryKey: qk.users() });
       setIsAddOpen(false);
-      toast.success(
-        lang === "vi"
-          ? `Đã thêm người dùng ${newUser.email}! Họ có thể đăng nhập bằng Google ngay bây giờ.`
-          : `User ${newUser.email} added! They can now sign in with Google.`,
-      );
+      toast.success(`User ${newUser.email} added! They can now sign in with Google.`);
     },
     onError: (err) => {
       toast.error(describeApiError(err).message);
@@ -158,9 +154,7 @@ function UsersPage() {
       void queryClient.invalidateQueries({ queryKey: qk.users() });
       void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
       setEditingUser(null);
-      toast.success(
-        lang === "vi" ? "Đã cập nhật thông tin người dùng!" : "User updated successfully!",
-      );
+      toast.success("User updated successfully!");
     },
     onError: (err) => {
       toast.error(describeApiError(err).message);
@@ -207,7 +201,7 @@ function UsersPage() {
       void queryClient.invalidateQueries({ queryKey: qk.users() });
       void queryClient.invalidateQueries({ queryKey: qk.targets() });
       setDeletingUser(null);
-      toast.success(lang === "vi" ? "Đã xóa người dùng thành công!" : "User deleted successfully!");
+      toast.success("User deleted successfully!");
     },
     onError: (err) => {
       toast.error(describeApiError(err).message);
@@ -250,14 +244,8 @@ function UsersPage() {
   return (
     <>
       <Topbar
-        title={lang === "vi" ? "Quản lý người dùng" : "User Management"}
-        subtitle={
-          isLoading
-            ? lang === "vi"
-              ? "Đang tải dữ liệu…"
-              : "Loading…"
-            : `${total} ${lang === "vi" ? "người dùng" : "users"} · ${lang === "vi" ? `Trang ${page}/${totalPages}` : `Page ${page}/${totalPages}`}`
-        }
+        title="User Management"
+        subtitle={isLoading ? "Loading…" : `${total} users · Page ${page}/${totalPages}`}
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <Button
@@ -266,28 +254,26 @@ function UsersPage() {
               variant="outline"
               onClick={() => void refetch()}
               disabled={isFetching}
-              aria-label={lang === "vi" ? "Làm mới" : "Refresh"}
-              title={lang === "vi" ? "Làm mới" : "Refresh"}
+              aria-label="Refresh"
+              title="Refresh"
               className="touch-44"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
-              <span className="hidden sm:inline">{lang === "vi" ? "Làm mới" : "Refresh"}</span>
+              <span className="hidden sm:inline">Refresh</span>
             </Button>
             <Button
               type="button"
               size="sm"
               onClick={() => setIsAddOpen(true)}
-              aria-label={lang === "vi" ? "Thêm người dùng" : "Add User"}
-              title={lang === "vi" ? "Thêm người dùng" : "Add User"}
+              aria-label="Add User"
+              title="Add User"
               className="touch-44"
             >
               <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">
-                {lang === "vi" ? "Thêm người dùng" : "Add User"}
-              </span>
+              <span className="hidden sm:inline">Add User</span>
             </Button>
           </div>
         }
@@ -306,10 +292,8 @@ function UsersPage() {
                 name="q"
                 autoComplete="off"
                 spellCheck={false}
-                placeholder={
-                  lang === "vi" ? "Tìm theo email hoặc tên…" : "Search by email or name…"
-                }
-                aria-label={lang === "vi" ? "Tìm theo email hoặc tên" : "Search by email or name"}
+                placeholder="Search by email or name…"
+                aria-label="Search by email or name"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-9"
@@ -322,16 +306,11 @@ function UsersPage() {
                 setPage(1);
               }}
             >
-              <SelectTrigger
-                aria-label={lang === "vi" ? "Lọc vai trò" : "Filter role"}
-                className="w-full sm:w-[150px]"
-              >
-                <SelectValue placeholder={lang === "vi" ? "Lọc vai trò" : "Filter role"} />
+              <SelectTrigger aria-label="Filter role" className="w-full sm:w-[150px]">
+                <SelectValue placeholder="Filter role" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">
-                  {lang === "vi" ? "Tất cả vai trò" : "All Roles"}
-                </SelectItem>
+                <SelectItem value="all">All Roles</SelectItem>
                 <SelectItem value="admin">Admin</SelectItem>
                 <SelectItem value="user">User</SelectItem>
               </SelectContent>
@@ -343,18 +322,13 @@ function UsersPage() {
                 setPage(1);
               }}
             >
-              <SelectTrigger
-                aria-label={lang === "vi" ? "Lọc gói dịch vụ" : "Filter plan"}
-                className="w-full sm:w-[150px]"
-              >
-                <SelectValue placeholder={lang === "vi" ? "Lọc gói" : "Filter plan"} />
+              <SelectTrigger aria-label="Filter plan" className="w-full sm:w-[150px]">
+                <SelectValue placeholder="Filter plan" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">{lang === "vi" ? "Tất cả gói" : "All Plans"}</SelectItem>
-                <SelectItem value="free">
-                  {lang === "vi" ? "Dùng thử (Trial)" : "Free Trial"}
-                </SelectItem>
-                <SelectItem value="expired">{lang === "vi" ? "Đã hết hạn" : "Expired"}</SelectItem>
+                <SelectItem value="all">All Plans</SelectItem>
+                <SelectItem value="free">Free Trial</SelectItem>
+                <SelectItem value="expired">Expired</SelectItem>
                 <SelectItem value="pro">Pro</SelectItem>
                 <SelectItem value="studio">Studio</SelectItem>
                 <SelectItem value="unlimited">Unlimited</SelectItem>
@@ -448,28 +422,21 @@ function UsersPage() {
         <ConfirmDialog
           open={Boolean(deletingUser)}
           onOpenChange={(open) => !open && setDeletingUser(null)}
-          title={lang === "vi" ? "Xác nhận xóa người dùng" : "Confirm Delete User"}
+          title="Confirm Delete User"
           description={
             <div className="space-y-2">
-              <p>
-                {lang === "vi"
-                  ? `Bạn có chắc chắn muốn xóa tài khoản ${deletingUser.email}?`
-                  : `Are you sure you want to delete the user account ${deletingUser.email}?`}
-              </p>
+              <p>{`Are you sure you want to delete the user account ${deletingUser.email}?`}</p>
               <div className="flex items-start gap-2 rounded bg-destructive/10 p-2.5 text-xs text-destructive">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div className="space-y-1.5">
                   {deletingUser.targets_count > 0 || deletingUser.recordings_count > 0 ? (
                     <p className="font-semibold">
-                      {lang === "vi"
-                        ? `Cảnh báo: Tài khoản này đang sở hữu ${deletingUser.targets_count} targets và ${deletingUser.recordings_count} bản ghi.`
-                        : `Warning: This account owns ${deletingUser.targets_count} targets and ${deletingUser.recordings_count} recordings.`}
+                      {`Warning: This account owns ${deletingUser.targets_count} targets and ${deletingUser.recordings_count} recordings.`}
                     </p>
                   ) : null}
                   <span className="block">
-                    {lang === "vi"
-                      ? "Hành động này không thể hoàn tác. Mọi cấu hình theo dõi target và liên kết bản ghi của người dùng này sẽ bị gỡ bỏ."
-                      : "This action cannot be undone. All target tracking subscriptions and recording links belonging to this user will be removed."}
+                    This action cannot be undone. All target tracking subscriptions and recording
+                    links belonging to this user will be removed.
                   </span>
                   {(deletingUser.targets_count > 0 || deletingUser.recordings_count > 0) &&
                   currentUser ? (
@@ -485,9 +452,7 @@ function UsersPage() {
                       }}
                     >
                       <GitMerge className="h-3 w-3 text-signal" aria-hidden="true" />
-                      {lang === "vi"
-                        ? "Chuyển sang Gộp dữ liệu & Xóa an toàn"
-                        : "Switch to Merge Data & Safe Delete"}
+                      Switch to Merge Data & Safe Delete
                     </Button>
                   ) : null}
                 </div>
@@ -496,8 +461,8 @@ function UsersPage() {
           }
           destructive
           loading={deleteMutation.isPending}
-          confirmLabel={lang === "vi" ? "Xóa người dùng" : "Delete User"}
-          cancelLabel={lang === "vi" ? "Hủy" : "Cancel"}
+          confirmLabel="Delete User"
+          cancelLabel="Cancel"
           onConfirm={() => deleteMutation.mutate(deletingUser.id)}
         />
       ) : null}

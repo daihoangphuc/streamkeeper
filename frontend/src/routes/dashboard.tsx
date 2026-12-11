@@ -73,10 +73,10 @@ export const Route = createFileRoute("/dashboard")({
   component: DashboardGuard,
 });
 
-/** Số bản ghi cho các panel "gần nhất" — KHÔNG dùng cho KPI lưu trữ. */
+/** Number of records for "latest" panels — NOT used for storage KPIs. */
 const OVERVIEW_RECORDINGS_LIMIT = 50;
 
-/** JS getTimezoneOffset() tại mỗi local midnight: ngày cũ nhất → ngày mai. */
+/** JS getTimezoneOffset() at each local midnight: oldest day → tomorrow. */
 function viewerDayOffsets(days: number): number[] {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -94,22 +94,17 @@ function fmtUsdCents(cents: number): string {
   return `$${dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-const ORDER_DATE_FMT_VI = new Intl.DateTimeFormat("vi-VN", {
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-});
-const ORDER_DATE_FMT_EN = new Intl.DateTimeFormat("en-US", {
+const ORDER_DATE_FMT = new Intl.DateTimeFormat("en-US", {
   day: "2-digit",
   month: "2-digit",
   year: "numeric",
 });
 
-function fmtOrderShortDate(iso: string | null | undefined, vi: boolean): string {
+function fmtOrderShortDate(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return (vi ? ORDER_DATE_FMT_VI : ORDER_DATE_FMT_EN).format(d);
+  return ORDER_DATE_FMT.format(d);
 }
 
 type OverviewData = {
@@ -126,7 +121,6 @@ type OverviewData = {
 function DashboardPage() {
   const tr = useT();
   const lang = useLang();
-  const vi = lang === "vi";
   const liveOverrides = useLiveOverrides();
   const queryClient = useQueryClient();
   const [refundOrder, setRefundOrder] = useState<AdminBillingOrderDto | null>(null);
@@ -270,9 +264,9 @@ function DashboardPage() {
         orderCode: refundOrder.order_code,
         planTier: refundOrder.plan_tier,
         amountLabel:
-          (refundOrder.currency || "").toUpperCase() === "USD"
+          (refundOrder.currency || "USD").toUpperCase() === "USD"
             ? fmtUsdCents(refundOrder.amount_cents || refundOrder.amount_vnd)
-            : `${refundOrder.amount_vnd.toLocaleString("vi-VN")}đ`,
+            : `${refundOrder.amount_vnd.toLocaleString("en-US")} ${(refundOrder.currency || "USD").toUpperCase()}`,
         hasPaidOrder: refundOrder.status === "paid",
       }
     : null;
@@ -348,60 +342,52 @@ function DashboardPage() {
         {/* Revenue, Subscriptions & User Metrics (Admin) */}
         {state.initialLoading || billingSummary ? (
           <section
-            aria-label={vi ? "Doanh thu và gói đăng ký" : "Revenue and subscriptions"}
+            aria-label="Revenue and subscriptions"
             className="grid grid-cols-2 gap-3 lg:grid-cols-4"
           >
             <Kpi
               icon={<DollarSign className="h-4 w-4" aria-hidden="true" />}
-              label={vi ? "Doanh thu ròng (USD)" : "Net Revenue (USD)"}
+              label="Net Revenue (USD)"
               value={billingSummary ? fmtUsdCents(billingSummary.net_revenue_usd_cents) : "—"}
               accent="success"
               note={
                 billingSummary
-                  ? vi
-                    ? `30 ngày: ${fmtUsdCents(billingSummary.revenue_30d_usd_cents)} · Hoàn: ${fmtUsdCents(billingSummary.refunded_usd_cents)}`
-                    : `30d: ${fmtUsdCents(billingSummary.revenue_30d_usd_cents)} · Refunded: ${fmtUsdCents(billingSummary.refunded_usd_cents)}`
+                  ? `30d: ${fmtUsdCents(billingSummary.revenue_30d_usd_cents)} · Refunded: ${fmtUsdCents(billingSummary.refunded_usd_cents)}`
                   : "…"
               }
             />
             <Kpi
               icon={<TrendingUp className="h-4 w-4" aria-hidden="true" />}
-              label={vi ? "MRR ước tính" : "Estimated MRR"}
+              label="Estimated MRR"
               value={
                 billingSummary ? `${fmtUsdCents(billingSummary.mrr_estimate_usd_cents)}/mo` : "—"
               }
               accent="signal"
               note={
                 billingSummary
-                  ? vi
-                    ? `${billingSummary.users.pro_users} Pro · ${billingSummary.users.studio_users} Studio đang hoạt động`
-                    : `${billingSummary.users.pro_users} Pro · ${billingSummary.users.studio_users} active Studio`
+                  ? `${billingSummary.users.pro_users} Pro · ${billingSummary.users.studio_users} active Studio`
                   : "…"
               }
             />
             <Kpi
               icon={<UsersIcon className="h-4 w-4" aria-hidden="true" />}
-              label={vi ? "Người dùng hệ thống" : "Total Users"}
+              label="Total Users"
               value={billingSummary ? String(billingSummary.users.total_users) : "—"}
               accent="live"
               note={
                 billingSummary
-                  ? vi
-                    ? `${billingSummary.users.free_users} Free · ${billingSummary.users.pro_users + billingSummary.users.studio_users} Trả phí · ${billingSummary.users.admin_users} Admin${billingSummary.users.suspended_users > 0 ? ` · ${billingSummary.users.suspended_users} Khoá` : ""}`
-                    : `${billingSummary.users.free_users} Free · ${billingSummary.users.pro_users + billingSummary.users.studio_users} Paid · ${billingSummary.users.admin_users} Admin`
+                  ? `${billingSummary.users.free_users} Free · ${billingSummary.users.pro_users + billingSummary.users.studio_users} Paid · ${billingSummary.users.admin_users} Admin`
                   : "…"
               }
             />
             <Kpi
               icon={<CreditCard className="h-4 w-4" aria-hidden="true" />}
-              label={vi ? "Đơn thanh toán" : "Payment Orders"}
+              label="Payment Orders"
               value={billingSummary ? String(billingSummary.paid_orders_count) : "—"}
               accent="record"
               note={
                 billingSummary
-                  ? vi
-                    ? `${billingSummary.pending_orders_count} chờ · ${billingSummary.refunded_orders_count} hoàn tiền · ${billingSummary.cancelled_orders_count} huỷ`
-                    : `${billingSummary.pending_orders_count} pending · ${billingSummary.refunded_orders_count} refunded · ${billingSummary.cancelled_orders_count} cancelled`
+                  ? `${billingSummary.pending_orders_count} pending · ${billingSummary.refunded_orders_count} refunded · ${billingSummary.cancelled_orders_count} cancelled`
                   : "…"
               }
             />
@@ -411,7 +397,7 @@ function DashboardPage() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <section className="panel lg:col-span-2">
             <PanelHeader
-              eyebrow={lang === "vi" ? `${TREND_DAYS} ngày` : `${TREND_DAYS} days`}
+              eyebrow={`${TREND_DAYS} days`}
               title={tr("overview.trend.title")}
               action={<TrendLegend lang={lang} />}
             />
@@ -430,7 +416,7 @@ function DashboardPage() {
 
           <section className="panel">
             <PanelHeader
-              eyebrow={vi ? "Toàn hệ thống" : "All-time"}
+              eyebrow="All-time"
               title={tr("overview.trend.byTarget").replace(
                 "{n}",
                 String(storageStats?.storage_count ?? recordings.length),
@@ -456,45 +442,39 @@ function DashboardPage() {
         {billingSummary && billingSummary.recent_orders.length > 0 ? (
           <section className="panel overflow-hidden">
             <PanelHeader
-              eyebrow={vi ? "Cổng Polar.sh" : "Polar.sh Billing"}
-              title={
-                vi
-                  ? `Giao dịch gần đây (${billingSummary.recent_orders.length})`
-                  : `Recent Transactions (${billingSummary.recent_orders.length})`
-              }
+              eyebrow="Polar.sh Billing"
+              title={`Recent Transactions (${billingSummary.recent_orders.length})`}
               action={
                 <Button asChild size="xs" variant="outline">
-                  <Link to="/users">{vi ? "Quản lý người dùng" : "Manage users"}</Link>
+                  <Link to="/users">Manage users</Link>
                 </Button>
               }
             />
             <div className="overflow-x-auto">
               <table className="w-full min-w-[680px] text-left text-xs">
-                <caption className="sr-only">
-                  {vi ? "Danh sách đơn hàng thanh toán gần đây" : "Recent billing orders"}
-                </caption>
+                <caption className="sr-only">Recent billing orders</caption>
                 <thead>
                   <tr className="border-b border-border bg-surface-2/50 text-[11px] text-muted-foreground">
                     <th scope="col" className="px-4 py-2.5 font-semibold">
-                      {vi ? "Mã đơn" : "Order"}
+                      Order
                     </th>
                     <th scope="col" className="px-4 py-2.5 font-semibold">
-                      {vi ? "Khách hàng" : "Customer"}
+                      Customer
                     </th>
                     <th scope="col" className="px-4 py-2.5 font-semibold">
-                      {vi ? "Gói" : "Plan"}
+                      Plan
                     </th>
                     <th scope="col" className="px-4 py-2.5 font-semibold">
-                      {vi ? "Số tiền" : "Amount"}
+                      Amount
                     </th>
                     <th scope="col" className="px-4 py-2.5 font-semibold">
-                      {vi ? "Trạng thái" : "Status"}
+                      Status
                     </th>
                     <th scope="col" className="px-4 py-2.5 font-semibold">
-                      {vi ? "Ngày" : "Date"}
+                      Date
                     </th>
                     <th scope="col" className="px-4 py-2.5 text-right font-semibold">
-                      {vi ? "Kiểm soát" : "Action"}
+                      Action
                     </th>
                   </tr>
                 </thead>
@@ -516,16 +496,10 @@ function DashboardPage() {
                               className="border-destructive/40 bg-destructive/10 px-1.5 py-0 text-[10px] text-destructive"
                             >
                               {flag === "suspended"
-                                ? vi
-                                  ? "Đã khóa"
-                                  : "Suspended"
+                                ? "Suspended"
                                 : flag === "multiple_refunds"
-                                  ? vi
-                                    ? "Nhiều hoàn tiền"
-                                    : "Multi-refund"
-                                  : vi
-                                    ? "Spam đơn"
-                                    : "Checkout spam"}
+                                  ? "Multi-refund"
+                                  : "Checkout spam"}
                             </Badge>
                           ))}
                         </div>
@@ -534,9 +508,9 @@ function DashboardPage() {
                         {ord.plan_tier} ({ord.duration_days}d)
                       </td>
                       <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-foreground">
-                        {(ord.currency || "").toUpperCase() === "USD"
+                        {(ord.currency || "USD").toUpperCase() === "USD"
                           ? fmtUsdCents(ord.amount_cents || ord.amount_vnd)
-                          : `${ord.amount_vnd.toLocaleString("vi-VN")}đ`}
+                          : `${ord.amount_vnd.toLocaleString("en-US")} ${(ord.currency || "USD").toUpperCase()}`}
                       </td>
                       <td className="px-4 py-2.5">
                         <span
@@ -551,28 +525,18 @@ function DashboardPage() {
                           }
                         >
                           {ord.status === "paid"
-                            ? vi
-                              ? "Đã thanh toán"
-                              : "Paid"
+                            ? "Paid"
                             : ord.status === "refunded"
-                              ? vi
-                                ? "Đã hoàn tiền"
-                                : "Refunded"
+                              ? "Refunded"
                               : ord.status === "pending"
-                                ? vi
-                                  ? "Chờ thanh toán"
-                                  : "Pending"
+                                ? "Pending"
                                 : ord.status === "cancelled"
-                                  ? vi
-                                    ? "Đã huỷ"
-                                    : "Cancelled"
-                                  : vi
-                                    ? "Hết hạn"
-                                    : "Expired"}
+                                  ? "Cancelled"
+                                  : "Expired"}
                         </span>
                       </td>
                       <td className="px-4 py-2.5 font-mono tabular-nums text-muted-foreground">
-                        {fmtOrderShortDate(ord.paid_at || ord.created_at, vi)}
+                        {fmtOrderShortDate(ord.paid_at || ord.created_at)}
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         {ord.status === "paid" ? (
@@ -584,7 +548,7 @@ function DashboardPage() {
                             onClick={() => setRefundOrder(ord)}
                           >
                             <Ban className="h-3 w-3" aria-hidden="true" />
-                            {vi ? "Hoàn tiền / Thu hồi" : "Refund / Revoke"}
+                            Refund / Revoke
                           </Button>
                         ) : (
                           <span className="text-muted-foreground/60">—</span>

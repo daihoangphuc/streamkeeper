@@ -9,7 +9,6 @@ export const PRICING_LOADERS: Partial<Record<Lang, () => Promise<{ default: Pric
   "zh-TW": () => import("./zh-TW"),
   ja: () => import("./ja"),
   tr: () => import("./tr"),
-  vi: () => import("./vi"),
   pt: () => import("./pt"),
   ko: () => import("./ko"),
   ru: () => import("./ru"),

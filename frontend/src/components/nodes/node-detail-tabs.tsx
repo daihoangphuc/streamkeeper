@@ -22,12 +22,10 @@ import { Button } from "@/components/ui/button";
 export function NodeSystemTab({
   node,
   nodeDetail,
-  isVi,
   regBadge,
 }: {
   node: WorkerNodeWithInfo;
   nodeDetail?: WorkerNodeDetailWithInfo;
-  isVi: boolean;
   regBadge: { flag: string; label: string };
 }) {
   const sysInfo = nodeDetail?.system_info || node.system_info;
@@ -106,7 +104,7 @@ export function NodeSystemTab({
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <Cpu className="h-4 w-4 text-primary" aria-hidden="true" />
-              {isVi ? "Bộ vi xử lý (CPU)" : "Processor (CPU)"}
+              Processor (CPU)
             </span>
             <span className="font-mono text-sm font-bold tabular-nums text-foreground">
               {cpuPct.toFixed(1)}%
@@ -131,9 +129,7 @@ export function NodeSystemTab({
 
           <div className="space-y-1.5 pt-1 border-t border-border/60 text-xs">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">
-                {isVi ? "Tên vi xử lý:" : "Chip Model:"}
-              </span>
+              <span className="text-muted-foreground">Chip Model:</span>
               <strong
                 className="text-foreground font-mono truncate max-w-[130px]"
                 title={cpu?.model}
@@ -142,11 +138,11 @@ export function NodeSystemTab({
               </strong>
             </div>
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">{isVi ? "Số nhân (Cores):" : "Cores:"}</span>
+              <span className="text-muted-foreground">Cores:</span>
               <strong className="text-foreground font-mono">{cpuAllocationLabel}</strong>
             </div>
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">{isVi ? "Kiến trúc:" : "Architecture:"}</span>
+              <span className="text-muted-foreground">Architecture:</span>
               <span className="flex items-center gap-1">
                 {cpuSourceLabel ? (
                   <span className="font-mono text-[10px] bg-primary/10 px-1.5 py-0.5 rounded text-primary">
@@ -165,7 +161,7 @@ export function NodeSystemTab({
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <Layers className="h-4 w-4 text-success" aria-hidden="true" />
-              {isVi ? "Bộ nhớ RAM & Swap" : "Memory (RAM & Swap)"}
+              Memory (RAM & Swap)
             </span>
             <span className="font-mono text-sm font-bold tabular-nums text-foreground">
               {memPct.toFixed(1)}%
@@ -190,7 +186,7 @@ export function NodeSystemTab({
 
           <div className="space-y-1.5 pt-1 border-t border-border/60 text-xs">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">{isVi ? "Đang sử dụng:" : "Used:"}</span>
+              <span className="text-muted-foreground">Used:</span>
               <strong className="text-foreground font-mono tabular-nums">
                 {memUsedLabel}
                 {memSourceLabel ? (
@@ -201,19 +197,19 @@ export function NodeSystemTab({
               </strong>
             </div>
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">{isVi ? "Tổng RAM:" : "Total RAM:"}</span>
+              <span className="text-muted-foreground">Total RAM:</span>
               <strong className="text-foreground font-mono tabular-nums">
                 {mem?.total_gb ? `${mem.total_gb} GB` : "—"}
               </strong>
             </div>
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">{isVi ? "Còn trống:" : "Available:"}</span>
+              <span className="text-muted-foreground">Available:</span>
               <strong className="text-success font-mono tabular-nums">
                 {mem?.available_gb ? `${mem.available_gb} GB` : "—"}
               </strong>
             </div>
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">{isVi ? "Bộ đệm Swap:" : "Swap File:"}</span>
+              <span className="text-muted-foreground">Swap File:</span>
               <strong className="text-primary font-mono font-bold tabular-nums">
                 {mem?.swap_total_gb ? `${mem.swap_total_gb} GB` : "—"}
               </strong>
@@ -225,7 +221,7 @@ export function NodeSystemTab({
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <HardDrive className="h-4 w-4 text-signal" aria-hidden="true" />
-              {isVi ? "Ổ đĩa & Lưu trữ" : "Storage & Disk"}
+              Storage & Disk
             </span>
             <span className="font-mono text-sm font-bold tabular-nums text-foreground">
               {diskPct !== null ? `${diskPct}%` : "—"}
@@ -252,21 +248,17 @@ export function NodeSystemTab({
 
           <div className="space-y-1.5 pt-1 border-t border-border/60 text-xs">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">
-                {isVi ? "Tổng dung lượng:" : "Total Disk:"}
-              </span>
+              <span className="text-muted-foreground">Total Disk:</span>
               <strong className="text-foreground font-mono">
                 {diskTotalGb !== null ? `${diskTotalGb} GB` : "--"}
               </strong>
             </div>
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">
-                {isVi ? "Dung lượng trống:" : "Free Disk:"}
-              </span>
+              <span className="text-muted-foreground">Free Disk:</span>
               <strong className="text-success font-mono">{diskFreeGb} GB</strong>
             </div>
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">{isVi ? "Đã sử dụng:" : "Used Disk:"}</span>
+              <span className="text-muted-foreground">Used Disk:</span>
               <strong className="text-foreground font-mono">
                 {diskUsedGb !== null ? `${diskUsedGb} GB` : "--"}
               </strong>
@@ -279,35 +271,27 @@ export function NodeSystemTab({
         <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Box className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            {isVi ? "Hệ điều hành & Máy chủ Host" : "Host Operating System"}
+            Host Operating System
           </h3>
           <div className="space-y-2 text-xs divide-y divide-border/40">
             <div className="flex items-center justify-between py-1">
-              <span className="text-muted-foreground">
-                {isVi ? "Hệ điều hành Host:" : "Host Distro:"}
-              </span>
+              <span className="text-muted-foreground">Host Distro:</span>
               <strong className="text-foreground font-medium">
                 {os?.host_os || os?.distro || "--"}
               </strong>
             </div>
             <div className="flex items-center justify-between py-1">
-              <span className="text-muted-foreground">
-                {isVi ? "Nhà cung cấp Cloud:" : "Cloud Provider:"}
-              </span>
+              <span className="text-muted-foreground">Cloud Provider:</span>
               <strong className="text-primary font-bold">{os?.cloud_provider || "--"}</strong>
             </div>
             <div className="flex items-center justify-between py-1">
-              <span className="text-muted-foreground">
-                {isVi ? "Nhân Kernel:" : "Kernel Version:"}
-              </span>
+              <span className="text-muted-foreground">Kernel Version:</span>
               <code className="text-foreground font-mono bg-accent/40 px-1.5 py-0.5 rounded text-[11px]">
                 {os?.kernel || "--"}
               </code>
             </div>
             <div className="flex items-center justify-between py-1">
-              <span className="text-muted-foreground">
-                {isVi ? "Môi trường chạy:" : "Environment:"}
-              </span>
+              <span className="text-muted-foreground">Environment:</span>
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-foreground">
                 <Box className="h-3 w-3 text-primary" aria-hidden="true" />
                 {os?.environment || "—"}
@@ -319,7 +303,7 @@ export function NodeSystemTab({
         <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Terminal className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-            {isVi ? "Công cụ & Thời gian Chạy (Uptime)" : "Software Stack & Uptime"}
+            Software Stack & Uptime
           </h3>
           <div className="space-y-2 text-xs divide-y divide-border/40">
             <div className="flex items-center justify-between py-1">
@@ -339,22 +323,14 @@ export function NodeSystemTab({
             </div>
             <div className="flex items-center justify-between py-1">
               <span className="text-muted-foreground">
-                {runtime?.uptime_scope === "worker"
-                  ? isVi
-                    ? "Thời gian chạy Worker:"
-                    : "Worker Uptime:"
-                  : isVi
-                    ? "Thời gian máy chủ chạy (Uptime):"
-                    : "Server Uptime:"}
+                {runtime?.uptime_scope === "worker" ? "Worker Uptime:" : "Server Uptime:"}
               </span>
               <strong className="text-primary font-mono font-bold">
-                {runtime?.uptime_human || fmtUptime(runtime?.uptime_seconds, isVi)}
+                {runtime?.uptime_human || fmtUptime(runtime?.uptime_seconds)}
               </strong>
             </div>
             <div className="flex items-center justify-between py-1">
-              <span className="text-muted-foreground">
-                {isVi ? "Phiên bản Edge Agent:" : "Agent Version:"}
-              </span>
+              <span className="text-muted-foreground">Agent Version:</span>
               <span className="font-mono font-bold text-foreground">
                 v{runtime?.node_agent_version || node.version || "1.0.0"}
               </span>
@@ -366,30 +342,24 @@ export function NodeSystemTab({
       <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
           <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-          {isVi ? "Vị trí Địa lý & Kết nối Mạng" : "Host & Geo Network Identity"}
+          Host & Geo Network Identity
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
           <div className="space-y-1">
-            <span className="text-muted-foreground">
-              {isVi ? "Quốc gia (Region):" : "Country:"}
-            </span>
+            <span className="text-muted-foreground">Country:</span>
             <div className="font-bold text-foreground py-1 px-2 rounded bg-accent/30 flex items-center gap-1.5">
               <span>{regBadge.flag}</span>
               <span>{geo?.country || regBadge.label}</span>
             </div>
           </div>
           <div className="space-y-1">
-            <span className="text-muted-foreground">
-              {isVi ? "Thành phố / Khu vực:" : "City / Zone:"}
-            </span>
+            <span className="text-muted-foreground">City / Zone:</span>
             <div className="font-medium text-foreground py-1 px-2 rounded bg-accent/30 truncate">
               {geo?.city || "--"}
             </div>
           </div>
           <div className="space-y-1">
-            <span className="text-muted-foreground">
-              {isVi ? "Địa chỉ IP Node:" : "IP Address:"}
-            </span>
+            <span className="text-muted-foreground">IP Address:</span>
             <div className="font-mono text-foreground py-1 px-2 rounded bg-accent/30">
               {node.ip_address || "--"}
             </div>
@@ -408,12 +378,10 @@ export function NodeSystemTab({
 
 export function NodeWorkloadsTab({
   activeSessions,
-  isVi,
   copiedKey,
   onCopy,
 }: {
   activeSessions: NonNullable<WorkerNodeDetailWithInfo["active_sessions"]>;
-  isVi: boolean;
   copiedKey: string | null;
   onCopy: (text: string, key: string) => void;
 }) {
@@ -422,23 +390,20 @@ export function NodeWorkloadsTab({
       <div className="flex items-center justify-between">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
           <Activity className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-          {isVi ? "Các Luồng Ghi Đang Hoạt Động Trên Node" : "Active Recording Sessions"}
+          Active Recording Sessions
         </h3>
         <span className="font-mono text-xs tabular-nums text-muted-foreground">
-          {activeSessions.length} {isVi ? "luồng đang ghi" : "active streams"}
+          {activeSessions.length} active streams
         </span>
       </div>
 
       {activeSessions.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-surface-2/20 p-8 text-center space-y-2">
           <CheckCircle2 className="mx-auto h-8 w-8 text-success/70" aria-hidden="true" />
-          <p className="text-sm font-semibold text-foreground">
-            {isVi ? "Node đang ở trạng thái nhàn rỗi (Idle)" : "Node is currently idle"}
-          </p>
+          <p className="text-sm font-semibold text-foreground">Node is currently idle</p>
           <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-            {isVi
-              ? "Chưa có luồng livestream nào đang được xử lý trên node này. Node sẽ tự động nhận luồng ngay khi có kênh lên sóng."
-              : "No active live streams assigned to this node right now. It will automatically claim tasks when streams start."}
+            No active live streams assigned to this node right now. It will automatically claim
+            tasks when streams start.
           </p>
         </div>
       ) : (
@@ -473,7 +438,7 @@ export function NodeWorkloadsTab({
                   </span>
                   {sess.duration_seconds !== null && (
                     <span>
-                      {isVi ? "Thời lượng:" : "Duration:"}{" "}
+                      Duration:{" "}
                       <strong className="text-foreground tabular-nums">
                         {fmtDuration(sess.duration_seconds)}
                       </strong>
@@ -481,7 +446,7 @@ export function NodeWorkloadsTab({
                   )}
                   {sess.progress_bytes_done > 0 && (
                     <span>
-                      {isVi ? "Đã ghi:" : "Captured:"}{" "}
+                      Captured:{" "}
                       <strong className="text-foreground font-mono tabular-nums">
                         {fmtBytes(sess.progress_bytes_done)}
                       </strong>
@@ -501,8 +466,8 @@ export function NodeWorkloadsTab({
                   variant="outline"
                   size="xs"
                   onClick={() => onCopy(sess.session_id, `sess-${sess.session_id}`)}
-                  title={isVi ? "Sao chép Session ID" : "Copy Session ID"}
-                  aria-label={isVi ? "Sao chép Session ID" : "Copy Session ID"}
+                  title="Copy Session ID"
+                  aria-label="Copy Session ID"
                 >
                   {copiedKey === `sess-${sess.session_id}` ? (
                     <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
@@ -521,7 +486,6 @@ export function NodeWorkloadsTab({
 }
 
 export function NodeSettingsTab({
-  isVi,
   editStatus,
   setEditStatus,
   editRegion,
@@ -540,7 +504,6 @@ export function NodeSettingsTab({
   copiedKey,
   onCopy,
 }: {
-  isVi: boolean;
   editStatus: string;
   setEditStatus: (v: string) => void;
   editRegion: string;
@@ -571,12 +534,10 @@ export function NodeSettingsTab({
         <div>
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Sliders className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            {isVi ? "Điều chỉnh Vận hành Node" : "Operational Controls"}
+            Operational Controls
           </h3>
           <p className="text-[11px] text-muted-foreground mt-0.5">
-            {isVi
-              ? "Cập nhật trực tiếp trạng thái và khả năng tiếp nhận tải mà không cần restart container."
-              : "Modify live parameters without restarting container process."}
+            Modify live parameters without restarting container process.
           </p>
         </div>
 
@@ -587,7 +548,7 @@ export function NodeSettingsTab({
               className="font-semibold text-foreground flex items-center gap-1"
             >
               <Radio className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              {isVi ? "Chế độ Vận hành:" : "Operational Mode:"}
+              Operational Mode:
             </label>
             <select
               id="node-op-status"
@@ -600,13 +561,13 @@ export function NodeSettingsTab({
               className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             >
               <option value="online" className="bg-popover text-popover-foreground">
-                🟢 Online ({isVi ? "Sẵn sàng nhận luồng mới" : "Accepting jobs"})
+                🟢 Online (Accepting jobs)
               </option>
               <option value="paused" className="bg-popover text-popover-foreground">
-                ⏸️ Paused ({isVi ? "Tạm dừng nhận luồng" : "Paused"})
+                ⏸️ Paused (Paused)
               </option>
               <option value="draining" className="bg-popover text-popover-foreground">
-                🟡 Draining ({isVi ? "Đợi xong luồng rồi dừng" : "Draining"})
+                🟡 Draining (Draining)
               </option>
             </select>
           </div>
@@ -617,7 +578,7 @@ export function NodeSettingsTab({
               className="font-semibold text-foreground flex items-center gap-1"
             >
               <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              {isVi ? "Mã Khu vực (Region):" : "Routing Region:"}
+              Routing Region:
             </label>
             <input
               id="node-op-region"
@@ -630,7 +591,7 @@ export function NodeSettingsTab({
                 setEditRegion(e.target.value.toLowerCase().trim());
                 setIsFormDirty(true);
               }}
-              placeholder="fr, us, sg, vn…"
+              placeholder="fr, us, sg, jp…"
               className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono font-bold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             />
           </div>
@@ -641,7 +602,7 @@ export function NodeSettingsTab({
               className="font-semibold text-foreground flex items-center gap-1"
             >
               <Activity className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              {isVi ? "Số Luồng Ghi Tối Đa:" : "Max Slots:"}
+              Max Slots:
             </label>
             <input
               id="node-op-slots"
@@ -672,13 +633,7 @@ export function NodeSettingsTab({
 
         <div className="flex items-center justify-between pt-2 border-t border-border">
           <span className="text-[11px] text-muted-foreground">
-            {isFormDirty
-              ? isVi
-                ? "⚠️ Bạn có thay đổi chưa lưu"
-                : "⚠️ You have unsaved changes"
-              : isVi
-                ? "Cấu hình đang đồng bộ"
-                : "Configuration is in sync"}
+            {isFormDirty ? "⚠️ You have unsaved changes" : "Configuration is in sync"}
           </span>
           <Button size="sm" disabled={!isFormDirty || isSaving} onClick={onSave}>
             {isSaving ? (
@@ -688,7 +643,7 @@ export function NodeSettingsTab({
             ) : (
               <Check className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
             )}
-            {isVi ? "Lưu Thay Đổi" : "Save Changes"}
+            Save Changes
           </Button>
         </div>
       </div>
@@ -697,7 +652,7 @@ export function NodeSettingsTab({
         <div className="mb-2 flex items-center justify-between border-b border-border pb-2 data-label">
           <span className="flex items-center gap-1.5">
             <Terminal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            {isVi ? "Lệnh Docker Run khởi chạy node này" : "Docker Run Command"}
+            Docker Run Command
           </span>
           <Button
             type="button"
@@ -711,7 +666,7 @@ export function NodeSettingsTab({
             ) : (
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            {isVi ? "Sao chép lệnh" : "Copy Command"}
+            Copy Command
           </Button>
         </div>
         <pre className="text-[11px] leading-relaxed select-all whitespace-pre-wrap">
@@ -723,9 +678,7 @@ export function NodeSettingsTab({
         <div className="mb-2 flex items-center justify-between border-b border-border pb-2 data-label">
           <span className="flex items-center gap-1.5">
             <Terminal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            {isVi
-              ? "Lệnh 1-Shot Linux SSH / Container (No-Docker)"
-              : "1-Shot Linux SSH / Container (No-Docker)"}
+            1-Shot Linux SSH / Container (No-Docker)
           </span>
           <Button
             type="button"
@@ -739,7 +692,7 @@ export function NodeSettingsTab({
             ) : (
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            {isVi ? "Sao chép lệnh" : "Copy Command"}
+            Copy Command
           </Button>
         </div>
         <pre className="text-[11px] leading-relaxed select-all whitespace-pre-wrap">
@@ -752,9 +705,7 @@ export function NodeSettingsTab({
           <div className="mb-2 flex items-center justify-between border-b border-border pb-2 data-label">
             <span className="flex items-center gap-1.5">
               <Terminal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              {isVi
-                ? "Bộ biến Runtime Variables chuẩn PaaS (Northflank / Koyeb / Render)"
-                : "Unified PaaS Runtime Variables (Northflank / Koyeb / Render)"}
+              Unified PaaS Runtime Variables (Northflank / Koyeb / Render)
             </span>
             <Button
               type="button"
@@ -768,7 +719,7 @@ export function NodeSettingsTab({
               ) : (
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {isVi ? "Sao chép Env" : "Copy Env"}
+              Copy Env
             </Button>
           </div>
           <pre className="text-[11px] leading-relaxed select-all whitespace-pre-wrap">

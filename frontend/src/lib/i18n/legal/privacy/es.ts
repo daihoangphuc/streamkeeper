@@ -22,7 +22,7 @@ const esPrivacy: PrivacyLegalCopy = {
       shortTitle: "Alcance y datos recopilados",
       title: "Alcance e información que recopilamos",
       intro:
-        "Esta Política de Privacidad se aplica a todos los visitantes y usuarios que acceden a StreamKeeper. Recopilamos únicamente los datos personales básicos estrictamente necesarios para operar la plataforma de manera segura (nunca datos personales sensibles ni perfiles de publicidad conductual):",
+        "Esta Política de Privacidad se aplica a los visitantes y usuarios internacionales elegibles que acceden a StreamKeeper desde fuera de Vietnam. El servicio no se ofrece en Vietnam y no recopila a sabiendas datos personales de usuarios ubicados en Vietnam. Recopilamos únicamente los datos personales básicos estrictamente necesarios para operar la plataforma de manera segura (nunca datos personales sensibles ni perfiles de publicidad conductual):",
       bulletGoogle:
         "Perfil de la cuenta de Google: dirección de correo electrónico, nombre visible y foto de perfil utilizados para crear e identificar tu cuenta.",
       bulletActivity:
@@ -66,7 +66,7 @@ const esPrivacy: PrivacyLegalCopy = {
       bulletGoogle:
         "Google Identity Services: autentica tu cuenta de Google cuando decides iniciar sesión.",
       bulletNetwork:
-        "Infraestructura global en la nube y seguridad de red: protege las conexiones, acelera la entrega de video entre regiones y puede procesar o almacenar datos en servidores remotos en la nube fuera de tu país con cifrado TLS/AES-256-GCM.",
+        "Infraestructura de seguridad en la nube de la UE y global: los servidores principales de cuentas y aplicaciones están alojados en Francia (Unión Europea), protegidos y entregados a través de la red perimetral global de Cloudflare con cifrado TLS y AES-256-GCM.",
       bulletPayment:
         "Socios de verificación de pagos (al mejorar de plan): reciben únicamente el código de pedido y el importe necesarios para confirmar la mejora.",
     },

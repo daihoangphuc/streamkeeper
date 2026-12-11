@@ -1,4 +1,4 @@
-"""Lightweight i18n with 12-language switching.
+"""Lightweight i18n with 11-language switching.
 
 Messages live in JSON files under `locales/<lang>.json`. Language is chosen
 per-request (see apps/api/middleware.py): ?lang= query > Accept-Language header
@@ -17,7 +17,6 @@ SUPPORTED = (
     "en",
     "ja",
     "tr",
-    "vi",
     "pt",
     "ko",
     "ru",

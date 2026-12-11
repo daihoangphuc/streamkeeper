@@ -41,9 +41,9 @@ export function useHealth(pollMs: number = DEFAULT_POLL_MS) {
     error: configured
       ? undefined
       : {
-          title: "Chưa cấu hình backend",
-          message: "Thiếu VITE_API_BASE_URL nên console không biết gọi API ở đâu.",
-          hint: "Tạo file .env từ .env.example rồi khởi động lại dev server.",
+          title: "Backend not configured",
+          message: "VITE_API_BASE_URL is missing, so the console cannot reach the API.",
+          hint: "Create .env from .env.example and restart the dev server.",
         },
   });
   const inflight = useRef<AbortController | null>(null);

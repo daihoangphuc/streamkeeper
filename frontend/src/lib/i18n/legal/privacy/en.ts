@@ -22,7 +22,7 @@ export const enPrivacy: PrivacyLegalCopy = {
       shortTitle: "Scope & Data Collected",
       title: "Scope & Information We Collect",
       intro:
-        "This Privacy Policy applies to all visitors and users accessing StreamKeeper. We collect only basic personal data strictly necessary to operate the platform securely (never sensitive personal data or behavioral advertising profiles):",
+        "This Privacy Policy applies to eligible international visitors and users accessing StreamKeeper outside Vietnam. The service is not offered in Vietnam and does not knowingly collect personal data from users located in Vietnam. We collect only basic personal data strictly necessary to operate the platform securely (never sensitive personal data or behavioral advertising profiles):",
       bulletGoogle:
         "Google account profile: email address, display name, and profile picture used to create and identify your account.",
       bulletActivity:
@@ -64,7 +64,7 @@ export const enPrivacy: PrivacyLegalCopy = {
       bulletGoogle:
         "Google Identity Services: authenticates your Google account when you choose to sign in.",
       bulletNetwork:
-        "Global cloud & network security infrastructure: protects connections, speeds up video delivery across regions, and may process or store data on remote cloud servers outside your country with TLS/AES-256-GCM encryption.",
+        "EU & global cloud security infrastructure: primary account and application servers are hosted in France (European Union), protected and delivered through Cloudflare's global edge network with TLS and AES-256-GCM encryption.",
       bulletPayment:
         "Payment verification partners (when upgrading): receive only the order code and amount required to confirm upgrades.",
     },

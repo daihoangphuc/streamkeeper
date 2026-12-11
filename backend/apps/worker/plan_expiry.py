@@ -138,19 +138,21 @@ async def purge_expired_trial_accounts_once(settings: Settings | None = None) ->
             if not ent.is_plan_expired or ent.configured_plan_tier != PLAN_FREE:
                 continue
             uid = user.id
+            auth_sub = user.auth_subject
+            u_email = user.email
             await erase_user_personal_data(
                 session,
                 user,
                 action="user.expired_trial_auto_purged",
                 consent_withdrawn=False,
             )
-            purged_user_ids.append(uid)
+            purged_user_ids.append((uid, auth_sub, u_email))
 
         if purged_user_ids:
             await session.commit()
 
-    for uid in purged_user_ids:
-        invalidate_api_key_cache(uid)
+    for uid, auth_sub, u_email in purged_user_ids:
+        invalidate_api_key_cache(uid, auth_subject=auth_sub, email=u_email)
 
     if purged_user_ids:
         log.info(

@@ -23,7 +23,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { useLang } from "@/lib/i18n";
 import { getNodeApiOrigin } from "@/lib/api-client";
 import { AdminGuard } from "@/components/admin-guard";
 
@@ -59,104 +58,6 @@ export const Route = createFileRoute("/guide")({
 });
 
 const content = {
-  vi: {
-    topbarTitle: "Hướng dẫn sử dụng",
-    topbarSubtitle: "Tài liệu vận hành & kiến trúc hệ thống",
-    docBadge: "Tài liệu hướng dẫn v2.0",
-    welcomeTitle: "Chào mừng bạn đến với tài liệu StreamKeeper",
-    welcomeDesc:
-      "StreamKeeper là hệ thống tự động theo dõi, ghi hình bài phát trực tiếp (Live Stream) từ TikTok và lưu trữ đám mây phân tán (Cloud Archive). Hệ thống chạy hoàn toàn tự động 24/7.",
-    feat1Title: "Tự động 24/7",
-    feat1Desc: "Tự động quét status & ghi hình HLS không làm rớt segment.",
-    feat2Title: "Không tốn Disk",
-    feat2Desc: "Đồng bộ trực tiếp phân đoạn video lên Cloud Archive theo thời gian thực.",
-    feat3Title: "Phân tán & Anti-Bot",
-    feat3Desc: "Hỗ trợ Edge Nodes chia tải & Proxy Pool chống bị chặn IP.",
-    tabs: {
-      nodes: "Edge Nodes",
-      proxies: "Proxies & Anti-Bot",
-      webhooks: "Webhooks",
-      workflow: "Discovery vs Targets",
-    },
-    nodes: {
-      title: "Edge Nodes (Node Phân Tán Ghi Hình)",
-      desc: "Mở rộng quy mô ghi hình không giới hạn bằng các máy chủ phụ (Worker Nodes)",
-      whatIs: "Edge Node là gì & Tại sao cần thiết?",
-      whatIsDesc:
-        "Khi bạn theo dõi hàng chục hoặc hàng trăm tài khoản TikTok cùng phát sóng một lúc, một máy chủ duy nhất có thể bị quá tải CPU/Băng thông. Edge Nodes cho phép bạn gắn thêm các VPS phụ từ nhiều vùng địa lý khác nhau để gánh tải ghi hình.",
-      allocTitle: "Tự động Phân bổ Slot (Slot Allocation)",
-      allocDesc:
-        "Mỗi Edge Node đăng ký số lượng luồng ghi hình tối đa (max_slots, ví dụ: 5 slots). Khi một kênh lên live, Master API tự động giao việc cho Node còn trống slot và có độ trễ thấp nhất.",
-      heartbeatTitle: "Nhịp tim Heartbeat & Auto-Failover",
-      heartbeatDesc:
-        "Mỗi 10 giây, Edge Node gửi nhịp tim báo cáo CPU/RAM và dung lượng đĩa còn trống về Master. Nếu 1 Node bị sập, Master tự động chuyển luồng ghi hình sang Node khác.",
-      dockerTitle: "Hướng dẫn chạy thêm 1 Edge Node mới",
-      dockerDesc:
-        "Trên bất kỳ máy chủ Linux/VPS nào khác, bạn chỉ cần tạo file docker-compose.yml với cấu hình sau:",
-      btnManage: "Quản lý Edge Nodes ngay",
-    },
-    proxies: {
-      title: "Proxies & Anti-Bot (Vượt Rào Cản TikTok)",
-      desc: "Xoay vòng IP và quản lý Proxy Pool chống bị chặn IP / Rate Limit HTTP 429",
-      whatIs: "Cơ chế chống chặn Anti-Bot của TikTok",
-      whatIsDesc:
-        "TikTok áp dụng cơ chế bảo mật rất nghiêm ngặt (WAF & Rate Limiting). Nếu server của bạn kiểm tra live status liên tục bằng 1 địa chỉ IP duy nhất, IP đó sẽ bị dính lỗi HTTP 429 Too Many Requests hoặc bắt giải Captcha.",
-      p1Title: "1. Rotating Proxy Pool",
-      p1Desc:
-        "StreamKeeper tự động xoay vòng IP từ danh sách Proxy (HTTP, HTTPS, SOCKS5) cho từng lượt quét polling.",
-      p2Title: "2. Cookie & Mobile Headers",
-      p2Desc:
-        "Hệ thống tự động giả lập User-Agent của ứng dụng TikTok Mobile và Web Player chuẩn để tránh bị phát hiện bot.",
-      p3Title: "3. Health Check & Quarantine",
-      p3Desc:
-        "Các Proxy bị hỏng hoặc bị TikTok tạm chặn IP sẽ bị đưa vào danh sách cách ly (Quarantine) để tự động phục hồi sau.",
-      formatTitle: "Định dạng Proxy hỗ trợ",
-      formatDesc1: "# Định dạng 1: HTTP / HTTPS Proxy có xác thực",
-      formatDesc2: "# Định dạng 2: SOCKS5 Proxy",
-      btnManage: "Cấu hình Proxies ngay",
-    },
-    webhooks: {
-      title: "Webhooks (Thông báo Sự Kiện Real-Time)",
-      desc: "Nhận thông báo tức thì tới Server / Discord / Slack của bạn qua HTTP POST",
-      whatIs: "Tích hợp Hệ thống Bên ngoài qua Webhook",
-      whatIsDesc:
-        "Khi một kênh bắt đầu phát live hoặc hoàn thành bản ghi hình, StreamKeeper sẽ tự động gửi một gói thông điệp HTTP POST JSON tới URL Webhook mà bạn cài đặt.",
-      eventsTitle: "Các sự kiện Webhook hỗ trợ:",
-      evLiveStarted: "Phát ra ngay khi hệ thống bắt đầu ghi hình phiên phát trực tiếp.",
-      evRecCompleted: "Phát ra khi buổi live kết thúc & video đã được lưu trữ an toàn.",
-      evRecFailed: "Báo động khi buổi ghi hình gặp sự cố gián đoạn hoặc lỗi mạng.",
-      evStatusChanged: "Cảnh báo khi target gặp lỗi kiểm tra trạng thái hoặc bị chặn bởi nền tảng.",
-      hmacTitle: "Chữ ký Bảo mật HMAC Signature",
-      hmacDesc:
-        "Mỗi request Webhook đi kèm header X-StreamKeeper-Signature mã hóa SHA256 bằng secret key để đảm bảo request thực sự đến từ StreamKeeper của bạn.",
-      btnManage: "Cài đặt Webhooks ngay",
-    },
-    workflow: {
-      title: "Phân biệt Discovery và Targets",
-      desc: "Hiểu rõ mục đích sử dụng & tối ưu hóa quy trình làm việc trên giao diện",
-      discoveryTitle: "Trang Discovery (/discovery)",
-      discoveryPurpose: "Mục đích: Tìm kiếm & Khám phá",
-      discoveryWhen:
-        "Khi nào nên dùng: Khi bạn chưa có username chính xác, muốn tìm kiếm streamer theo từ khóa (VD: diana, dance, gaming).",
-      discoveryFunc:
-        "Chức năng chính: Tra cứu thông tin profile TikTok, số lượng follower, bio, avatar và kiểm tra xem streamer đó có đang live hay không.",
-      discoveryAction:
-        "Hành động: Bấm nút + Track trên kết quả tìm kiếm để đưa streamer đó vào danh sách theo dõi tự động.",
-      discoveryBtn: "Đến trang Discovery",
-      targetsTitle: "Trang Targets (/targets)",
-      targetsPurpose: "Mục đích: Quản lý & Giám sát Watchlist",
-      targetsWhen:
-        "Khi nào nên dùng: Khi bạn đã có sẵn username chính xác (VD: @loantrinh9) hoặc cần quản lý danh sách kênh đã lưu.",
-      targetsFunc:
-        "Chức năng chính: Xem danh sách các kênh đang theo dõi, trạng thái phát sóng Live/Offline, chất lượng ghi hình (source, 1080p), bật/tắt tạm dừng ghi hình.",
-      targetsAction:
-        "Hành động: Thêm nhanh Target bằng Dialog + Thêm Target hoặc quản lý xóa/tạm dừng các target hiện có.",
-      targetsBtn: "Đến trang Targets",
-      tipTitle: "Mẹo quy trình chuẩn:",
-      tipDesc:
-        "Nếu bạn muốn tìm kênh hot mới ➔ Dùng Discovery. Nếu bạn đã có danh sách ID streamer từ trước ➔ Vào trực tiếp Targets và bấm + Thêm Target để nhập hàng loạt cực nhanh!",
-    },
-  },
   en: {
     topbarTitle: "User Guide",
     topbarSubtitle: "System operation & architecture documentation",
@@ -258,8 +159,7 @@ const content = {
 };
 
 function GuidePage() {
-  const lang = useLang();
-  const t = lang === "vi" ? content.vi : content.en;
+  const t = content.en;
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const [activeTab, setActiveTab] = useState<GuideTab>(search.tab ?? "nodes");
@@ -275,7 +175,7 @@ function GuidePage() {
       <Topbar title={t.topbarTitle} subtitle={t.topbarSubtitle} />
 
       <div className="page-container mx-auto w-full max-w-7xl">
-        {/* Banner Tổng quan */}
+        {/* Overview Banner */}
         <section className="panel grid-lines relative overflow-hidden p-4 sm:p-8">
           <div className="absolute inset-0 bg-gradient-to-br from-primary/10 via-transparent to-accent/10" />
           <div className="relative z-10 space-y-4">
@@ -314,7 +214,7 @@ function GuidePage() {
           </div>
         </section>
 
-        {/* Tabs Điều Hướng */}
+        {/* Navigation Tabs */}
         <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4 sm:space-y-6">
           <TabsList className="grid h-auto w-full grid-cols-2 gap-1 border border-border bg-surface p-1 sm:grid-cols-4">
             <TabsTrigger
@@ -604,7 +504,7 @@ function GuidePage() {
               </CardHeader>
               <CardContent className="space-y-5 p-4 pt-0 text-xs sm:space-y-6 sm:p-6 sm:pt-0 sm:text-sm">
                 <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
-                  {/* Cột Discovery */}
+                  {/* Discovery Column */}
                   <div className="space-y-3 rounded-xl border border-border bg-surface/50 p-4 sm:space-y-4 sm:p-5">
                     <div className="flex items-center gap-2 text-base font-bold text-primary sm:text-lg">
                       <Compass className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
@@ -628,7 +528,7 @@ function GuidePage() {
                     </div>
                   </div>
 
-                  {/* Cột Targets */}
+                  {/* Targets Column */}
                   <div className="space-y-3 rounded-xl border border-border bg-surface/50 p-4 sm:space-y-4 sm:p-5">
                     <div className="flex items-center gap-2 text-base font-bold text-success sm:text-lg">
                       <Radio className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />

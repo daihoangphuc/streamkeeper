@@ -626,5 +626,29 @@ await test("design system, a11y and modularity regressions", async () => {
     "routes/__root.tsx must mount LazyPrivacyConsentGate for unconsented non-admin users",
   );
 
+  // Territorial restriction (non-VN international service) + Vietnamese locale removal contracts
+  const indexHtmlSrc = fs.readFileSync(path.resolve(root, "index.html"), "utf8");
+  const i18nConfigSrc = fs.readFileSync(path.resolve(srcDir, "lib/i18n-config.ts"), "utf8");
+  assert.doesNotMatch(
+    indexHtmlSrc,
+    /Ghi hình livestream|Tự động theo dõi|vi:\s*"vi"/,
+    "frontend/index.html must use English metadata and exclude Vietnamese language mapping",
+  );
+  assert.doesNotMatch(
+    i18nConfigSrc,
+    /"vi"/,
+    "src/lib/i18n-config.ts must not register Vietnamese ('vi') in SUPPORTED_LANGS",
+  );
+  assert.match(
+    wranglerSrc,
+    /"BLOCKED_COUNTRIES"\s*:\s*"VN"/,
+    "frontend/wrangler.jsonc must enforce BLOCKED_COUNTRIES=VN at Cloudflare Edge",
+  );
+  assert.match(
+    wranglerSrc,
+    /"run_worker_first"\s*:\s*\[[\s\S]*"\/\*"/,
+    "frontend/wrangler.jsonc must run Worker first on HTML page routes so Edge geo-blocking applies before SPA assets",
+  );
+
   console.log("design system, a11y & modularity regressions: OK");
 });

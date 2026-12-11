@@ -13,7 +13,7 @@ import { indexBy } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import {
   Dialog,
   DialogContent,
@@ -56,7 +56,6 @@ const EVENT_CATALOG: EventType[] = [
 
 function WebhooksPage() {
   const tr = useT();
-  const vi = useLang() === "vi";
   const webhooksState = useWebhooks();
   const targetsState = useTargets();
 
@@ -88,7 +87,7 @@ function WebhooksPage() {
                 className={`h-3.5 w-3.5 ${webhooksState.loading ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />{" "}
-              {vi ? "Làm mới" : "Refresh"}
+              Refresh
             </Button>
             <NewWebhookDialog targets={targetsState.data ?? []} onCreated={webhooksState.refetch} />
           </div>
@@ -126,9 +125,8 @@ function WebhooksPage() {
         </section>
 
         <p className="font-mono text-[11px] text-muted-foreground">
-          {vi
-            ? "Tự động định dạng chuẩn mở cho Discord (Rich Embeds), Slack (Blocks), ntfy (Push Headers) hoặc JSON chung kèm chữ ký HMAC-SHA256."
-            : "Automatically formats payloads for Discord (Rich Embeds), Slack (Blocks), ntfy (Push Headers), or generic JSON with HMAC-SHA256 signatures."}
+          Automatically formats payloads for Discord (Rich Embeds), Slack (Blocks), ntfy (Push
+          Headers), or generic JSON with HMAC-SHA256 signatures.
         </p>
       </div>
     </>
@@ -145,7 +143,6 @@ function WebhookRow({
   onChanged: () => void;
 }) {
   const tr = useT();
-  const vi = useLang() === "vi";
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -157,12 +154,9 @@ function WebhookRow({
     setError(null);
     try {
       const res = await webhooksRepository.test(webhook.id);
-      toast.success(
-        vi
-          ? `Gửi thử thành công (${res.provider} · HTTP ${res.status_code})`
-          : `Test ping delivered (${res.provider} · HTTP ${res.status_code})`,
-        { description: webhook.url },
-      );
+      toast.success(`Test ping delivered (${res.provider} · HTTP ${res.status_code})`, {
+        description: webhook.url,
+      });
     } catch (err) {
       setError(err);
       const info = describeApiError(err);
@@ -177,7 +171,7 @@ function WebhookRow({
     setError(null);
     try {
       await webhooksRepository.remove(webhook.id);
-      toast.success(vi ? "Đã xoá webhook" : "Webhook removed", { description: webhook.url });
+      toast.success("Webhook removed", { description: webhook.url });
       setConfirmOpen(false);
       onChanged();
     } catch (err) {
@@ -240,7 +234,7 @@ function WebhookRow({
           size="sm"
           onClick={() => void sendTestPing()}
           disabled={busy || testing}
-          aria-label={vi ? `Gửi thử tới ${webhook.url}` : `Send test ping to ${webhook.url}`}
+          aria-label={`Send test ping to ${webhook.url}`}
           className="touch-expand gap-1.5"
         >
           {testing ? (
@@ -248,7 +242,7 @@ function WebhookRow({
           ) : (
             <Send className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           )}
-          <span className="hidden sm:inline">{vi ? "Gửi thử" : "Test"}</span>
+          <span className="hidden sm:inline">Test</span>
         </Button>
         <Button
           type="button"
@@ -256,7 +250,7 @@ function WebhookRow({
           size="iconSm"
           onClick={() => setConfirmOpen(true)}
           disabled={busy || testing}
-          aria-label={vi ? `Xoá webhook ${webhook.url}` : `Delete webhook ${webhook.url}`}
+          aria-label={`Delete webhook ${webhook.url}`}
           className="touch-expand shrink-0 text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
         >
           {busy ? (
@@ -271,7 +265,6 @@ function WebhookRow({
 }
 
 function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCreated: () => void }) {
-  const vi = useLang() === "vi";
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
@@ -314,16 +307,15 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button type="button" size="sm">
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" /> {vi ? "Thêm webhook" : "New webhook"}
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" /> New webhook
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{vi ? "Tạo webhook mới" : "New webhook"}</DialogTitle>
+          <DialogTitle>New webhook</DialogTitle>
           <DialogDescription>
-            {vi
-              ? "Hỗ trợ tự động định dạng cho Discord, Slack, ntfy.sh (hoặc ?format=ntfy) và mọi endpoint HTTPS JSON."
-              : "Auto-formats for Discord, Slack, ntfy.sh (or ?format=ntfy), and any custom HTTPS JSON endpoint."}
+            Auto-formats for Discord, Slack, ntfy.sh (or ?format=ntfy), and any custom HTTPS JSON
+            endpoint.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -348,7 +340,7 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
             />
           </div>
           <div className="space-y-1.5">
-            <Label id="webhook-events-label">{vi ? "Loại sự kiện" : "Event types"}</Label>
+            <Label id="webhook-events-label">Event types</Label>
             <div
               role="group"
               aria-labelledby="webhook-events-label"
@@ -372,13 +364,13 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
             </div>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="webhook-scope">{vi ? "Phạm vi" : "Scope"}</Label>
+            <Label htmlFor="webhook-scope">Scope</Label>
             <Select value={scope} onValueChange={setScope}>
               <SelectTrigger id="webhook-scope">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">{vi ? "Tất cả targets" : "All targets"}</SelectItem>
+                <SelectItem value="all">All targets</SelectItem>
                 {targets.map((t) => (
                   <SelectItem key={t.id} value={t.id}>
                     @{t.username}
@@ -388,7 +380,7 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="webhook-secret">{vi ? "Secret (tùy chọn)" : "Secret (optional)"}</Label>
+            <Label htmlFor="webhook-secret">Secret (optional)</Label>
             <Input
               id="webhook-secret"
               name="secret"
@@ -400,9 +392,7 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
               className="font-mono"
             />
             <p className="text-[11px] text-muted-foreground">
-              {vi
-                ? "Dùng để tạo chữ ký HMAC X-StreamKeeper-Signature; không bao giờ được gửi lại sau khi lưu."
-                : "Used for X-StreamKeeper-Signature HMAC verification; never returned after creation."}
+              Used for X-StreamKeeper-Signature HMAC verification; never returned after creation.
             </p>
           </div>
           {described ? (
@@ -421,13 +411,13 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
               onClick={() => setOpen(false)}
               disabled={submitting}
             >
-              {vi ? "Huỷ" : "Cancel"}
+              Cancel
             </Button>
             <Button type="submit" disabled={submitting || !url.trim() || events.length === 0}>
               {submitting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : null}{" "}
-              {vi ? "Tạo webhook" : "Create"}
+              Create
             </Button>
           </DialogFooter>
         </form>
