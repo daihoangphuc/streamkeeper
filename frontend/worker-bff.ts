@@ -1286,13 +1286,13 @@ async function handleLogout(request: Request, url: URL, env: BffEnv) {
 
   await revokeEdgeSessionState(env, rawSessionCookie, sessionExp, googleRefreshToken);
   const clearCookies = buildClearAuthCookies(isHttps, existingCookies);
+  // Preserve operator geo-bypass cookie (__Host-sk_geo_bypass) across logout:
+  // `clearCookies` already explicitly expires all session/PKCE cookie chunks,
+  // whereas `Clear-Site-Data: "cookies"` would wipe every cookie on the origin.
+  const hasGeoBypass = existingCookies.has(isHttps ? "__Host-sk_geo_bypass" : "sk_geo_bypass");
+  const clearSiteData = hasGeoBypass ? '"storage", "cache"' : '"cookies", "storage", "cache"';
 
-  return jsonResponse(
-    200,
-    { ok: true },
-    { "Clear-Site-Data": '"cookies", "storage", "cache"' },
-    clearCookies,
-  );
+  return jsonResponse(200, { ok: true }, { "Clear-Site-Data": clearSiteData }, clearCookies);
 }
 
 export async function handleBffRequest(

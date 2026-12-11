@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { describeApiError } from "@/lib/api-error";
 import { setApiKeyCredential } from "@/lib/auth-token";
-import { logoutBff, useBffSession } from "@/lib/bff-auth";
+import { logoutBff, markBffLoggingOut, useBffSession } from "@/lib/bff-auth";
 import { fmtDate } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { purgeGlobalQueryCache, qk } from "@/lib/queries";
@@ -96,6 +96,7 @@ export function PrivacyDataDialog({
         withdraw_consent: true,
       }),
     onSuccess: () => {
+      markBffLoggingOut(true);
       onOpenChange(false);
       setApiKeyCredential(null);
       purgeGlobalQueryCache();

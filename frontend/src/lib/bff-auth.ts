@@ -37,7 +37,16 @@ let state: BffSessionState = {
 };
 
 let initPromise: Promise<BffSessionState> | null = null;
+let loggingOut = false;
 const listeners = new Set<() => void>();
+
+export function isBffLoggingOut(): boolean {
+  return loggingOut;
+}
+
+export function markBffLoggingOut(active = true): void {
+  loggingOut = active;
+}
 
 function notify() {
   listeners.forEach((cb) => {
@@ -148,6 +157,12 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         });
       }
       const data = await parseJsonSafe(res);
+      if (res.status === 451) {
+        // Region blocked at Edge — reload so the clean HTTP 451 notice renders
+        // instead of falling back to the unconfigured API-key login form.
+        window.location.reload();
+        return state;
+      }
       const billingMode = parseBillingMode(data?.billingMode);
       const webAnalyticsToken =
         typeof data?.webAnalyticsToken === "string" && data.webAnalyticsToken.trim()
@@ -176,6 +191,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
           : undefined;
 
       if (authenticated) {
+        loggingOut = false;
         clearLegacyApiKey();
         if (email) {
           const existingHint = readUiBootHint();
@@ -278,6 +294,7 @@ export async function loginBffWithApiKey(
     throw new Error(detail);
   }
 
+  loggingOut = false;
   clearLegacyApiKey();
   setState({
     ...state,
@@ -300,6 +317,7 @@ export function startBffGoogleLogin(redirectPath?: string): void {
 }
 
 export async function logoutBff(): Promise<void> {
+  loggingOut = true;
   try {
     await fetch("/bff/logout", {
       method: "POST",

@@ -17,7 +17,7 @@ import { purgeGlobalQueryCache } from "@/lib/query-client";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
 import { setApiKeyCredential } from "@/lib/auth-token";
-import { logoutBff, useBffSession } from "@/lib/bff-auth";
+import { logoutBff, markBffLoggingOut, useBffSession } from "@/lib/bff-auth";
 import { usePwaInstall } from "@/lib/pwa-install";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
@@ -45,25 +45,29 @@ function useLogoutAction() {
   const bff = useBffSession();
 
   return () => {
+    markBffLoggingOut(true);
     setApiKeyCredential(null);
-    purgeGlobalQueryCache();
     if (bff.enabled) {
-      void logoutBff().then(() => {
+      void logoutBff().finally(() => {
+        void navigate({ to: "/login", replace: true }).finally(() => {
+          purgeGlobalQueryCache();
+        });
         void import("sonner").then(({ toast }) => {
           toast.success(tr("shell.logoutSuccess"), {
             description: tr("shell.logoutSuccessDesc"),
           });
         });
-        void navigate({ to: "/login" });
       });
       return;
     }
+    void navigate({ to: "/login", replace: true }).finally(() => {
+      purgeGlobalQueryCache();
+    });
     void import("sonner").then(({ toast }) => {
       toast.success(tr("shell.logoutSuccess"), {
         description: tr("shell.logoutSuccessDesc"),
       });
     });
-    void navigate({ to: "/login" });
   };
 }
 

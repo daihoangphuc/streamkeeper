@@ -1930,7 +1930,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           MEDIA_SIGNING_SECRET: "shared-origin-signing-secret-32chars!",
         };
 
-        // (a) VN visitor on HTML page -> 451 HTML
+        // (a) VN visitor on HTML page -> 451 HTML with neutral region-unavailable message
         const vnHtml = await w.default.fetch(
           new Request("https://app.example.com/login", {
             headers: { "CF-IPCountry": "VN", Accept: "text/html" },
@@ -1939,7 +1939,9 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         );
         assert.equal(vnHtml.status, 451);
         assert.match(vnHtml.headers.get("content-type") || "", /text\/html/);
-        assert.match(await vnHtml.text(), /Not Available in Your Region/);
+        const vnHtmlBody = await vnHtml.text();
+        assert.match(vnHtmlBody, /Not Available in Your Region/);
+        assert.doesNotMatch(vnHtmlBody, /Vietnam|\(VN\)/i);
 
         // (b) VN visitor on API route -> 451 JSON
         const vnApi = await w.default.fetch(
@@ -2023,6 +2025,31 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           geoEnv,
         );
         assert.equal(ipBypassHtml.status, 200);
+
+        // (h2) Logout with operator __Host-sk_geo_bypass cookie must NOT emit Clear-Site-Data: "cookies"
+        //      (otherwise logging out from Admin would immediately wipe the operator's geo-bypass cookie!)
+        const bypassLogoutRes = await w.default.fetch(
+          new Request("https://app.example.com/bff/logout", {
+            method: "POST",
+            headers: {
+              "CF-IPCountry": "VN",
+              Origin: "https://app.example.com",
+              "X-Requested-With": "StreamKeeper",
+              Cookie: `${cookiePair}; __Host-sk_session=dummy`,
+            },
+          }),
+          geoEnv,
+        );
+        assert.equal(bypassLogoutRes.status, 200);
+        assert.doesNotMatch(
+          bypassLogoutRes.headers.get("clear-site-data") || "",
+          /"cookies"/,
+          "logout with geo-bypass cookie must preserve __Host-sk_geo_bypass",
+        );
+        assert.ok(
+          getSetCookies(bypassLogoutRes).some((c) => /^__Host-sk_session=;.*Max-Age=0/i.test(c)),
+          "logout must still explicitly expire __Host-sk_session",
+        );
 
         // (i) /bff/geo-lock clears bypass cookie
         const lockRes = await w.default.fetch(

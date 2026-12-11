@@ -21,7 +21,7 @@ import { useDocumentTitle } from "@/hooks/use-document-title";
 import { isAdminOnlyPath } from "@/lib/admin-routes";
 import { stripTrailingSlashes } from "@/lib/api-client";
 import { hasAnyAuthCredential } from "@/lib/auth-token";
-import { useBffSelector } from "@/lib/bff-auth";
+import { isBffLoggingOut, useBffSelector } from "@/lib/bff-auth";
 import { isRtlLang, useLang, useT } from "@/lib/i18n";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useCurrentUser } from "@/lib/use-current-user";
@@ -183,7 +183,7 @@ function RootContent() {
       void navigate({
         to: "/login",
         replace: true,
-        search: { redirect: pathname } as never,
+        search: isBffLoggingOut() ? undefined : ({ redirect: pathname } as never),
       });
     }
   }, [bffChecked, hasAuth, isPublicRoute, pathname, navigate]);

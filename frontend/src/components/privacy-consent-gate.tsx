@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { describeApiError } from "@/lib/api-error";
 import { setApiKeyCredential } from "@/lib/auth-token";
-import { logoutBff, useBffSession } from "@/lib/bff-auth";
+import { logoutBff, markBffLoggingOut, useBffSession } from "@/lib/bff-auth";
 import { useT } from "@/lib/i18n";
 import { clearPendingPrivacyConsent, hasPendingPrivacyConsent } from "@/lib/privacy-consent";
 import { purgeGlobalQueryCache, qk } from "@/lib/queries";
@@ -78,6 +78,7 @@ export function PrivacyConsentGate() {
   }
 
   function handleSignOut() {
+    markBffLoggingOut(true);
     setApiKeyCredential(null);
     purgeGlobalQueryCache();
     if (bff.enabled) {

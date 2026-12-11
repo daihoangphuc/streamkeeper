@@ -183,8 +183,7 @@ function prefersJson(request: Request, url: URL): boolean {
   return accept.includes("application/json") && !accept.includes("text/html");
 }
 
-function buildGeoBlockedHtml(country: string): string {
-  const safeCode = ISO_COUNTRY_RE.test(country) ? country : "XX";
+function buildGeoBlockedHtml(): string {
   return `<!doctype html>
 <html lang="en" dir="ltr">
 <head>
@@ -215,10 +214,10 @@ function buildGeoBlockedHtml(country: string): string {
 </head>
 <body>
   <main role="main">
-    <div class="code">HTTP 451 · Region Restricted (${safeCode})</div>
+    <div class="code">HTTP 451 · Service Unavailable</div>
     <h1>Service Not Available in Your Region</h1>
-    <p>StreamKeeper is operated for international users outside Vietnam and is not available to visitors or accounts located in Vietnam (${safeCode}).</p>
-    <p>Access, sign-up, and API usage from this region are disabled in accordance with our Terms of Service.</p>
+    <p>StreamKeeper is currently not available in your country or region.</p>
+    <p>Access, account registration, and API usage are not supported from your current location in accordance with our Terms of Service.</p>
   </main>
 </body>
 </html>`;
@@ -236,7 +235,7 @@ export function buildGeoBlockedResponse(request: Request, url: URL, country: str
   if (prefersJson(request, url)) {
     return new Response(
       JSON.stringify({
-        detail: `StreamKeeper is not available in your region (${country}).`,
+        detail: "StreamKeeper is currently not available in your country or region.",
         code: "region_blocked",
         country,
       }),
@@ -249,7 +248,7 @@ export function buildGeoBlockedResponse(request: Request, url: URL, country: str
       },
     );
   }
-  return new Response(buildGeoBlockedHtml(country), {
+  return new Response(buildGeoBlockedHtml(), {
     status: 451,
     headers: {
       ...baseHeaders,

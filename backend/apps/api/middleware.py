@@ -726,7 +726,7 @@ class GeoBlockMiddleware:
 
         body = json.dumps(
             {
-                "detail": f"StreamKeeper is not available in your region ({country}).",
+                "detail": "StreamKeeper is currently not available in your country or region.",
                 "code": "region_blocked",
                 "country": country,
             }

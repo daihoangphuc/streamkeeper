@@ -22,7 +22,13 @@ import {
   type ValidationIssue,
 } from "@/lib/api-error";
 import { getEffectiveAuthToken, setExplicitAuthToken } from "@/lib/auth-token";
-import { initBffSession, isBffChecked, isBffEnabled, markBffUnauthorized } from "@/lib/bff-auth";
+import {
+  initBffSession,
+  isBffChecked,
+  isBffEnabled,
+  isBffLoggingOut,
+  markBffUnauthorized,
+} from "@/lib/bff-auth";
 import { getLang } from "@/lib/i18n";
 import { purgeGlobalQueryCache } from "@/lib/query-client";
 
@@ -85,6 +91,7 @@ const PUBLIC_PATHS = new Set(["/login", "/privacy", "/terms", "/pricing"]);
 
 function defaultUnauthorizedHandler() {
   if (typeof window === "undefined") return;
+  if (isBffLoggingOut()) return;
   if (isBffEnabled()) {
     markBffUnauthorized();
     purgeGlobalQueryCache();
