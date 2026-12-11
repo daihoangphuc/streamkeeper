@@ -130,7 +130,7 @@ ENV LD_PRELOAD=/usr/local/lib/libmimalloc.so \
 
 USER 10001:10001
 RUN /usr/local/bin/streamkeeper-transmuxer --version \
-    && python -c "import orjson, uvloop, httptools; print('runtime ok')"
+    && python -c "import pydantic_core, uvloop, httptools; print('runtime ok')"
 
 EXPOSE 8000
 
