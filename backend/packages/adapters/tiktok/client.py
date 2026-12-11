@@ -15,9 +15,9 @@ from collections import OrderedDict
 import httpx
 
 try:
-    import orjson as _orjson
+    from pydantic_core import from_json as _fast_from_json
 except ImportError:  # pragma: no cover - optional fast JSON path
-    _orjson = None
+    _fast_from_json = None
 
 from tenacity import (
     retry,
@@ -235,14 +235,19 @@ class TikTokClient:
             if proxy:
                 self.proxy_pool.record_success(proxy, latency_ms=latency_ms)
             if as_json:
-                raw_bytes = resp.content.strip()
+                raw_content = resp.content
+                if isinstance(raw_content, (bytes, bytearray)):
+                    raw_bytes = bytes(raw_content).strip()
+                else:
+                    raw_text = resp.text.strip() if isinstance(resp.text, str) else ""
+                    raw_bytes = raw_text.encode("utf-8")
                 if not raw_bytes:
                     return {}
                 try:
-                    if _orjson is not None:
-                        return _orjson.loads(raw_bytes)
+                    if _fast_from_json is not None:
+                        return _fast_from_json(raw_bytes)
                     return json.loads(raw_bytes.decode("utf-8"))
-                except (ValueError, json.JSONDecodeError) as jde:
+                except (ValueError, TypeError, json.JSONDecodeError) as jde:
                     log.info(
                         "tiktok.invalid_json_response",
                         url=url,

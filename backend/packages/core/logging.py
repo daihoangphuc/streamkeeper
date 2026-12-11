@@ -9,9 +9,9 @@ import re
 import structlog
 
 try:
-    import orjson as _orjson
+    from pydantic_core import to_json as _fast_to_json
 except ImportError:  # pragma: no cover - optional fast JSON path
-    _orjson = None
+    _fast_to_json = None
 
 from packages.core.log_hub import log_hub
 
@@ -211,8 +211,8 @@ def _capture_log(logger, method_name, event_dict):  # noqa: ANN001
 
 
 def _json_dumps_fast(obj: object, **_kwargs: object) -> str:
-    if _orjson is not None:
-        return _orjson.dumps(obj, default=str).decode("utf-8")
+    if _fast_to_json is not None:
+        return _fast_to_json(obj, fallback=str).decode("utf-8")
     import json
 
     return json.dumps(obj, default=str)

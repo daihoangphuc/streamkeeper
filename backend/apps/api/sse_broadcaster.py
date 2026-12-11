@@ -9,9 +9,9 @@ from typing import Any
 from uuid import UUID
 
 try:
-    import orjson as _orjson
-except ImportError:  # pragma: no cover - fallback when optional orjson is absent
-    _orjson = None
+    from pydantic_core import to_json as _fast_to_json
+except ImportError:  # pragma: no cover - fallback when pydantic_core is absent
+    _fast_to_json = None
 
 from sqlalchemy import literal, select
 
@@ -45,8 +45,8 @@ DROPPABLE_EVENT_TYPES = frozenset({
 
 
 def format_sse(payload: dict) -> str:
-    if _orjson is not None:
-        return f"data: {_orjson.dumps(payload).decode('utf-8')}\n\n"
+    if _fast_to_json is not None:
+        return f"data: {_fast_to_json(payload, fallback=str).decode('utf-8')}\n\n"
     return f"data: {json.dumps(payload)}\n\n"
 
 

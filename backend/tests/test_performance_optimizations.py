@@ -230,9 +230,9 @@ async def test_composite_and_partial_perf_indexes_exist_and_migration_0027_round
 
 
 @pytest.mark.asyncio
-async def test_thumbnail_prewarm_batch_check_semaphore_and_orjson_sse(tmp_path):
-    """Verify non-blocking thumb check, concurrency bound, tempfile helper, and orjson SSE."""
-    assert sse_broadcaster._orjson is not None
+async def test_thumbnail_prewarm_batch_check_semaphore_and_rust_json_sse(tmp_path):
+    """Verify non-blocking thumb check, concurrency bound, tempfile helper, and Rust JSON SSE."""
+    assert sse_broadcaster._fast_to_json is not None
     sse_line = format_sse({"type": "hello", "n": 42})
     assert sse_line.startswith("data: ") and sse_line.endswith("\n\n")
     assert json.loads(sse_line[len("data: ") :]) == {"type": "hello", "n": 42}
