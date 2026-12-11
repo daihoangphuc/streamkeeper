@@ -625,6 +625,15 @@ await test("design system, a11y and modularity regressions", async () => {
     /LazyPrivacyConsentGate[\s\S]*requiresPrivacyConsent/,
     "routes/__root.tsx must mount LazyPrivacyConsentGate for unconsented non-admin users",
   );
+  const consentGateSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/privacy-consent-gate.tsx"),
+    "utf8",
+  );
+  assert.match(
+    consentGateSrc,
+    /useState<boolean>\(\(\)\s*=>\s*hasPendingPrivacyConsent\(\)\)[\s\S]*\|\|\s*autoSubmitting/,
+    "privacy-consent-gate.tsx must suppress the modal while auto-submitting fresh /login consent",
+  );
 
   // Territorial restriction (non-VN international service) + Vietnamese locale removal contracts
   const indexHtmlSrc = fs.readFileSync(path.resolve(root, "index.html"), "utf8");

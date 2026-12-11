@@ -16,7 +16,7 @@ import { describeApiError } from "@/lib/api-error";
 import { setApiKeyCredential } from "@/lib/auth-token";
 import { logoutBff, useBffSession } from "@/lib/bff-auth";
 import { useT } from "@/lib/i18n";
-import { consumePendingPrivacyConsent } from "@/lib/privacy-consent";
+import { clearPendingPrivacyConsent, hasPendingPrivacyConsent } from "@/lib/privacy-consent";
 import { purgeGlobalQueryCache, qk } from "@/lib/queries";
 import { usersRepository } from "@/lib/repositories/users";
 import { useCurrentUser } from "@/lib/use-current-user";
@@ -32,37 +32,48 @@ export function PrivacyConsentGate() {
   const checkboxId = useId();
   const [checked, setChecked] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [autoSubmitting, setAutoSubmitting] = useState<boolean>(() => hasPendingPrivacyConsent());
   const autoSubmittedRef = useRef(false);
 
   const consentMutation = useMutation({
-    mutationFn: (policyVersion: string) =>
+    mutationFn: ({ policyVersion }: { policyVersion: string; silent?: boolean }) =>
       usersRepository.recordMyConsent({
         accepted: true,
         policy_version: policyVersion,
         purposes: ["account_authentication", "service_operation"],
       }),
-    onSuccess: (updatedProfile) => {
+    onSuccess: (updatedProfile, vars) => {
+      clearPendingPrivacyConsent();
       queryClient.setQueryData(qk.currentUser(), updatedProfile);
       setErrorMsg("");
-      void import("sonner").then(({ toast }) => {
-        toast.success(tr("privacy.gateRecordedToast"));
-      });
+      if (!vars.silent) {
+        void import("sonner").then(({ toast }) => {
+          toast.success(tr("privacy.gateRecordedToast"));
+        });
+      }
     },
     onError: (err) => {
+      clearPendingPrivacyConsent();
+      setAutoSubmitting(false);
       setErrorMsg(describeApiError(err).message);
     },
   });
 
   // Automatically persist consent right after OAuth redirect if the user already ticked
-  // the explicit unchecked opt-in box on /login within the last 15 minutes.
+  // the explicit unchecked opt-in box on /login within the last 15 minutes, without
+  // flashing the modal while the background request is in flight.
   useEffect(() => {
     if (!user || isAdmin || !requiresPrivacyConsent || autoSubmittedRef.current) return;
-    if (!consumePendingPrivacyConsent()) return;
+    if (!hasPendingPrivacyConsent()) {
+      setAutoSubmitting(false);
+      return;
+    }
     autoSubmittedRef.current = true;
-    consentMutation.mutate(currentPrivacyPolicyVersion);
+    setAutoSubmitting(true);
+    consentMutation.mutate({ policyVersion: currentPrivacyPolicyVersion, silent: true });
   }, [user, isAdmin, requiresPrivacyConsent, currentPrivacyPolicyVersion, consentMutation]);
 
-  if (!user || isAdmin || !requiresPrivacyConsent) {
+  if (!user || isAdmin || !requiresPrivacyConsent || autoSubmitting) {
     return null;
   }
 
@@ -152,7 +163,7 @@ export function PrivacyConsentGate() {
           <Button
             type="button"
             disabled={!checked || consentMutation.isPending}
-            onClick={() => consentMutation.mutate(currentPrivacyPolicyVersion)}
+            onClick={() => consentMutation.mutate({ policyVersion: currentPrivacyPolicyVersion })}
           >
             {consentMutation.isPending ? (
               <>
