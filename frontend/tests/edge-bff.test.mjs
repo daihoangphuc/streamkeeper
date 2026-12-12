@@ -2272,10 +2272,10 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const frameRes = adsMod.handleAdFrameRequest(new Request(frameUrl), frameUrl, adEnv);
       assert.equal(frameRes.status, 200);
       assert.equal(frameRes.headers.get("x-frame-options"), "SAMEORIGIN");
-      assert.equal(frameRes.headers.get("referrer-policy"), "no-referrer");
+      assert.equal(frameRes.headers.get("referrer-policy"), "origin");
       assert.equal(frameRes.headers.get("cache-control"), "no-store");
       const frameCsp = frameRes.headers.get("content-security-policy") ?? "";
-      assert.match(frameCsp, /script-src 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
+      assert.match(frameCsp, /script-src 'nonce-[A-Za-z0-9+/=]+' 'unsafe-inline'/);
       assert.match(frameCsp, /frame-ancestors 'self'/);
       assert.match(frameCsp, /object-src 'none'/);
       assert.match(frameCsp, /base-uri 'none'/);

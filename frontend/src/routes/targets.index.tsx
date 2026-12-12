@@ -101,6 +101,7 @@ function TargetsPage() {
     isPlanExpired,
     isTrial,
     trialDaysRemaining,
+    freeCheckinEnabled,
   } = useCurrentUser();
   const gridClass = isAdmin ? ADMIN_GRID : USER_GRID;
   const [query, setQuery] = useState(initialSearch.q ?? "");
@@ -187,8 +188,12 @@ function TargetsPage() {
           : planExpired
             ? tr("shell.planExpiredShort")
             : isTrial && trialDaysRemaining
-              ? tr("shell.planTrialDays", { days: trialDaysRemaining })
-              : tr("shell.planTrial7d");
+              ? freeCheckinEnabled
+                ? tr("checkin.planBadgeDays", { days: trialDaysRemaining })
+                : tr("shell.planTrialDays", { days: trialDaysRemaining })
+              : freeCheckinEnabled
+                ? tr("checkin.planBadgeFree")
+                : tr("shell.planTrial7d");
   const subtitle = targetsState.initialLoading
     ? isAdmin
       ? "Loading targets…"

@@ -673,8 +673,8 @@ await test("design system, a11y and modularity regressions", async () => {
   );
   assert.match(
     adSlotSrc,
-    /referrerPolicy="no-referrer"/,
-    "AdSlot iframe must strip Referer header for privacy",
+    /referrerPolicy="(?:origin|no-referrer)"/,
+    "AdSlot iframe must never leak private recording paths in the Referer header",
   );
   assert.match(
     publicShellSrc,

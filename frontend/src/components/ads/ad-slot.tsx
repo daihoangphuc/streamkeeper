@@ -152,7 +152,7 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
             width={plan.width}
             height={plan.height}
             loading={eager ? "eager" : "lazy"}
-            referrerPolicy="no-referrer"
+            referrerPolicy="origin"
             sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
             className="max-w-full border-0 bg-transparent"
             style={{ width: `${plan.width}px`, height: `${plan.height}px` }}

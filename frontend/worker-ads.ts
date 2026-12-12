@@ -334,7 +334,9 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "SAMEORIGIN",
-    "Referrer-Policy": "no-referrer",
+    // Origin-only referrer proves approved domain ownership (https://streamkeeper.dpdns.org/)
+    // to ad networks without ever leaking private paths or query parameters.
+    "Referrer-Policy": "origin",
     "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "geolocation=(), camera=(), microphone=(), payment=()",
     "X-Robots-Tag": "noindex, nofollow",
@@ -372,14 +374,17 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
   const { width, height } = ADSTERRA_DIMENSIONS[format];
   const nonce = generateCspNonce();
 
-  // Per-request cryptographic nonce + strict-dynamic isolates execution strictly
-  // to the operator-configured Adsterra invoke loader and its children, while
-  // frame-ancestors 'self' prevents third-party sites from framing this endpoint.
+  // Ad-frame runs inside an opaque-origin sandbox (no allow-same-origin, no allow-top-navigation)
+  // with zero user session/cookies. Avoid `'strict-dynamic'` here so ad loaders that inject
+  // parser-inserted creatives via `document.write` render reliably while still enforcing
+  // HTTPS-only origins, `frame-ancestors 'self'`, `base-uri 'none'`, and `object-src 'none'`.
   const csp = [
     "default-src 'none'",
-    `script-src 'nonce-${nonce}' 'strict-dynamic' https://${host} https:`,
-    "style-src 'unsafe-inline'",
-    "img-src https: data:",
+    `script-src 'nonce-${nonce}' 'unsafe-inline' https://${host} https:`,
+    "style-src 'unsafe-inline' https:",
+    "img-src https: data: blob:",
+    "font-src https: data:",
+    "media-src https: blob:",
     "frame-src https:",
     "connect-src https:",
     "frame-ancestors 'self'",
@@ -392,7 +397,7 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="origin">
 <style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;}</style>
 </head>
 <body>
