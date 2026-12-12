@@ -507,6 +507,13 @@ const zhCNCore: CoreDict = {
   "ads.exportGateDesc": "短暂的赞助等待可让 MP4 导出保持 100% 免费且无需订阅。",
   "ads.exportGateWaitBtn": "{seconds}秒后就绪…",
   "ads.exportGateContinueBtn": "继续导出 MP4",
+  "ads.adblockTitle": "请暂停广告拦截器",
+  "ads.adblockDesc": "StreamKeeper 没有任何付费订阅，依靠清爽且不打扰的广告保持 100% 免费运行。",
+  "ads.adblockInlineDesc":
+    "检测到广告拦截器。请将 StreamKeeper 加入白名单，以支持 24/7 自动录制与 MP4 导出持续免费。",
+  "ads.adblockStepHint": "请为 {host} 暂停广告拦截插件（或 VPN 广告过滤），然后刷新此页面。",
+  "ads.adblockReloadBtn": "已暂停 — 刷新页面",
+  "ads.adblockContinueBtn": "仍然继续",
 };
 
 export default zhCNCore;

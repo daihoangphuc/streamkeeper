@@ -540,6 +540,15 @@ const esCore: CoreDict = {
     "Una breve pausa patrocinada mantiene las exportaciones MP4 100% gratuitas y sin suscripción.",
   "ads.exportGateWaitBtn": "Listo en {seconds}s…",
   "ads.exportGateContinueBtn": "Continuar exportación MP4",
+  "ads.adblockTitle": "Pausa tu bloqueador de anuncios",
+  "ads.adblockDesc":
+    "StreamKeeper no tiene suscripciones de pago y se mantiene 100% gratis gracias a anuncios limpios y no intrusivos.",
+  "ads.adblockInlineDesc":
+    "Se detectó un bloqueador de anuncios. Permite anuncios en StreamKeeper para mantener gratis la grabación 24/7 y MP4.",
+  "ads.adblockStepHint":
+    "Pausa tu bloqueador de anuncios (o filtro de VPN) para {host} y recarga esta página.",
+  "ads.adblockReloadBtn": "Ya lo pausé — Recargar",
+  "ads.adblockContinueBtn": "Continuar de todos modos",
 };
 
 export default esCore;

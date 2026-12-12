@@ -542,6 +542,15 @@ const msCore: CoreDict = {
     "Hentian tajaan ringkas memastikan eksport MP4 kekal 100% percuma tanpa langganan.",
   "ads.exportGateWaitBtn": "Sedia dalam {seconds}s…",
   "ads.exportGateContinueBtn": "Teruskan eksport MP4",
+  "ads.adblockTitle": "Sila jeda penyekat iklan anda",
+  "ads.adblockDesc":
+    "StreamKeeper tiada langganan berbayar dan kekal 100% percuma melalui iklan bersih yang tidak mengganggu.",
+  "ads.adblockInlineDesc":
+    "Penyekat iklan dikesan. Sila benarkan StreamKeeper untuk mengekalkan rakaman 24/7 dan eksport MP4 secara percuma.",
+  "ads.adblockStepHint":
+    "Jeda penyekat iklan (atau penapis iklan VPN) untuk {host}, kemudian muat semula halaman ini.",
+  "ads.adblockReloadBtn": "Sudah jeda — Muat semula",
+  "ads.adblockContinueBtn": "Teruskan juga",
 };
 
 export default msCore;

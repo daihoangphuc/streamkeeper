@@ -540,6 +540,15 @@ const ruCore: CoreDict = {
     "Короткая спонсорская пауза позволяет сохранять экспорт MP4 на 100% бесплатным без подписки.",
   "ads.exportGateWaitBtn": "Готово через {seconds}с…",
   "ads.exportGateContinueBtn": "Перейти к экспорту MP4",
+  "ads.adblockTitle": "Пожалуйста, отключите блокировщик рекламы",
+  "ads.adblockDesc":
+    "В StreamKeeper нет платных подписок — сервис остаётся на 100% бесплатным благодаря ненавязчивой рекламе.",
+  "ads.adblockInlineDesc":
+    "Обнаружен блокировщик рекламы. Добавьте StreamKeeper в исключения, чтобы запись 24/7 и экспорт MP4 оставались бесплатными.",
+  "ads.adblockStepHint":
+    "Приостановите блокировщик рекламы (или фильтр рекламы в VPN) для {host} и обновите страницу.",
+  "ads.adblockReloadBtn": "Отключил — Обновить",
+  "ads.adblockContinueBtn": "Продолжить всё равно",
 };
 
 export default ruCore;

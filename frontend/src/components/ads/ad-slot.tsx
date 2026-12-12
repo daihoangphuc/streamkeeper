@@ -1,9 +1,13 @@
-import { ExternalLink, Sparkles } from "lucide-react";
+import { ExternalLink, RefreshCw, ShieldAlert, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { Button } from "@/components/ui/button";
 import { useAdConsent } from "@/lib/ad-consent";
+import { markAdblockDetected } from "@/lib/adblock-state";
 import {
   type AdPlacement,
+  type PublicAdSponsorConfig,
+  isTrustedAdFrameMessage,
   isVerifiedCrossOriginSafeFrame,
   resolveAdRenderPlan,
 } from "@/lib/ads-config";
@@ -33,6 +37,56 @@ function useIsCompactViewport(): boolean {
   return compact;
 }
 
+function SponsorCard({
+  sponsor,
+  containerRef,
+  className,
+}: {
+  sponsor: PublicAdSponsorConfig;
+  containerRef: React.RefObject<HTMLElement | null>;
+  className?: string;
+}) {
+  const tr = useT();
+  return (
+    <aside
+      ref={containerRef}
+      aria-label={tr("ads.sponsoredLabel")}
+      style={{ contain: "layout style paint" }}
+      className={cn(
+        "rounded-xl border border-border bg-surface/70 px-4 py-3 text-card-foreground",
+        className,
+      )}
+    >
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+          <Sparkles className="h-3 w-3 text-primary" aria-hidden="true" />
+          {sponsor.badge || tr("ads.sponsoredLabel")}
+        </span>
+        <span className="text-[11px] text-muted-foreground">{tr("ads.keepsServiceFree")}</span>
+      </div>
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div className="min-w-0 space-y-0.5">
+          <div className="truncate text-sm font-semibold text-foreground">{sponsor.title}</div>
+          {sponsor.desc ? (
+            <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+              {sponsor.desc}
+            </p>
+          ) : null}
+        </div>
+        <a
+          href={sponsor.url}
+          target="_blank"
+          rel="noopener noreferrer sponsored"
+          className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-3 text-xs font-semibold text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span>{sponsor.cta}</span>
+          <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        </a>
+      </div>
+    </aside>
+  );
+}
+
 export interface AdSlotProps {
   placement: AdPlacement;
   /** Hide ads automatically for privileged admin views unless previewing user UI. */
@@ -43,7 +97,8 @@ export interface AdSlotProps {
 }
 
 /**
- * CSP-safe, zero-CLS, theme-matched advertisement container.
+ * CSP-safe, zero-CLS, theme-matched advertisement container with zero-false-positive
+ * AdBlock recovery.
  *
  * - Reserves exact creative height upfront with CSS containment (`contain: layout style paint`).
  * - Syncs active `color-scheme` (`dark` / `light`) onto both the `<iframe>` and `/bff/ad-frame`
@@ -53,6 +108,9 @@ export interface AdSlotProps {
  *   - Verified cross-origin IAB SafeFrame (`ADS_FRAME_ORIGIN`): grants `allow-same-origin` ONLY
  *     after `isVerifiedCrossOriginSafeFrame()` proves strict origin separation from the app.
  *   - Never grants `allow-top-navigation` in any mode.
+ * - Listens exclusively to verified `sk-ad-status` messages from its own iframe; when a client
+ *   ad blocker blocks the network script, cleanly swaps to the first-party sponsor card (if set)
+ *   or a polite inline recovery card.
  */
 export function AdSlot({ placement, hidden = false, eager = false, className }: AdSlotProps) {
   const tr = useT();
@@ -74,7 +132,17 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
   );
 
   const containerRef = useRef<HTMLElement | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [visible, setVisible] = useState<boolean>(eager);
+  const [blockedSrc, setBlockedSrc] = useState<string | null>(null);
+
+  const planSrc = plan.kind === "iframe" ? plan.src : null;
+  const planProvider = plan.kind === "iframe" ? plan.provider : null;
+  const currentOrigin = typeof window !== "undefined" ? window.location.origin : "";
+  const useSafeFrameSandbox =
+    plan.kind === "iframe" &&
+    Boolean(plan.crossOriginSafeFrame) &&
+    isVerifiedCrossOriginSafeFrame(plan.src, adsConfig?.frameOrigin, currentOrigin);
 
   useEffect(() => {
     if (eager || visible || plan.kind === "none") return;
@@ -96,56 +164,91 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
     return () => observer.disconnect();
   }, [eager, visible, plan.kind]);
 
+  useEffect(() => {
+    if (!visible || planProvider !== "adsterra" || !planSrc || typeof window === "undefined") {
+      return;
+    }
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        !isTrustedAdFrameMessage(
+          event,
+          iframeRef.current?.contentWindow,
+          adsConfig?.frameOrigin,
+          currentOrigin,
+          useSafeFrameSandbox,
+        )
+      ) {
+        return;
+      }
+      const data = event.data as { type?: unknown; status?: unknown } | null;
+      if (!data || typeof data !== "object" || data.type !== "sk-ad-status") {
+        return;
+      }
+      if (data.status === "blocked") {
+        setBlockedSrc(planSrc);
+        markAdblockDetected();
+      } else if (data.status === "loaded") {
+        setBlockedSrc((prev) => (prev === planSrc ? null : prev));
+      }
+    };
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [visible, planProvider, planSrc, adsConfig?.frameOrigin, currentOrigin, useSafeFrameSandbox]);
+
   if (plan.kind === "none") {
     return null;
   }
 
   if (plan.kind === "sponsor") {
-    const { sponsor } = plan;
+    return <SponsorCard sponsor={plan.sponsor} containerRef={containerRef} className={className} />;
+  }
+
+  const isBlocked = blockedSrc !== null && blockedSrc === plan.src;
+  if (isBlocked) {
+    if (adsConfig?.sponsor) {
+      return (
+        <SponsorCard
+          sponsor={adsConfig.sponsor}
+          containerRef={containerRef}
+          className={className}
+        />
+      );
+    }
     return (
       <aside
         ref={containerRef}
-        aria-label={tr("ads.sponsoredLabel")}
+        aria-label={tr("ads.adblockTitle")}
         style={{ contain: "layout style paint" }}
         className={cn(
-          "rounded-xl border border-border bg-surface/70 px-4 py-3 text-card-foreground",
+          "rounded-xl border border-warn/30 bg-surface/60 px-4 py-3 text-card-foreground",
           className,
         )}
       >
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-            <Sparkles className="h-3 w-3 text-primary" aria-hidden="true" />
-            {sponsor.badge || tr("ads.sponsoredLabel")}
-          </span>
-          <span className="text-[11px] text-muted-foreground">{tr("ads.keepsServiceFree")}</span>
-        </div>
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div className="min-w-0 space-y-0.5">
-            <div className="truncate text-sm font-semibold text-foreground">{sponsor.title}</div>
-            {sponsor.desc ? (
-              <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                {sponsor.desc}
+          <div className="flex min-w-0 items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-xs font-semibold text-foreground">{tr("ads.adblockTitle")}</div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {tr("ads.adblockInlineDesc")}
               </p>
-            ) : null}
+            </div>
           </div>
-          <a
-            href={sponsor.url}
-            target="_blank"
-            rel="noopener noreferrer sponsored"
-            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-3 text-xs font-semibold text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="shrink-0 gap-1.5"
+            onClick={() => window.location.reload()}
           >
-            <span>{sponsor.cta}</span>
-            <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          </a>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{tr("ads.adblockReloadBtn")}</span>
+          </Button>
         </div>
       </aside>
     );
   }
 
-  const currentOrigin = typeof window !== "undefined" ? window.location.origin : "";
-  const useSafeFrameSandbox =
-    Boolean(plan.crossOriginSafeFrame) &&
-    isVerifiedCrossOriginSafeFrame(plan.src, adsConfig?.frameOrigin, currentOrigin);
   const sandboxAttr = useSafeFrameSandbox ? CROSS_ORIGIN_SAFEFRAME_SANDBOX : SAME_ORIGIN_SANDBOX;
 
   return (
@@ -170,6 +273,7 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
       >
         {visible ? (
           <iframe
+            ref={iframeRef}
             key={plan.src}
             src={plan.src}
             title={tr("ads.frameTitle")}

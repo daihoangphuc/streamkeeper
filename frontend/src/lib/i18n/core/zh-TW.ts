@@ -508,6 +508,13 @@ const zhTWCore: CoreDict = {
   "ads.exportGateDesc": "短暫的贊助停留讓 MP4 匯出維持 100% 免費且無需訂閱。",
   "ads.exportGateWaitBtn": "{seconds}秒後就緒…",
   "ads.exportGateContinueBtn": "繼續匯出 MP4",
+  "ads.adblockTitle": "請暫停廣告攔截器",
+  "ads.adblockDesc": "StreamKeeper 沒有任何付費訂閱，依靠清爽且不打擾的廣告維持 100% 免費運作。",
+  "ads.adblockInlineDesc":
+    "偵測到廣告攔截器。請將 StreamKeeper 加入白名單，讓 24/7 自動錄影與 MP4 匯出持續免費。",
+  "ads.adblockStepHint": "請為 {host} 暫停廣告攔截外掛（或 VPN 廣告過濾），然後重新整理此頁面。",
+  "ads.adblockReloadBtn": "已暫停 — 重新整理",
+  "ads.adblockContinueBtn": "仍然繼續",
 };
 
 export default zhTWCore;

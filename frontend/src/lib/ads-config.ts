@@ -140,6 +140,50 @@ export function isVerifiedCrossOriginSafeFrame(
   }
 }
 
+/**
+ * Validate a `postMessage` status event coming from our `/bff/ad-frame` iframe.
+ * Pins `event.source` to the exact iframe window AND validates `event.origin` against
+ * the expected SafeFrame origin (or opaque `"null"` only when same-origin sandboxed).
+ */
+export function isTrustedAdFrameMessage(
+  event: Pick<MessageEvent, "origin" | "source">,
+  expectedWindow: Window | null | undefined,
+  configuredFrameOrigin: string | undefined,
+  currentAppOrigin: string,
+  useCrossOriginSafeFrame: boolean,
+): boolean {
+  if (!expectedWindow || event.source !== expectedWindow) {
+    return false;
+  }
+  if (useCrossOriginSafeFrame) {
+    const expected = sanitizeFrameOrigin(configuredFrameOrigin);
+    if (!expected || !event.origin || event.origin === "null") {
+      return false;
+    }
+    try {
+      const OriginCtor = (
+        globalThis as unknown as {
+          Origin?: { from(input: URL | string): { isSameOrigin(other: unknown): boolean } };
+        }
+      ).Origin;
+      if (OriginCtor && typeof OriginCtor.from === "function") {
+        return OriginCtor.from(event.origin).isSameOrigin(OriginCtor.from(expected));
+      }
+      return new URL(event.origin).origin === expected;
+    } catch {
+      return false;
+    }
+  }
+  if (event.origin === "null") {
+    return true;
+  }
+  try {
+    return new URL(event.origin).origin === new URL(currentAppOrigin).origin;
+  } catch {
+    return false;
+  }
+}
+
 function clampGateSeconds(raw: unknown, fallback: number): number {
   const n = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isFinite(n)) return fallback;
@@ -334,8 +378,14 @@ export function resolveAdRenderPlan(
       return buildAdsterraPlan("rect", 300, 250);
     }
     if (!isRect) {
-      // Below the video player, Native Banner blends cleanly and yields higher eCPM than static banners.
-      if (placement === "player_below" && config.adsterra.hasNative) {
+      // Below the video player, on Home mid-page, and on Discovery, Native Banner blends cleanly
+      // as a 4-card dark-matched grid and yields 2-3x higher eCPM than static display banners.
+      if (
+        (placement === "player_below" ||
+          placement === "home_mid" ||
+          placement === "discovery_bottom") &&
+        config.adsterra.hasNative
+      ) {
         return buildAdsterraPlan("native", 728, 250, true);
       }
       if (isMobile && config.adsterra.hasMobile) {

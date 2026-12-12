@@ -543,6 +543,15 @@ const ptCore: CoreDict = {
     "Uma breve pausa patrocinada mantém as exportações em MP4 100% gratuitas e sem assinatura.",
   "ads.exportGateWaitBtn": "Pronto em {seconds}s…",
   "ads.exportGateContinueBtn": "Continuar exportação MP4",
+  "ads.adblockTitle": "Pause seu bloqueador de anúncios",
+  "ads.adblockDesc":
+    "O StreamKeeper não tem assinaturas pagas e permanece 100% gratuito graças a anúncios limpos e discretos.",
+  "ads.adblockInlineDesc":
+    "Bloqueador de anúncios detectado. Libere o StreamKeeper para manter a gravação 24/7 e exportação MP4 gratuitas.",
+  "ads.adblockStepHint":
+    "Pause o bloqueador de anúncios (ou filtro de VPN) para {host} e recarregue esta página.",
+  "ads.adblockReloadBtn": "Já pausei — Recarregar",
+  "ads.adblockContinueBtn": "Continuar mesmo assim",
 };
 
 export default ptCore;

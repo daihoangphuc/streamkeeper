@@ -2379,6 +2379,9 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const frameHtml = await frameRes.text();
       assert.ok(frameHtml.includes('<meta name="color-scheme" content="dark">'));
       assert.ok(frameHtml.includes("color-scheme:dark;background:transparent"));
+      assert.ok(frameHtml.includes("__skAdNotify"));
+      assert.ok(frameHtml.includes("onerror="));
+      assert.equal(frameHtml.includes('postMessage({type:"sk-ad-status",status:s},"*")'), false);
       assert.ok(frameHtml.includes(adEnv.ADS_ADSTERRA_BANNER_KEY));
       assert.ok(frameHtml.includes('data-cfasync="false"'));
       assert.equal(frameHtml.includes("deadbeefdeadbeef"), false);
@@ -2635,6 +2638,78 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       );
       assert.equal(recBottomNative.kind, "iframe");
       assert.equal(recBottomNative.responsive, true);
+
+      // Home mid-page & Discovery prefer high-eCPM Native Banner when configured
+      for (const nativeSlot of ["home_mid", "discovery_bottom"]) {
+        const slotPlan = adsClientMod.resolveAdRenderPlan(
+          nativeSlot,
+          parsedSafeNative,
+          "unset",
+          false,
+          "dark",
+        );
+        assert.equal(slotPlan.kind, "iframe");
+        assert.match(slotPlan.src, /format=native&theme=dark$/);
+        assert.equal(slotPlan.responsive, true);
+      }
+
+      // Strict AdBlock postMessage origin & source verification
+      const fakeWin = {};
+      const otherWin = {};
+      assert.equal(
+        adsClientMod.isTrustedAdFrameMessage(
+          { origin: "https://ads.streamkeeper.dpdns.org", source: fakeWin },
+          fakeWin,
+          "https://ads.streamkeeper.dpdns.org",
+          "https://streamkeeper.dpdns.org",
+          true,
+        ),
+        true,
+      );
+      assert.equal(
+        adsClientMod.isTrustedAdFrameMessage(
+          { origin: "https://ads.streamkeeper.dpdns.org", source: otherWin },
+          fakeWin,
+          "https://ads.streamkeeper.dpdns.org",
+          "https://streamkeeper.dpdns.org",
+          true,
+        ),
+        false,
+        "must reject messages from a different iframe Window",
+      );
+      assert.equal(
+        adsClientMod.isTrustedAdFrameMessage(
+          { origin: "https://evil.example.com", source: fakeWin },
+          fakeWin,
+          "https://ads.streamkeeper.dpdns.org",
+          "https://streamkeeper.dpdns.org",
+          true,
+        ),
+        false,
+        "must reject spoofed origins in SafeFrame mode",
+      );
+      assert.equal(
+        adsClientMod.isTrustedAdFrameMessage(
+          { origin: "null", source: fakeWin },
+          fakeWin,
+          "https://ads.streamkeeper.dpdns.org",
+          "https://streamkeeper.dpdns.org",
+          true,
+        ),
+        false,
+        "SafeFrame mode must reject opaque null origin",
+      );
+      assert.equal(
+        adsClientMod.isTrustedAdFrameMessage(
+          { origin: "null", source: fakeWin },
+          fakeWin,
+          undefined,
+          "https://streamkeeper.dpdns.org",
+          false,
+        ),
+        true,
+        "same-origin opaque sandbox accepts pinned iframe window messages",
+      );
 
       // Strict SafeFrame cross-origin verification (prevents sandbox escape on same-origin or spoofed hosts)
       assert.equal(

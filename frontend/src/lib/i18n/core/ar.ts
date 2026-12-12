@@ -528,6 +528,15 @@ const arCore: CoreDict = {
   "ads.exportGateDesc": "وقفة رعاية قصيرة تحافظ على تصدير MP4 مجانياً 100% دون الحاجة لاشتراك.",
   "ads.exportGateWaitBtn": "جاهز خلال {seconds}ث…",
   "ads.exportGateContinueBtn": "المتابعة لتصدير MP4",
+  "ads.adblockTitle": "يرجى إيقاف مانع الإعلانات مؤقتاً",
+  "ads.adblockDesc":
+    "لا يفرض StreamKeeper أي اشتراكات مدفوعة ويبقى مجانياً 100% بفضل الإعلانات النظيفة وغير المزعجة.",
+  "ads.adblockInlineDesc":
+    "تم اكتشاف مانع إعلانات. يرجى السماح بالإعلانات على StreamKeeper لإبقاء التسجيل وتصدير MP4 مجانياً.",
+  "ads.adblockStepHint":
+    "أوقف مانع الإعلانات (أو فلتر إعلانات VPN) لموقع {host} ثم أعد تحميل الصفحة.",
+  "ads.adblockReloadBtn": "أوقفته — إعادة التحميل",
+  "ads.adblockContinueBtn": "المتابعة على أي حال",
 };
 
 export default arCore;

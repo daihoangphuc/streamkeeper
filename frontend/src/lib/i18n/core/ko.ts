@@ -529,6 +529,15 @@ const koCore: CoreDict = {
   "ads.exportGateDesc": "짧은 스폰서 대기를 통해 구독 없이 MP4 내보내기를 100% 무료로 제공합니다.",
   "ads.exportGateWaitBtn": "{seconds}초 후 준비…",
   "ads.exportGateContinueBtn": "MP4 내보내기 계속",
+  "ads.adblockTitle": "광고 차단기를 잠시 꺼 주세요",
+  "ads.adblockDesc":
+    "StreamKeeper는 유료 구독 없이 깔끔하고 방해되지 않는 광고를 통해 100% 무료로 운영됩니다.",
+  "ads.adblockInlineDesc":
+    "광고 차단기가 감지되었습니다. 24시간 녹화와 MP4 내보내기를 무료로 유지하려면 StreamKeeper를 허용해 주세요.",
+  "ads.adblockStepHint":
+    "{host}에서 광고 차단기(또는 VPN 광고 필터)를 일시 중지한 뒤 페이지를 새로고침해 주세요.",
+  "ads.adblockReloadBtn": "해제함 — 새로고침",
+  "ads.adblockContinueBtn": "계속 진행",
 };
 
 export default koCore;

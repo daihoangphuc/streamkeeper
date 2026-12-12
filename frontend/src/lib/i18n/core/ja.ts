@@ -536,6 +536,15 @@ const jaCore: CoreDict = {
     "短いスポンサー待機により、MP4書き出しをサブスクリプション不要で100%無料に保っています。",
   "ads.exportGateWaitBtn": "あと{seconds}秒…",
   "ads.exportGateContinueBtn": "MP4書き出しを続行",
+  "ads.adblockTitle": "広告ブロッカーを一時停止してください",
+  "ads.adblockDesc":
+    "StreamKeeperは有料プランなしで、控えめな広告によって100%無料で運営されています。",
+  "ads.adblockInlineDesc":
+    "広告ブロッカーが検出されました。24時間録画とMP4書き出しを無料で維持するため、このサイトを許可してください。",
+  "ads.adblockStepHint":
+    "{host} で広告ブロッカー（またはVPNの広告フィルター）を一時停止し、ページを再読み込みしてください。",
+  "ads.adblockReloadBtn": "停止しました — 再読み込み",
+  "ads.adblockContinueBtn": "そのまま続行",
 };
 
 export default jaCore;

@@ -642,6 +642,8 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
   const rawTheme = (url.searchParams.get("theme") ?? "").trim().toLowerCase();
   const theme: AdFrameTheme = rawTheme === "light" ? "light" : "dark";
   const frameAncestors = allowCrossOriginFraming ? `'self' ${allowedParents.join(" ")}` : "'self'";
+  const postMessageTargets = allowCrossOriginFraming ? allowedParents : [url.origin.toLowerCase()];
+  const notifyHelperScript = `<script>(function(){var p=${JSON.stringify(postMessageTargets)};window.__skAdNotify=function(s){try{if(window.parent===window)return;var t=p[0];if(document.referrer){var r=new URL(document.referrer).origin.toLowerCase();if(p.indexOf(r)!==-1)t=r;}if(t)window.parent.postMessage({type:"sk-ad-status",status:s},t);}catch(e){}};})();</script>`;
 
   if (format === "native") {
     const nativeUnit = resolveAdsterraNativeUnit(
@@ -677,8 +679,9 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
 <style>:root{color-scheme:${theme};background:transparent;}html,body{margin:0;padding:0;width:100%;min-height:100%;overflow-x:hidden;background:transparent;color:${textColor};font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;}</style>
 </head>
 <body>
+${notifyHelperScript}
 <div id="${containerId}" style="width:100%;max-width:100%;"></div>
-<script async="async" data-cfasync="false" src="${invokeUrl}"></script>
+<script async="async" data-cfasync="false" src="${invokeUrl}" onload="window.__skAdNotify&&window.__skAdNotify('loaded')" onerror="window.__skAdNotify&&window.__skAdNotify('blocked')"></script>
 </body>
 </html>`;
 
@@ -728,8 +731,9 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
 <style>:root{color-scheme:${theme};background:transparent;}html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;}</style>
 </head>
 <body>
+${notifyHelperScript}
 <script>var atOptions=${JSON.stringify({ key: zoneKey, format: "iframe", height, width, params: {} })};window.atOptions=atOptions;</script>
-<script data-cfasync="false" src="${invokeUrl}"></script>
+<script data-cfasync="false" src="${invokeUrl}" onload="window.__skAdNotify&&window.__skAdNotify('loaded')" onerror="window.__skAdNotify&&window.__skAdNotify('blocked')"></script>
 </body>
 </html>`;
 

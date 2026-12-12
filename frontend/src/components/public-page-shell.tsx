@@ -4,6 +4,7 @@ import { Suspense, lazy, useContext, useState, type ReactNode } from "react";
 import { LangToggle, ThemeToggle } from "@/components/shell-controls";
 import { Button } from "@/components/ui/button";
 import { openAdPreferences } from "@/lib/ad-consent";
+import { useAdblockState } from "@/lib/adblock-state";
 import { stripTrailingSlashes } from "@/lib/api-client";
 import { useBffSelector } from "@/lib/bff-auth";
 import { type I18nKey, type TranslationParams, useT } from "@/lib/i18n";
@@ -23,6 +24,11 @@ const LazyFreeRenewalDialog = lazy(() =>
 );
 const LazyAdConsentBanner = lazy(() =>
   import("@/components/ads/ad-consent-banner").then((m) => ({ default: m.AdConsentBanner })),
+);
+const LazyAdblockNoticeDialog = lazy(() =>
+  import("@/components/ads/adblock-notice-dialog").then((m) => ({
+    default: m.AdblockNoticeDialog,
+  })),
 );
 
 function formatPlanLabel(
@@ -87,6 +93,7 @@ function PublicPageShellInner({
   });
   const { billingVisible } = useBillingVisibility();
   const adsConfig = useAdsConfig();
+  const adblock = useAdblockState();
   const [renewOpen, setRenewOpen] = useState(false);
 
   const roleReady = !userLoading || Boolean(bootHint?.authenticated);
@@ -499,6 +506,11 @@ function PublicPageShellInner({
         {adsConfig?.enabled && adsConfig.hasCookieProviders && !isAdmin ? (
           <Suspense fallback={null}>
             <LazyAdConsentBanner hidden={isAdmin} />
+          </Suspense>
+        ) : null}
+        {adsConfig?.enabled && !isAdmin && adblock.detected && !adblock.dismissed ? (
+          <Suspense fallback={null}>
+            <LazyAdblockNoticeDialog open />
           </Suspense>
         ) : null}
       </div>

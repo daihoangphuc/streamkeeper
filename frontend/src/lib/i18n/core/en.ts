@@ -640,6 +640,15 @@ export const enCore = {
     "A short sponsor pause keeps MP4 exports 100% free with no subscription required.",
   "ads.exportGateWaitBtn": "Ready in {seconds}s…",
   "ads.exportGateContinueBtn": "Continue to MP4 export",
+  "ads.adblockTitle": "Please pause your ad blocker",
+  "ads.adblockDesc":
+    "StreamKeeper has zero paid subscriptions and stays 100% free thanks to clean, non-intrusive ads.",
+  "ads.adblockInlineDesc":
+    "Ad blocker detected. Please allowlist StreamKeeper to keep 24/7 recording and MP4 exports 100% free.",
+  "ads.adblockStepHint":
+    "Pause your ad blocker (or VPN ad filter) for {host}, then reload this page.",
+  "ads.adblockReloadBtn": "I paused it — Reload",
+  "ads.adblockContinueBtn": "Continue anyway",
 } as const;
 
 export type I18nKey = keyof typeof enCore;

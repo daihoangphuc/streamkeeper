@@ -541,6 +541,15 @@ const trCore: CoreDict = {
     "Kısa bir sponsor beklemesi MP4 dışa aktarmayı abonelik olmadan 100% ücretsiz tutar.",
   "ads.exportGateWaitBtn": "{seconds}s içinde hazır…",
   "ads.exportGateContinueBtn": "MP4 dışa aktarmaya devam et",
+  "ads.adblockTitle": "Lütfen reklam engelleyiciyi duraklatın",
+  "ads.adblockDesc":
+    "StreamKeeper'da ücretli abonelik yoktur ve rahatsız etmeyen temiz reklamlar sayesinde %100 ücretsiz kalır.",
+  "ads.adblockInlineDesc":
+    "Reklam engelleyici algılandı. 7/24 kayıt ve MP4 dışa aktarmanın ücretsiz kalması için StreamKeeper'a izin verin.",
+  "ads.adblockStepHint":
+    "{host} için reklam engelleyicinizi (veya VPN reklam filtresini) duraklatın ve sayfayı yenileyin.",
+  "ads.adblockReloadBtn": "Duraklattım — Yenile",
+  "ads.adblockContinueBtn": "Yine de devam et",
 };
 
 export default trCore;
