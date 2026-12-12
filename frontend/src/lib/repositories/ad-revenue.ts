@@ -61,6 +61,17 @@ export interface AdStackHealthSnapshot {
     renew: number;
     export: number;
   };
+  seo?: {
+    indexNowConfigured: boolean;
+    googleVerificationConfigured: boolean;
+  };
+}
+
+export interface IndexNowPingResponse {
+  ok: boolean;
+  status: number;
+  submittedCount: number;
+  detail: string;
 }
 
 export interface AdminAdRevenueResponse {
@@ -144,4 +155,45 @@ export async function getAdminAdRevenue(opts: {
   }
 
   return body as unknown as AdminAdRevenueResponse;
+}
+
+export async function triggerAdminIndexNow(): Promise<IndexNowPingResponse> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "X-Requested-With": "StreamKeeper",
+  };
+  const bearer = await getEffectiveAuthToken();
+  if (bearer) {
+    headers.Authorization = `Bearer ${bearer}`;
+  }
+
+  const reqUrl = "/bff/admin/seo/indexnow";
+  const res = await fetch(reqUrl, {
+    method: "POST",
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+
+  const ct = res.headers.get("content-type") ?? "";
+  const body = ct.includes("application/json")
+    ? ((await res.json().catch(() => null)) as Record<string, unknown> | null)
+    : null;
+
+  if (!res.ok || !body) {
+    const detail =
+      typeof body?.detail === "string" && body.detail.trim()
+        ? body.detail.trim()
+        : `HTTP ${res.status}`;
+    throw new ApiError({
+      kind: "http",
+      status: res.status,
+      message: detail,
+      detail,
+      method: "POST",
+      url: reqUrl,
+    });
+  }
+
+  return body as unknown as IndexNowPingResponse;
 }

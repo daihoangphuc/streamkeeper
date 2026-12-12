@@ -703,5 +703,68 @@ await test("design system, a11y and modularity regressions", async () => {
     "public/_headers main SPA CSP must never allow wildcard frame-src https:",
   );
 
+  // International SEO & Accessible FAQ Accordion contracts
+  const ogCardBuf = fs.readFileSync(path.resolve(root, "public/og-card.png"));
+  assert.equal(
+    ogCardBuf.subarray(1, 4).toString("ascii"),
+    "PNG",
+    "public/og-card.png must be a valid PNG",
+  );
+  assert.equal(ogCardBuf.readUInt32BE(16), 1200, "public/og-card.png must be 1200px wide");
+  assert.equal(ogCardBuf.readUInt32BE(20), 630, "public/og-card.png must be 630px tall");
+  assert.match(
+    sitemapSrc,
+    /<loc>https:\/\//,
+    "public/sitemap.xml must use absolute HTTPS URLs in <loc>",
+  );
+  assert.match(
+    sitemapSrc,
+    /hreflang="x-default"/,
+    "public/sitemap.xml must declare x-default hreflang",
+  );
+  assert.equal(
+    sitemapSrc.includes("/pricing"),
+    false,
+    "public/sitemap.xml must not expose /pricing",
+  );
+  assert.equal(
+    sitemapSrc.includes("/revenue"),
+    false,
+    "public/sitemap.xml must not expose /revenue",
+  );
+  assert.match(
+    robotsSrc,
+    /Sitemap:\s*https:\/\//,
+    "public/robots.txt must include Sitemap directive",
+  );
+  assert.match(robotsSrc, /Disallow:\s*\/revenue/, "public/robots.txt must disallow /revenue");
+  assert.match(robotsSrc, /Disallow:\s*\/pricing/, "public/robots.txt must disallow /pricing");
+
+  const langRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/$lang.tsx"), "utf8");
+  assert.match(
+    langRouteSrc,
+    /throw\s+notFound\(\)/,
+    "routes/$lang.tsx must throw notFound() for unrecognized locale slugs to avoid Soft 404s",
+  );
+  assert.match(
+    rootSrc,
+    /resolveSeoLandingPath\(pathname\)\s*!==\s*null/,
+    "routes/__root.tsx must treat all localized SEO landing paths as public routes",
+  );
+  const landingPageSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/landing-page.tsx"),
+    "utf8",
+  );
+  assert.match(
+    landingPageSrc,
+    /<details[\s\S]*<summary/,
+    "landing-page.tsx must render an accessible native <details>/<summary> FAQ accordion",
+  );
+  assert.doesNotMatch(
+    landingPageSrc,
+    /<summary[\s\S]*?<h[1-6]\b[\s\S]*?<\/summary>/,
+    "landing-page.tsx <summary> must not contain heading elements (ARIA/a11y best practice)",
+  );
+
   console.log("design system, a11y & modularity regressions: OK");
 });

@@ -90,9 +90,8 @@
       "!/favicon.svg",
       "!/logo.svg",
       "!/logo-icon.svg",
+      "!/og-card.png",
       "!/manifest.webmanifest",
-      "!/robots.txt",
-      "!/sitemap.xml",
     ],
   },
 }

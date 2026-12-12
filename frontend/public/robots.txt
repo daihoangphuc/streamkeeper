@@ -5,6 +5,7 @@ Disallow: /bff/
 Disallow: /media/
 Disallow: /login
 Disallow: /dashboard
+Disallow: /revenue
 Disallow: /nodes
 Disallow: /proxies
 Disallow: /webhooks
@@ -15,3 +16,6 @@ Disallow: /settings
 Disallow: /targets
 Disallow: /recordings
 Disallow: /discovery
+Disallow: /pricing
+
+Sitemap: https://streamkeeper.dpdns.org/sitemap.xml

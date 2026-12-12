@@ -104,6 +104,12 @@ await test("i18n lazy chunk retry, locale detection, and 11-language parity", as
         path.resolve(probeDir, "__i18n_core_en_probe.mjs"),
       ),
     );
+    const seoLocalesProbe = registerProbe(
+      transpileToFile(
+        path.resolve(libDir, "seo-locales.ts"),
+        path.resolve(probeDir, "__i18n_seo_locales_probe.mjs"),
+      ),
+    );
 
     const stubLoadersFile = registerProbe(path.resolve(probeDir, "__i18n_core_loaders_probe.mjs"));
     fs.writeFileSync(
@@ -124,7 +130,8 @@ await test("i18n lazy chunk retry, locale detection, and 11-language parity", as
             .replace('"@/lib/api-error"', '"./__i18n_api_error_probe.mjs"')
             .replaceAll('"@/lib/i18n-config"', '"./__i18n_config_probe.mjs"')
             .replaceAll('"@/lib/i18n/core/en"', '"./__i18n_core_en_probe.mjs"')
-            .replace('"@/lib/i18n/core/index"', '"./__i18n_core_loaders_probe.mjs"'),
+            .replace('"@/lib/i18n/core/index"', '"./__i18n_core_loaders_probe.mjs"')
+            .replace('"@/lib/seo-locales"', '"./__i18n_seo_locales_probe.mjs"'),
       ),
     );
 
@@ -145,7 +152,27 @@ await test("i18n lazy chunk retry, locale detection, and 11-language parity", as
 
     const cfg = await import(pathToFileURL(configProbe).href);
     const enCoreMod = await import(pathToFileURL(enCoreProbe).href);
+    const seoLocalesMod = await import(pathToFileURL(seoLocalesProbe).href);
     const i18n = await import(pathToFileURL(i18nProbe).href);
+
+    // 0) 11-language International SEO parity (1 entry per SUPPORTED_LANGS, unique paths & 6 FAQs)
+    assert.equal(seoLocalesMod.SEO_LOCALE_ENTRIES.length, cfg.SUPPORTED_LANGS.length);
+    const seoPaths = new Set();
+    const seoHreflangs = new Set();
+    for (const langCode of cfg.SUPPORTED_LANGS) {
+      const entry = seoLocalesMod.getSeoLocaleByLang(langCode);
+      assert.equal(entry.lang, langCode);
+      assert.ok(entry.title.trim().length > 10);
+      assert.ok(entry.description.trim().length > 30);
+      assert.equal(entry.faqs.length, 6, `SEO locale ${langCode} must have 6 FAQs`);
+      for (const f of entry.faqs) {
+        assert.ok(f.q.trim().length > 5 && f.a.trim().length > 15);
+      }
+      assert.equal(seoPaths.has(entry.path), false, `duplicate SEO path ${entry.path}`);
+      assert.equal(seoHreflangs.has(entry.hreflang), false, `duplicate hreflang ${entry.hreflang}`);
+      seoPaths.add(entry.path);
+      seoHreflangs.add(entry.hreflang);
+    }
 
     // 1) Lazy core chunk retry regression + RTL <html dir> syncing
     const flush = () => new Promise((resolve) => setImmediate(resolve));

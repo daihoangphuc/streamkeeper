@@ -9,7 +9,8 @@
     "worker-ads-revenue.ts",
     "worker-bff.ts",
     "worker-billing-queue.ts",
-    "worker-geo.ts"
+    "worker-geo.ts",
+    "worker-seo.ts"
   ],
   "compilerOptions": {
     "target": "ES2022",

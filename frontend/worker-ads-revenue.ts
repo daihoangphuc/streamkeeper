@@ -27,6 +27,10 @@ export interface AdsRevenueEnv extends AdsEnv, BffEnv {
   ADS_ADSTERRA_DOMAIN_ID?: string;
   /** Optional payout target threshold in USD (defaults to 25 for PayPal via Hyperwallet). */
   ADS_PAYOUT_THRESHOLD_USD?: string;
+  /** Optional Google Search Console HTML verification tag token. */
+  SEO_GOOGLE_VERIFICATION?: string;
+  /** Optional IndexNow key for instant Bing/Naver/Yandex URL submission. */
+  SEO_INDEXNOW_KEY?: string;
 }
 
 export interface AdRevenueDomainItem {
@@ -86,6 +90,10 @@ export interface AdStackHealthSnapshot {
   gateSeconds: {
     renew: number;
     export: number;
+  };
+  seo?: {
+    indexNowConfigured: boolean;
+    googleVerificationConfigured: boolean;
   };
 }
 
@@ -290,6 +298,12 @@ function buildAdStackHealth(env: AdsRevenueEnv): AdStackHealthSnapshot {
       renew: pub?.renewGateSeconds ?? 0,
       export: pub?.exportGateSeconds ?? 0,
     },
+    seo: {
+      indexNowConfigured: /^[A-Za-z0-9-]{8,128}$/.test((env.SEO_INDEXNOW_KEY ?? "").trim()),
+      googleVerificationConfigured: /^[A-Za-z0-9._-]{8,128}$/.test(
+        (env.SEO_GOOGLE_VERIFICATION ?? "").trim(),
+      ),
+    },
   };
 }
 
@@ -379,7 +393,7 @@ function describeAdsterraError(err: unknown): string {
   return `Unable to reach Adsterra Publisher API (${msg}).`;
 }
 
-async function verifyAdminCaller(
+export async function verifyAdminCaller(
   request: Request,
   url: URL,
   env: AdsRevenueEnv,

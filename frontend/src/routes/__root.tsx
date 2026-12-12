@@ -23,6 +23,7 @@ import { stripTrailingSlashes } from "@/lib/api-client";
 import { hasAnyAuthCredential } from "@/lib/auth-token";
 import { isBffLoggingOut, useBffSelector } from "@/lib/bff-auth";
 import { isRtlLang, useLang, useT } from "@/lib/i18n";
+import { resolveSeoLandingPath } from "@/lib/seo-locales";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useCurrentUser } from "@/lib/use-current-user";
 
@@ -124,7 +125,7 @@ function normalizePathname(raw: string): string {
 
 function isPublicPath(pathname: string): boolean {
   return (
-    pathname === "/" ||
+    resolveSeoLandingPath(pathname) !== null ||
     pathname === "/login" ||
     pathname === "/pricing" ||
     pathname === "/privacy" ||

@@ -19,6 +19,7 @@ import {
 } from "@/lib/i18n-config";
 import { enCore, type CoreDict, type I18nKey } from "@/lib/i18n/core/en";
 import { CORE_LOADERS } from "@/lib/i18n/core/index";
+import { resolveSeoLandingPath } from "@/lib/seo-locales";
 
 export {
   DEFAULT_LANG,
@@ -73,6 +74,12 @@ function syncHtmlAttributes(lang: Lang) {
 }
 
 function readInitialLang(): Lang {
+  if (typeof window !== "undefined") {
+    const seoRoute = resolveSeoLandingPath(window.location.pathname);
+    if (seoRoute && seoRoute.path !== "/") {
+      return seoRoute.lang;
+    }
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const stored = normalizeStoredLang(raw);
@@ -227,7 +234,7 @@ export function preloadActiveLang(): Promise<void> {
   if (typeof window !== "undefined") {
     const rawPath = window.location.pathname;
     const pathname = rawPath.length > 1 && rawPath.endsWith("/") ? rawPath.slice(0, -1) : rawPath;
-    if (pathname === "/") {
+    if (resolveSeoLandingPath(pathname) !== null) {
       tasks.push(
         import("@/lib/i18n/landing/index")
           .then((m) => ensureLocaleBundle("landing", m.LANDING_LOADERS, lang))

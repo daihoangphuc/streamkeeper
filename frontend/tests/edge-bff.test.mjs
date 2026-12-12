@@ -74,6 +74,24 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
   const adsClientProbeFile = path.resolve(probeDir, "__ads_config_probe.mjs");
   fs.writeFileSync(adsClientProbeFile, adsClientJs);
 
+  const seoLocalesJs = ts.transpileModule(
+    fs.readFileSync(path.resolve(root, "src/lib/seo-locales.ts"), "utf8"),
+    {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    },
+  ).outputText;
+  const seoLocalesProbeFile = path.resolve(probeDir, "__seo_locales_probe.mjs");
+  fs.writeFileSync(seoLocalesProbeFile, seoLocalesJs);
+
+  const seoWorkerSrc = fs
+    .readFileSync(path.resolve(root, "worker-seo.ts"), "utf8")
+    .replace("./src/lib/seo-locales", "./__seo_locales_probe.mjs");
+  const seoWorkerJs = ts.transpileModule(seoWorkerSrc, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const seoWorkerProbeFile = path.resolve(probeDir, "__worker_seo_probe.mjs");
+  fs.writeFileSync(seoWorkerProbeFile, seoWorkerJs);
+
   function getSetCookies(res) {
     if (typeof res.headers.getSetCookie === "function") {
       return res.headers.getSetCookie();
@@ -1127,6 +1145,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
         .replace("./worker-geo", "./__worker_geo_probe.mjs")
         .replace("./worker-r2", "./__worker_r2_probe.mjs")
+        .replace("./worker-seo", "./__worker_seo_probe.mjs")
         .replace("./worker-uptime", "./__worker_uptime_probe.mjs");
       const workerJs = ts.transpileModule(workerSrc, {
         compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -1922,6 +1941,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
         .replace("./worker-geo", "./__worker_geo_probe.mjs")
         .replace("./worker-r2", "./__worker_r2_probe.mjs")
+        .replace("./worker-seo", "./__worker_seo_probe.mjs")
         .replace("./worker-uptime", "./__worker_uptime_probe.mjs");
       const geoWorkerJs = ts.transpileModule(geoWorkerSrc, {
         compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -3024,6 +3044,258 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(adsterraCalls, 10);
       adsRevMod.resetAdRevenueCache();
     }
+
+    // 18) International Edge SEO: 301 canonical redirects, dynamic sitemap/robots, IndexNow,
+    //     CSP-hashed JSON-LD (WebApplication + Organization + FAQPage), RTL & noindex guards
+    {
+      const seoMod = await import(pathToFileURL(seoWorkerProbeFile).href);
+      const seoWorkerSrc = fs
+        .readFileSync(path.resolve(root, "worker.ts"), "utf8")
+        .replace("./worker-ads-revenue", "./__worker_ads_revenue_probe.mjs")
+        .replace("./worker-ads", "./__worker_ads_probe.mjs")
+        .replace("./worker-bff", "./__worker_bff_probe.mjs")
+        .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
+        .replace("./worker-geo", "./__worker_geo_probe.mjs")
+        .replace("./worker-r2", "./__worker_r2_probe.mjs")
+        .replace("./worker-seo", "./__worker_seo_probe.mjs")
+        .replace("./worker-uptime", "./__worker_uptime_probe.mjs");
+      const seoWorkerJs = ts.transpileModule(seoWorkerSrc, {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+      }).outputText;
+      const seoMainFile = path.resolve(probeDir, "__worker_seo_main_probe.mjs");
+      fs.writeFileSync(seoMainFile, seoWorkerJs);
+      try {
+        const w = await import(pathToFileURL(seoMainFile).href);
+        const realIndexHtml = fs.readFileSync(path.resolve(root, "index.html"), "utf8");
+        const bootScriptMatch = realIndexHtml.match(/<script>([\s\S]*?)<\/script>/);
+        assert.ok(bootScriptMatch, "index.html must have boot script");
+        const bootHash = crypto.createHash("sha256").update(bootScriptMatch[1]).digest("base64");
+        const baseCsp = `default-src 'self'; script-src 'self' 'sha256-${bootHash}'; frame-src 'self'`;
+        const INDEXNOW_KEY = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4";
+        const GSC_TOKEN = "google-verify-token-2026-abc";
+        const seoEnv = {
+          ASSETS: {
+            async fetch() {
+              return new Response(realIndexHtml, {
+                status: 200,
+                headers: {
+                  "Content-Type": "text/html; charset=utf-8",
+                  "Content-Security-Policy": baseCsp,
+                },
+              });
+            },
+          },
+          ORIGIN_URL: "https://origin.internal.test",
+          BFF_COOKIE_SECRET: "super-secret-32-byte-key-for-edge-bff-tests!",
+          BLOCKED_COUNTRIES: "VN",
+          ADS_FRAME_ORIGIN: "https://ads.streamkeeper.dpdns.org",
+          SEO_INDEXNOW_KEY: INDEXNOW_KEY,
+          SEO_GOOGLE_VERIFICATION: GSC_TOKEN,
+        };
+
+        // (a) Canonical 301 redirects
+        for (const [from, to] of [
+          ["https://streamkeeper.dpdns.org/en", "https://streamkeeper.dpdns.org/"],
+          ["https://streamkeeper.dpdns.org/JA/", "https://streamkeeper.dpdns.org/ja"],
+          ["https://streamkeeper.dpdns.org/zh-CN/", "https://streamkeeper.dpdns.org/zh-cn"],
+        ]) {
+          const redir = await w.default.fetch(
+            new Request(from, { headers: { "CF-IPCountry": "US" } }),
+            seoEnv,
+          );
+          assert.equal(redir.status, 301, `${from} must 301 redirect`);
+          assert.equal(redir.headers.get("location"), to);
+        }
+
+        // (b) Dynamic origin-aware /sitemap.xml with 11 locales + x-default
+        const sitemapRes = await w.default.fetch(
+          new Request("https://custom-seo.example.com/sitemap.xml", {
+            headers: { "CF-IPCountry": "US" },
+          }),
+          seoEnv,
+        );
+        assert.equal(sitemapRes.status, 200);
+        const sitemapXml = await sitemapRes.text();
+        assert.match(sitemapXml, /<loc>https:\/\/custom-seo\.example\.com\/<\/loc>/);
+        assert.match(sitemapXml, /<loc>https:\/\/custom-seo\.example\.com\/ja<\/loc>/);
+        assert.match(sitemapXml, /hreflang="zh-Hans"/);
+        assert.match(sitemapXml, /hreflang="x-default"/);
+        assert.equal(sitemapXml.includes("/pricing"), false);
+        assert.equal(sitemapXml.includes("/revenue"), false);
+        assert.equal(sitemapXml.includes("/dashboard"), false);
+
+        // (c) Dynamic /robots.txt references exact host sitemap + disallows private/revenue/pricing
+        const robotsRes = await w.default.fetch(
+          new Request("https://custom-seo.example.com/robots.txt", {
+            headers: { "CF-IPCountry": "US" },
+          }),
+          seoEnv,
+        );
+        assert.equal(robotsRes.status, 200);
+        const robotsTxt = await robotsRes.text();
+        assert.match(robotsTxt, /Sitemap: https:\/\/custom-seo\.example\.com\/sitemap\.xml/);
+        assert.match(robotsTxt, /Disallow: \/revenue/);
+        assert.match(robotsTxt, /Disallow: \/pricing/);
+
+        // (d) IndexNow verification key file
+        const keyRes = await w.default.fetch(
+          new Request(`https://streamkeeper.dpdns.org/${INDEXNOW_KEY}.txt`, {
+            headers: { "CF-IPCountry": "US" },
+          }),
+          seoEnv,
+        );
+        assert.equal(keyRes.status, 200);
+        assert.equal(await keyRes.text(), INDEXNOW_KEY);
+
+        // (e) Edge HTML enhancement for /ja and /ar (RTL) + exact CSP SHA-256 parity
+        const jaRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/ja", {
+            headers: { "CF-IPCountry": "JP", Accept: "text/html" },
+          }),
+          seoEnv,
+        );
+        assert.equal(jaRes.status, 200);
+        assert.equal(jaRes.headers.get("content-language"), "ja");
+        assert.equal(jaRes.headers.get("x-robots-tag"), null);
+        const jaHtml = await jaRes.text();
+        assert.match(jaHtml, /<html lang="ja" dir="ltr">/);
+        assert.match(
+          jaHtml,
+          /<link rel="canonical" href="https:\/\/streamkeeper\.dpdns\.org\/ja" \/>/,
+        );
+        assert.match(jaHtml, /hreflang="x-default" href="https:\/\/streamkeeper\.dpdns\.org\/"/);
+        assert.match(
+          jaHtml,
+          /property="og:image" content="https:\/\/streamkeeper\.dpdns\.org\/og-card\.png"/,
+        );
+        assert.match(jaHtml, new RegExp(`google-site-verification" content="${GSC_TOKEN}"`));
+        assert.match(jaHtml, /<noscript><main lang="ja" dir="ltr"/);
+        // Boot script remains untouched
+        assert.ok(
+          jaHtml.includes(bootScriptMatch[0]),
+          "boot script must remain byte-for-byte identical",
+        );
+        // JSON-LD parses cleanly and its SHA-256 hash is appended to CSP script-src
+        const jsonLdMatch = jaHtml.match(
+          /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
+        );
+        assert.ok(jsonLdMatch, "JSON-LD script must be injected on /ja");
+        const parsedLd = JSON.parse(jsonLdMatch[1]);
+        assert.equal(parsedLd["@graph"].length, 3);
+        assert.equal(parsedLd["@graph"][2]["@type"], "FAQPage");
+        assert.equal(parsedLd["@graph"][2].mainEntity.length, 6);
+        const expectedLdHash = crypto.createHash("sha256").update(jsonLdMatch[1]).digest("base64");
+        const jaCsp = jaRes.headers.get("content-security-policy") || "";
+        assert.ok(jaCsp.includes(`'sha256-${bootHash}'`), "CSP must retain boot script hash");
+        assert.ok(jaCsp.includes(`'sha256-${expectedLdHash}'`), "CSP must whitelist JSON-LD hash");
+        assert.ok(
+          jaCsp.includes("https://ads.streamkeeper.dpdns.org"),
+          "CSP must still include SafeFrame frame-src",
+        );
+
+        const arRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/ar", {
+            headers: { "CF-IPCountry": "AE", Accept: "text/html" },
+          }),
+          seoEnv,
+        );
+        assert.equal(arRes.status, 200);
+        const arHtml = await arRes.text();
+        assert.match(arHtml, /<html lang="ar" dir="rtl">/);
+
+        // (f) Private/unknown HTML paths receive X-Robots-Tag: noindex, nofollow
+        const privRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/dashboard", {
+            headers: { "CF-IPCountry": "US", Accept: "text/html" },
+          }),
+          seoEnv,
+        );
+        assert.equal(privRes.status, 200);
+        assert.equal(privRes.headers.get("x-robots-tag"), "noindex, nofollow");
+
+        // (g) POST /bff/admin/seo/indexnow enforces method, auth, CSRF, Admin role & submits 13 URLs
+        const getMethodRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/bff/admin/seo/indexnow", {
+            method: "GET",
+            headers: { "CF-IPCountry": "US" },
+          }),
+          seoEnv,
+        );
+        assert.equal(getMethodRes.status, 405);
+
+        const unauthRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/bff/admin/seo/indexnow", {
+            method: "POST",
+            headers: { "CF-IPCountry": "US" },
+          }),
+          seoEnv,
+        );
+        assert.equal(unauthRes.status, 401);
+
+        const adminCookie = await bff.sealJson(
+          {
+            mode: "google",
+            token: "admin-seo-token",
+            email: "admin@example.com",
+            exp: Math.floor(Date.now() / 1000) + 3600,
+          },
+          seoEnv.BFF_COOKIE_SECRET,
+          "bff-session",
+        );
+
+        // Missing CSRF header -> 403
+        const noCsrfRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/bff/admin/seo/indexnow", {
+            method: "POST",
+            headers: {
+              "CF-IPCountry": "US",
+              Cookie: `__Host-sk_session=${adminCookie}`,
+            },
+          }),
+          seoEnv,
+        );
+        assert.equal(noCsrfRes.status, 403);
+
+        // Authorized Admin + CSRF -> submits all 13 public URLs to api.indexnow.org
+        let submittedPayload = null;
+        globalThis.fetch = async (input, init) => {
+          const u =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (u.includes("/api/v1/users/me")) {
+            return new Response(JSON.stringify({ id: "u1", is_admin: true }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          if (u === "https://api.indexnow.org/indexnow") {
+            submittedPayload = JSON.parse(String(init?.body || "{}"));
+            return new Response("", { status: 200 });
+          }
+          throw new Error(`unexpected seo fetch: ${u}`);
+        };
+        const pingRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/bff/admin/seo/indexnow", {
+            method: "POST",
+            headers: {
+              "CF-IPCountry": "US",
+              Origin: "https://streamkeeper.dpdns.org",
+              "X-Requested-With": "StreamKeeper",
+              Cookie: `__Host-sk_session=${adminCookie}`,
+            },
+          }),
+          seoEnv,
+        );
+        assert.equal(pingRes.status, 200);
+        const pingBody = await pingRes.json();
+        assert.equal(pingBody.ok, true);
+        assert.equal(pingBody.submittedCount, 13);
+        assert.equal(submittedPayload?.key, INDEXNOW_KEY);
+        assert.equal(submittedPayload?.urlList?.length, 13);
+        assert.equal(seoMod.listPublicSeoUrls("https://streamkeeper.dpdns.org").length, 13);
+      } finally {
+        fs.rmSync(seoMainFile, { force: true });
+      }
+    }
   } finally {
     globalThis.fetch = origFetch;
     const rmOpts = { force: true, maxRetries: 5, retryDelay: 50 };
@@ -3035,6 +3307,8 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     fs.rmSync(adsProbeFile, rmOpts);
     fs.rmSync(adsRevenueProbeFile, rmOpts);
     fs.rmSync(adsClientProbeFile, rmOpts);
+    fs.rmSync(seoLocalesProbeFile, rmOpts);
+    fs.rmSync(seoWorkerProbeFile, rmOpts);
   }
 
   console.log("edge BFF session, chunking, PKCE, CSRF & proxy regressions: OK");

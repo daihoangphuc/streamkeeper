@@ -10,11 +10,13 @@ import {
   KeyRound,
   Layers,
   RefreshCw,
+  Send,
   ShieldCheck,
   TrendingUp,
   Wallet,
 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { AdminGuard } from "@/components/admin-guard";
 import { Topbar } from "@/components/app-shell";
@@ -34,6 +36,7 @@ import {
   type AdRevenueWindowDays,
   type AdminAdRevenueResponse,
   getAdminAdRevenue,
+  triggerAdminIndexNow,
 } from "@/lib/repositories/ad-revenue";
 
 const DAY_OPTIONS: ReadonlyArray<AdRevenueWindowDays> = [7, 14, 30, 90];
@@ -86,6 +89,19 @@ function AdRevenuePage() {
   const [days, setDays] = useState<AdRevenueWindowDays>(30);
   const [domainFilter, setDomainFilter] = useState<string>("default");
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [indexNowBusy, setIndexNowBusy] = useState(false);
+
+  async function handlePingIndexNow() {
+    setIndexNowBusy(true);
+    try {
+      const res = await triggerAdminIndexNow();
+      toast.success(res.detail);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "IndexNow submission failed");
+    } finally {
+      setIndexNowBusy(false);
+    }
+  }
 
   const domainIdArg =
     domainFilter === "default" ? undefined : domainFilter === "all" ? null : Number(domainFilter);
@@ -395,6 +411,13 @@ function AdRevenuePage() {
                     ok={Boolean(data?.adsterraConnected && !data?.adsterraError)}
                     detail={data?.adsterraConnected ? "Connected" : "Token unset"}
                   />
+                  <StackStatusRow
+                    label="International SEO"
+                    ok={Boolean(
+                      stack.seo?.googleVerificationConfigured && stack.seo?.indexNowConfigured,
+                    )}
+                    detail={`GSC ${stack.seo?.googleVerificationConfigured ? "ON" : "—"} · IndexNow ${stack.seo?.indexNowConfigured ? "ON" : "—"}`}
+                  />
                 </div>
               ) : (
                 <div className="sk-shimmer h-40 rounded bg-surface-2" />
@@ -456,6 +479,27 @@ function AdRevenuePage() {
                       </span>
                       <ExternalLink className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
                     </a>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={indexNowBusy || !stack?.seo?.indexNowConfigured}
+                    onClick={() => void handlePingIndexNow()}
+                    title={
+                      stack?.seo?.indexNowConfigured
+                        ? "Push all 11 localized URLs + legal pages to Bing, Naver, Yandex & Seznam"
+                        : "Set SEO_INDEXNOW_KEY in Cloudflare Worker variables to enable instant IndexNow pings"
+                    }
+                    className="justify-between text-xs"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Send className="h-3.5 w-3.5 text-signal" aria-hidden="true" />
+                      {indexNowBusy ? "Submitting to IndexNow…" : "Ping IndexNow (11 Locales)"}
+                    </span>
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      {stack?.seo?.indexNowConfigured ? "Ready" : "Key unset"}
+                    </span>
                   </Button>
                 </div>
               </div>

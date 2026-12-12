@@ -17,7 +17,11 @@ import {
   handleSafeFrameHostLockdown,
   sanitizePublicOrigin,
 } from "./worker-ads";
-import { type AdsRevenueEnv, handleAdminAdRevenueRequest } from "./worker-ads-revenue";
+import {
+  type AdsRevenueEnv,
+  handleAdminAdRevenueRequest,
+  verifyAdminCaller,
+} from "./worker-ads-revenue";
 import {
   type BffEnv,
   clearBffSessionOnUpstreamReject,
@@ -34,9 +38,18 @@ import {
 } from "./worker-billing-queue";
 import { type GeoEnv, checkEdgeGeoAccess, signOriginGeoBypassToken } from "./worker-geo";
 import { type R2AssetsEnv, tryServeSignedR2Asset } from "./worker-r2";
+import {
+  type SeoEnv,
+  enhancePublicSeoHtmlResponse,
+  handleIndexNowKeyRequest,
+  handleRobotsRequest,
+  handleSitemapRequest,
+  maybeRedirectCanonicalSeoPath,
+  submitIndexNowBatch,
+} from "./worker-seo";
 import { type UptimeEnv, runEdgeUptimeCheck } from "./worker-uptime";
 
-type WorkerEnv = AdsRevenueEnv & BillingQueueEnv & GeoEnv & UptimeEnv & R2AssetsEnv;
+type WorkerEnv = AdsRevenueEnv & BillingQueueEnv & GeoEnv & UptimeEnv & R2AssetsEnv & SeoEnv;
 
 interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
@@ -313,6 +326,29 @@ export default {
       return env.ASSETS.fetch(request);
     }
 
+    if (
+      url.pathname === "/sitemap.xml" &&
+      (request.method === "GET" || request.method === "HEAD")
+    ) {
+      return handleSitemapRequest(request, url);
+    }
+
+    if (url.pathname === "/robots.txt" && (request.method === "GET" || request.method === "HEAD")) {
+      return handleRobotsRequest(request, url);
+    }
+
+    const indexNowKeyRes = handleIndexNowKeyRequest(request, url, env);
+    if (indexNowKeyRes) {
+      return indexNowKeyRes;
+    }
+
+    if (request.method === "GET" || request.method === "HEAD") {
+      const canonicalRedirect = maybeRedirectCanonicalSeoPath(url);
+      if (canonicalRedirect) {
+        return canonicalRedirect;
+      }
+    }
+
     if (url.pathname === "/bff/ad-frame") {
       return handleAdFrameRequest(request, url, env);
     }
@@ -326,6 +362,44 @@ export default {
         resolved.origin ?? null,
         originGeoBypassToken,
       );
+    }
+
+    if (url.pathname === "/bff/admin/seo/indexnow") {
+      if (request.method !== "POST") {
+        return new Response(JSON.stringify({ detail: "Method Not Allowed" }), {
+          status: 405,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            Allow: "POST",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+          },
+        });
+      }
+      const resolved = resolveOrigin(env, url);
+      const authError = await verifyAdminCaller(
+        request,
+        url,
+        env,
+        resolved.origin ?? null,
+        originGeoBypassToken,
+      );
+      if (authError) {
+        return authError;
+      }
+      const result = await submitIndexNowBatch(url, env);
+      return new Response(JSON.stringify(result), {
+        status: result.ok ? 200 : result.status,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "no-referrer",
+        },
+      });
     }
 
     const isBffRoute = url.pathname === "/bff" || url.pathname.startsWith("/bff/");
@@ -350,7 +424,8 @@ export default {
     }
 
     if (!PROXY_PATH.test(url.pathname)) {
-      const assetRes = await env.ASSETS.fetch(request);
+      const rawAssetRes = await env.ASSETS.fetch(request);
+      const assetRes = await enhancePublicSeoHtmlResponse(rawAssetRes, url, env);
       const safeFrameOrigin = sanitizePublicOrigin(env.ADS_FRAME_ORIGIN);
       const contentType = (assetRes.headers.get("content-type") || "").toLowerCase();
       const existingCsp = assetRes.headers.get("content-security-policy");

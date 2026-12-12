@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { Check, Cloud, Film, Lock, Smartphone } from "lucide-react";
+import { Check, ChevronDown, Cloud, Film, Globe, Lock, Smartphone } from "lucide-react";
 
 import { AdSlot } from "@/components/ads/ad-slot";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
-import { interpolate, useLocaleBundle } from "@/lib/i18n";
+import { interpolate, setLang, useLang, useLocaleBundle } from "@/lib/i18n";
 import { enLanding, LANDING_LOADERS } from "@/lib/i18n/landing/index";
+import { SEO_LOCALE_ENTRIES, getSeoLocaleByLang } from "@/lib/seo-locales";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
@@ -28,6 +29,8 @@ const PLAN_PRICES: Record<"free" | "pro" | "studio", { price: string; highlight:
 };
 
 export function LandingPage() {
+  const lang = useLang();
+  const seoLocale = getSeoLocaleByLang(lang);
   const copy = useLocaleBundle("landing", LANDING_LOADERS, enLanding);
   const isAuthenticated = usePublicAuthState();
   const { isAdmin } = useCurrentUser({ enabled: isAuthenticated });
@@ -317,6 +320,81 @@ export function LandingPage() {
             </div>
           </section>
         )}
+
+        {/* Frequently Asked Questions — 100% parity with Edge FAQPage JSON-LD across all 11 languages */}
+        <section aria-labelledby="landing-faq-heading" className="cv-section space-y-5">
+          <div className="space-y-1">
+            <h2 id="landing-faq-heading" className="text-xl font-bold tracking-tight sm:text-2xl">
+              {seoLocale.faqHeading}
+            </h2>
+            <p className="text-sm text-muted-foreground">{seoLocale.faqSubtitle}</p>
+          </div>
+
+          <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+            {seoLocale.faqs.map((item, idx) => (
+              <details key={item.q} open={idx === 0} className="group">
+                <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-4 text-start text-sm font-semibold text-foreground transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                  <ChevronDown
+                    className="h-4 w-4 shrink-0 text-primary transition-transform duration-150 group-open:rotate-180"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 leading-snug">{item.q}</span>
+                </summary>
+                <div className="border-t border-border/60 bg-surface-2/30 px-5 py-4 ps-12 text-sm leading-relaxed text-muted-foreground">
+                  {item.a}
+                </div>
+              </details>
+            ))}
+          </div>
+        </section>
+
+        {/* Crawlable 11-Language International Directory for Search Engine Discovery */}
+        <nav
+          aria-label="Languages"
+          className="cv-section flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border pt-6 text-xs text-muted-foreground"
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+            <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            <span>11 Languages</span>
+          </span>
+          {SEO_LOCALE_ENTRIES.map((entry) => {
+            const active = entry.lang === lang;
+            const linkClass = cn(
+              "inline-flex min-h-7 items-center rounded-md px-2 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              active
+                ? "bg-primary/12 font-semibold text-primary"
+                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            );
+            return entry.slug ? (
+              <Link
+                key={entry.lang}
+                to="/$lang"
+                params={{ lang: entry.slug }}
+                hrefLang={entry.hreflang}
+                aria-current={active ? "page" : undefined}
+                onClick={() => setLang(entry.lang)}
+                className={linkClass}
+              >
+                <bdi lang={entry.lang} dir={entry.dir}>
+                  {entry.nativeName}
+                </bdi>
+              </Link>
+            ) : (
+              <Link
+                key={entry.lang}
+                to="/"
+                hrefLang={entry.hreflang}
+                aria-current={active ? "page" : undefined}
+                onClick={() => setLang(entry.lang)}
+                className={linkClass}
+              >
+                <bdi lang={entry.lang} dir={entry.dir}>
+                  {entry.nativeName}
+                </bdi>
+              </Link>
+            );
+          })}
+        </nav>
       </div>
     </PublicPageShell>
   );

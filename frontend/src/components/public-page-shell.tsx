@@ -7,7 +7,8 @@ import { openAdPreferences } from "@/lib/ad-consent";
 import { useAdblockState } from "@/lib/adblock-state";
 import { stripTrailingSlashes } from "@/lib/api-client";
 import { useBffSelector } from "@/lib/bff-auth";
-import { type I18nKey, type TranslationParams, useT } from "@/lib/i18n";
+import { type I18nKey, type TranslationParams, useLang, useT } from "@/lib/i18n";
+import { getLocalizedLandingPath, resolveSeoLandingPath } from "@/lib/seo-locales";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useAdsConfig } from "@/lib/use-ads-config";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
@@ -69,6 +70,8 @@ function PublicPageShellInner({
   workspace = false,
 }: PublicPageShellProps) {
   const tr = useT();
+  const lang = useLang();
+  const homePath = getLocalizedLandingPath(lang);
   const rawPathname = useRouterState({ select: (s) => s.location.pathname });
   const pathname = stripTrailingSlashes(rawPathname) || "/";
   const isAuthenticated = usePublicAuthState();
@@ -129,9 +132,11 @@ function PublicPageShellInner({
         ];
 
   const isActiveLink = (item: { to: string; matchPrefix: boolean }) =>
-    item.matchPrefix
-      ? pathname === item.to || pathname.startsWith(`${item.to}/`)
-      : pathname === item.to;
+    item.to === "/"
+      ? resolveSeoLandingPath(pathname) !== null
+      : item.matchPrefix
+        ? pathname === item.to || pathname.startsWith(`${item.to}/`)
+        : pathname === item.to;
 
   return (
     <UserShellContext.Provider value={true}>
@@ -151,7 +156,7 @@ function PublicPageShellInner({
           >
             <div className="flex min-w-0 items-center gap-4 xl:gap-7">
               <Link
-                to="/"
+                to={homePath as "/"}
                 aria-label="StreamKeeper"
                 className="inline-flex shrink-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -174,7 +179,7 @@ function PublicPageShellInner({
                   return (
                     <Link
                       key={item.to}
-                      to={item.to}
+                      to={(item.to === "/" ? homePath : item.to) as "/"}
                       aria-current={active ? "page" : undefined}
                       className={cn(
                         "relative whitespace-nowrap rounded-md px-2.5 py-2 text-sm font-medium transition-colors",
@@ -302,7 +307,7 @@ function PublicPageShellInner({
                 return (
                   <Link
                     key={item.to}
-                    to={item.to}
+                    to={(item.to === "/" ? homePath : item.to) as "/"}
                     aria-current={active ? "page" : undefined}
                     className={cn(
                       "inline-flex min-h-9 shrink-0 items-center rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
@@ -439,7 +444,7 @@ function PublicPageShellInner({
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <Link
-                to="/"
+                to={homePath as "/"}
                 className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
               >
                 {tr("nav.home")}

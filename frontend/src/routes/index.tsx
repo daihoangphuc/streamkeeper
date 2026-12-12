@@ -1,22 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { LandingPage } from "@/components/landing-page";
+import { SEO_LOCALE_ENTRIES } from "@/lib/seo-locales";
+
+const EN_SEO = SEO_LOCALE_ENTRIES[0]!;
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "StreamKeeper — 24/7 Automated Livestream Archiving" },
-      {
-        name: "description",
-        content:
-          "Automatically monitor live channels 24/7, record original 1080p60 quality, stream HLS playback, and export MP4 with zero server setup.",
-      },
-      { property: "og:title", content: "StreamKeeper — 24/7 Automated Livestream Archiving" },
-      {
-        property: "og:description",
-        content:
-          "Automatically monitor live channels 24/7, record original 1080p60 quality, stream HLS playback, and export MP4 with zero server setup.",
-      },
+      { title: EN_SEO.title },
+      { name: "description", content: EN_SEO.description },
+      { property: "og:title", content: EN_SEO.title },
+      { property: "og:description", content: EN_SEO.description },
       { property: "og:type", content: "website" },
     ],
   }),

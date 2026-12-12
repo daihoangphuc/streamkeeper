@@ -1,8 +1,10 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDown, Languages, Moon, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { LANG_META_MAP, LANG_OPTIONS, setLang, useLang, useT, type Lang } from "@/lib/i18n";
+import { getLocalizedLandingPath, resolveSeoLandingPath } from "@/lib/seo-locales";
 import { themeStore, toggleThemeWithTransition } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +15,7 @@ import { cn } from "@/lib/utils";
 export function LangToggle({ className }: { className?: string }) {
   const tr = useT();
   const lang = useLang();
+  const navigate = useNavigate();
   const activeMeta = LANG_META_MAP[lang];
   const triggerId = useId();
   const menuId = useId();
@@ -94,6 +97,18 @@ export function LangToggle({ className }: { className?: string }) {
   function selectLanguage(code: Lang, viaKeyboard = false) {
     setLang(code);
     setOpen(false);
+    const currentLanding =
+      typeof window !== "undefined" ? resolveSeoLandingPath(window.location.pathname) : null;
+    if (currentLanding) {
+      const targetPath = getLocalizedLandingPath(code);
+      if (targetPath !== currentLanding.path) {
+        if (targetPath === "/") {
+          void navigate({ to: "/" });
+        } else {
+          void navigate({ to: "/$lang", params: { lang: targetPath.slice(1) } });
+        }
+      }
+    }
     if (viaKeyboard) {
       triggerRef.current?.focus();
     }
