@@ -4,6 +4,7 @@ import {
   Activity,
   BookOpen,
   Compass,
+  DollarSign,
   Gauge,
   Menu,
   PanelLeftClose,
@@ -32,6 +33,7 @@ const NAV_DEFINITIONS: ReadonlyArray<{
   adminOnly: boolean;
 }> = [
   { to: "/dashboard", labelKey: "nav.overview", icon: Activity, adminOnly: false },
+  { to: "/revenue", labelKey: "nav.revenue", icon: DollarSign, adminOnly: true },
   { to: "/discovery", labelKey: "nav.discovery", icon: Compass, adminOnly: false },
   { to: "/targets", labelKey: "nav.targets", icon: Radio, adminOnly: false },
   { to: "/recordings", labelKey: "nav.recordings", icon: Film, adminOnly: false },

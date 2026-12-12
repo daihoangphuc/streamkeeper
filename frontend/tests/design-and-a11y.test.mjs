@@ -691,6 +691,12 @@ await test("design system, a11y and modularity regressions", async () => {
     /LazyFreeRenewalDialog[\s\S]*LazyAdConsentBanner/,
     "PublicPageShell must wire lazy FreeRenewalDialog and AdConsentBanner",
   );
+  const revenueRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/revenue.tsx"), "utf8");
+  assert.match(
+    revenueRouteSrc,
+    /<AdminGuard>/,
+    "routes/revenue.tsx must wrap the Ad Revenue dashboard in AdminGuard",
+  );
   assert.doesNotMatch(
     headersSrc,
     /frame-src[^;]*\bhttps:\s*[;$]/,

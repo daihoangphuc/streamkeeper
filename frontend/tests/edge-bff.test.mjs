@@ -57,6 +57,16 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
   const adsProbeFile = path.resolve(probeDir, "__worker_ads_probe.mjs");
   fs.writeFileSync(adsProbeFile, adsJs);
 
+  const adsRevSrc = fs
+    .readFileSync(path.resolve(root, "worker-ads-revenue.ts"), "utf8")
+    .replace("./worker-ads", "./__worker_ads_probe.mjs")
+    .replace("./worker-bff", "./__worker_bff_probe.mjs");
+  const adsRevJs = ts.transpileModule(adsRevSrc, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const adsRevenueProbeFile = path.resolve(probeDir, "__worker_ads_revenue_probe.mjs");
+  fs.writeFileSync(adsRevenueProbeFile, adsRevJs);
+
   const adsClientSrcPath = path.resolve(root, "src/lib/ads-config.ts");
   const adsClientJs = ts.transpileModule(fs.readFileSync(adsClientSrcPath, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -1111,6 +1121,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     {
       const workerSrc = fs
         .readFileSync(path.resolve(root, "worker.ts"), "utf8")
+        .replace("./worker-ads-revenue", "./__worker_ads_revenue_probe.mjs")
         .replace("./worker-ads", "./__worker_ads_probe.mjs")
         .replace("./worker-bff", "./__worker_bff_probe.mjs")
         .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
@@ -1905,6 +1916,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const geoMod = await import(pathToFileURL(geoProbeFile).href);
       const geoWorkerSrc = fs
         .readFileSync(path.resolve(root, "worker.ts"), "utf8")
+        .replace("./worker-ads-revenue", "./__worker_ads_revenue_probe.mjs")
         .replace("./worker-ads", "./__worker_ads_probe.mjs")
         .replace("./worker-bff", "./__worker_bff_probe.mjs")
         .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
@@ -2799,6 +2811,219 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(sponsorPlan.kind, "sponsor");
       assert.equal(sponsorPlan.sponsor.url, "https://partner.example.com/?ref=sk");
     }
+
+    // 17) Admin Ad Revenue Proxy (/bff/admin/ad-revenue): strict admin auth, Adsterra API aggregation & cache
+    {
+      const adsRevMod = await import(pathToFileURL(adsRevenueProbeFile).href);
+      adsRevMod.resetAdRevenueCache();
+
+      const revAdminEnv = {
+        ...BASE_ENV,
+        ADS_ENABLED: "true",
+        ADS_FRAME_ORIGIN: "https://ads.streamkeeper.dpdns.org",
+        ADS_ADSTERRA_HOST: "bicea.org/22",
+        ADS_ADSTERRA_BANNER_KEY: "a1b2c3d4e5f6a7b8c9d0e1f2",
+        ADS_ADSTERRA_MOBILE_KEY: "b2c3d4e5f6a7b8c9d0e1f2a1",
+        ADS_ADSTERRA_RECT_KEY: "c3d4e5f6a7b8c9d0e1f2a1b2",
+        ADS_ADSTERRA_NATIVE_URL: "https://pl999999.effectivegatecpm.com/abcdef1234567890/invoke.js",
+        ADS_SPONSOR_URL: "https://klap.app/?via=nguyen-phuc",
+        ADS_SPONSOR_TITLE: "Turn recorded livestreams into viral shorts with AI",
+        ADS_SPONSOR_BADGE: "30% OFF · Partner",
+        ADS_SPONSOR_CTA: "Try Klap free",
+      };
+      const revUrl = new URL("https://streamkeeper.dpdns.org/bff/admin/ad-revenue?days=7");
+
+      // Unauthenticated -> 401
+      const unauthRes = await adsRevMod.handleAdminAdRevenueRequest(
+        new Request(revUrl),
+        revUrl,
+        revAdminEnv,
+        ORIGIN,
+      );
+      assert.equal(unauthRes.status, 401);
+
+      // Authenticated non-admin -> 403
+      globalThis.fetch = async (input) => {
+        if (String(input).endsWith("/api/v1/users/me")) {
+          return new Response(
+            JSON.stringify({ id: "u1", email: "user@example.com", is_admin: false }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+        throw new Error(`unexpected fetch: ${input}`);
+      };
+      const regularCookie = await bff.sealJson(
+        { mode: "api_key", token: "sk_regular", exp: Math.floor(Date.now() / 1000) + 3600 },
+        SECRET,
+      );
+      const nonAdminRes = await adsRevMod.handleAdminAdRevenueRequest(
+        new Request(revUrl, { headers: { Cookie: `__Host-sk_session=${regularCookie}` } }),
+        revUrl,
+        revAdminEnv,
+        ORIGIN,
+      );
+      assert.equal(nonAdminRes.status, 403);
+
+      // Authenticated admin WITHOUT token -> 200 setup state + live stackHealth
+      globalThis.fetch = async (input) => {
+        if (String(input).endsWith("/api/v1/users/me")) {
+          return new Response(
+            JSON.stringify({ id: "a1", email: "admin@example.com", is_admin: true }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+        throw new Error(`unexpected fetch: ${input}`);
+      };
+      const adminCookie = await bff.sealJson(
+        { mode: "api_key", token: "sk_admin", exp: Math.floor(Date.now() / 1000) + 3600 },
+        SECRET,
+      );
+      const unconfiguredRes = await adsRevMod.handleAdminAdRevenueRequest(
+        new Request(revUrl, { headers: { Cookie: `__Host-sk_session=${adminCookie}` } }),
+        revUrl,
+        revAdminEnv,
+        ORIGIN,
+      );
+      assert.equal(unconfiguredRes.status, 200);
+      const unconfiguredBody = await unconfiguredRes.json();
+      assert.equal(unconfiguredBody.adsterraConnected, false);
+      assert.equal(
+        unconfiguredBody.stackHealth.safeFrameOrigin,
+        "https://ads.streamkeeper.dpdns.org",
+      );
+      assert.equal(unconfiguredBody.stackHealth.units.native, true);
+      assert.equal(unconfiguredBody.stackHealth.sponsor.host, "klap.app");
+
+      // Authenticated admin WITH ADS_ADSTERRA_API_TOKEN -> aggregates stats + caches 3m + never leaks token
+      const SECRET_ADSTERRA_TOKEN = "adsterra_super_secret_token_999";
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      let adsterraCalls = 0;
+      globalThis.fetch = async (input, init) => {
+        const u = String(input);
+        if (u.endsWith("/api/v1/users/me")) {
+          return new Response(JSON.stringify({ id: "a1", is_admin: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        adsterraCalls += 1;
+        const hdrs = new Headers(init?.headers);
+        assert.equal(hdrs.get("x-api-key"), SECRET_ADSTERRA_TOKEN);
+        if (u.includes("/domains.json")) {
+          return new Response(
+            JSON.stringify({ items: [{ id: 6274101, title: "ads.streamkeeper.dpdns.org" }] }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (u.includes("/placements.json")) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                { id: 101, domain_id: 6274101, title: "NativeBanner_1" },
+                { id: 102, domain_id: 6274101, title: "Banner 728x90" },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (u.includes("group_by=date")) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  date: todayUtc,
+                  impression: 2500,
+                  clicks: 35,
+                  ctr: "1.40",
+                  cpm: "2.50",
+                  revenue: "6.25",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (u.includes("group_by=placement")) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                { placement: 102, impression: 1000, clicks: 5, revenue: "1.25" },
+                { placement: 101, impression: 1500, clicks: 30, revenue: "5.00" },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (u.includes("group_by=country")) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                { country: "GB", impression: 800, clicks: 10, revenue: "1.75" },
+                { country: "US", impression: 1700, clicks: 25, revenue: "4.50" },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`unexpected adsterra fetch: ${u}`);
+      };
+
+      const connectedEnv = {
+        ...revAdminEnv,
+        ADS_ADSTERRA_API_TOKEN: SECRET_ADSTERRA_TOKEN,
+      };
+      const liveRes = await adsRevMod.handleAdminAdRevenueRequest(
+        new Request(revUrl, { headers: { Cookie: `__Host-sk_session=${adminCookie}` } }),
+        revUrl,
+        connectedEnv,
+        ORIGIN,
+      );
+      assert.equal(liveRes.status, 200);
+      const liveText = await liveRes.text();
+      assert.equal(liveText.includes(SECRET_ADSTERRA_TOKEN), false, "API token must never leak");
+      const liveBody = JSON.parse(liveText);
+      assert.equal(liveBody.adsterraConnected, true);
+      assert.equal(liveBody.cached, false);
+      assert.equal(liveBody.summary.totalRevenue, 6.25);
+      assert.equal(liveBody.summary.totalImpressions, 2500);
+      assert.equal(liveBody.summary.payoutProgressPct, 25);
+      assert.equal(liveBody.byPlacement[0].title, "NativeBanner_1");
+      assert.equal(liveBody.byPlacement[0].revenue, 5);
+      assert.equal(liveBody.byCountry[0].country, "US");
+      assert.equal(adsterraCalls, 5);
+
+      // Second request within cache window serves cached stats without hitting Adsterra again
+      const cachedRes = await adsRevMod.handleAdminAdRevenueRequest(
+        new Request(revUrl, { headers: { Cookie: `__Host-sk_session=${adminCookie}` } }),
+        revUrl,
+        connectedEnv,
+        ORIGIN,
+      );
+      const cachedBody = await cachedRes.json();
+      assert.equal(cachedBody.cached, true);
+      assert.equal(adsterraCalls, 5);
+
+      // Explicit refresh=1 bypasses cache
+      const refreshUrl = new URL(
+        "https://streamkeeper.dpdns.org/bff/admin/ad-revenue?days=7&refresh=1",
+      );
+      const refreshedRes = await adsRevMod.handleAdminAdRevenueRequest(
+        new Request(refreshUrl, { headers: { Cookie: `__Host-sk_session=${adminCookie}` } }),
+        refreshUrl,
+        connectedEnv,
+        ORIGIN,
+      );
+      const refreshedBody = await refreshedRes.json();
+      assert.equal(refreshedBody.cached, false);
+      assert.equal(adsterraCalls, 10);
+      adsRevMod.resetAdRevenueCache();
+    }
   } finally {
     globalThis.fetch = origFetch;
     const rmOpts = { force: true, maxRetries: 5, retryDelay: 50 };
@@ -2808,6 +3033,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     fs.rmSync(r2ProbeFile, rmOpts);
     fs.rmSync(geoProbeFile, rmOpts);
     fs.rmSync(adsProbeFile, rmOpts);
+    fs.rmSync(adsRevenueProbeFile, rmOpts);
     fs.rmSync(adsClientProbeFile, rmOpts);
   }
 

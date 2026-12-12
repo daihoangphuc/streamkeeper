@@ -6,6 +6,7 @@
     "eslint.config.js",
     "worker.ts",
     "worker-ads.ts",
+    "worker-ads-revenue.ts",
     "worker-bff.ts",
     "worker-billing-queue.ts",
     "worker-geo.ts"

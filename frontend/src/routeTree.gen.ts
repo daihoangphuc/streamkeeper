@@ -18,6 +18,7 @@ import { Route as NodesRouteImport } from './routes/nodes'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ProxiesRouteImport } from './routes/proxies'
+import { Route as RevenueRouteImport } from './routes/revenue'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SystemRouteImport } from './routes/system'
 import { Route as TermsRouteImport } from './routes/terms'
@@ -72,6 +73,11 @@ const PrivacyRoute = PrivacyRouteImport.update({
 const ProxiesRoute = ProxiesRouteImport.update({
   id: '/proxies',
   path: '/proxies',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RevenueRoute = RevenueRouteImport.update({
+  id: '/revenue',
+  path: '/revenue',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -135,6 +141,7 @@ export interface FileRoutesByFullPath {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/proxies': typeof ProxiesRoute
+  '/revenue': typeof RevenueRoute
   '/settings': typeof SettingsRoute
   '/system': typeof SystemRoute
   '/terms': typeof TermsRoute
@@ -156,6 +163,7 @@ export interface FileRoutesByTo {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/proxies': typeof ProxiesRoute
+  '/revenue': typeof RevenueRoute
   '/settings': typeof SettingsRoute
   '/system': typeof SystemRoute
   '/terms': typeof TermsRoute
@@ -178,6 +186,7 @@ export interface FileRoutesById {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/proxies': typeof ProxiesRoute
+  '/revenue': typeof RevenueRoute
   '/settings': typeof SettingsRoute
   '/system': typeof SystemRoute
   '/terms': typeof TermsRoute
@@ -201,6 +210,7 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/proxies'
+    | '/revenue'
     | '/settings'
     | '/system'
     | '/terms'
@@ -222,6 +232,7 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/proxies'
+    | '/revenue'
     | '/settings'
     | '/system'
     | '/terms'
@@ -243,6 +254,7 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/proxies'
+    | '/revenue'
     | '/settings'
     | '/system'
     | '/terms'
@@ -265,6 +277,7 @@ export interface RootRouteChildren {
   PricingRoute: typeof PricingRoute
   PrivacyRoute: typeof PrivacyRoute
   ProxiesRoute: typeof ProxiesRoute
+  RevenueRoute: typeof RevenueRoute
   SettingsRoute: typeof SettingsRoute
   SystemRoute: typeof SystemRoute
   TermsRoute: typeof TermsRoute
@@ -340,6 +353,13 @@ declare module '@tanstack/react-router' {
       path: '/proxies'
       fullPath: '/proxies'
       preLoaderRoute: typeof ProxiesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/revenue': {
+      id: '/revenue'
+      path: '/revenue'
+      fullPath: '/revenue'
+      preLoaderRoute: typeof RevenueRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -425,6 +445,7 @@ const rootRouteChildren: RootRouteChildren = {
   PricingRoute: PricingRoute,
   PrivacyRoute: PrivacyRoute,
   ProxiesRoute: ProxiesRoute,
+  RevenueRoute: RevenueRoute,
   SettingsRoute: SettingsRoute,
   SystemRoute: SystemRoute,
   TermsRoute: TermsRoute,

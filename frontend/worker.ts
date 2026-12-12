@@ -10,7 +10,6 @@
  *   hoac proxy + Edge Cache tai Worker.
  */
 import {
-  type AdsEnv,
   appendSafeFrameSrcToCsp,
   getPublicAdsConfig,
   handleAdFrameRequest,
@@ -18,6 +17,7 @@ import {
   handleSafeFrameHostLockdown,
   sanitizePublicOrigin,
 } from "./worker-ads";
+import { type AdsRevenueEnv, handleAdminAdRevenueRequest } from "./worker-ads-revenue";
 import {
   type BffEnv,
   clearBffSessionOnUpstreamReject,
@@ -36,7 +36,7 @@ import { type GeoEnv, checkEdgeGeoAccess, signOriginGeoBypassToken } from "./wor
 import { type R2AssetsEnv, tryServeSignedR2Asset } from "./worker-r2";
 import { type UptimeEnv, runEdgeUptimeCheck } from "./worker-uptime";
 
-type WorkerEnv = AdsEnv & BffEnv & BillingQueueEnv & GeoEnv & UptimeEnv & R2AssetsEnv;
+type WorkerEnv = AdsRevenueEnv & BillingQueueEnv & GeoEnv & UptimeEnv & R2AssetsEnv;
 
 interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
@@ -315,6 +315,17 @@ export default {
 
     if (url.pathname === "/bff/ad-frame") {
       return handleAdFrameRequest(request, url, env);
+    }
+
+    if (url.pathname === "/bff/admin/ad-revenue") {
+      const resolved = resolveOrigin(env, url);
+      return handleAdminAdRevenueRequest(
+        request,
+        url,
+        env,
+        resolved.origin ?? null,
+        originGeoBypassToken,
+      );
     }
 
     const isBffRoute = url.pathname === "/bff" || url.pathname.startsWith("/bff/");

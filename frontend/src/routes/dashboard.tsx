@@ -279,6 +279,11 @@ function DashboardPage() {
         actions={
           <>
             <ApiHealthChip />
+            <Button asChild size="sm" variant="outline">
+              <Link to="/revenue">
+                <DollarSign className="h-3.5 w-3.5" aria-hidden="true" /> Ad Revenue
+              </Link>
+            </Button>
             <Button asChild size="sm">
               <Link to="/targets">
                 <Radio className="h-3.5 w-3.5" aria-hidden="true" /> {tr("overview.addTarget")}
