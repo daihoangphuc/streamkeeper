@@ -2281,7 +2281,55 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.match(frameCsp, /base-uri 'none'/);
       const frameHtml = await frameRes.text();
       assert.ok(frameHtml.includes(adEnv.ADS_ADSTERRA_BANNER_KEY));
+      assert.ok(frameHtml.includes('data-cfasync="false"'));
       assert.equal(frameHtml.includes("deadbeefdeadbeef"), false);
+
+      // Modern Adsterra path-prefix format (e.g. ADS_ADSTERRA_HOST="bicea.org/22" or full HTTPS src URL)
+      const modernPathEnv = {
+        ADS_ENABLED: "true",
+        ADS_ADSTERRA_HOST: "bicea.org/22",
+        ADS_ADSTERRA_BANNER_KEY: "z9y8x7w6v5u4t3s2r1q0p9o8n7",
+        ADS_ADSTERRA_RECT_KEY: "https://altcdn.example.org/77/m1n2o3p4q5r6s7t8u9v0",
+      };
+      const modernBannerUrl = new URL(
+        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner",
+      );
+      const modernBannerRes = adsMod.handleAdFrameRequest(
+        new Request(modernBannerUrl),
+        modernBannerUrl,
+        modernPathEnv,
+      );
+      assert.equal(modernBannerRes.status, 200);
+      assert.match(
+        modernBannerRes.headers.get("content-security-policy") ?? "",
+        /https:\/\/bicea\.org/,
+      );
+      const modernBannerHtml = await modernBannerRes.text();
+      assert.ok(modernBannerHtml.includes('src="https://bicea.org/22/z9y8x7w6v5u4t3s2r1q0p9o8n7"'));
+
+      const modernRectUrl = new URL(
+        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=rect",
+      );
+      const modernRectRes = adsMod.handleAdFrameRequest(
+        new Request(modernRectUrl),
+        modernRectUrl,
+        modernPathEnv,
+      );
+      assert.equal(modernRectRes.status, 200);
+      assert.match(
+        modernRectRes.headers.get("content-security-policy") ?? "",
+        /https:\/\/altcdn\.example\.org/,
+      );
+      const modernRectHtml = await modernRectRes.text();
+      assert.ok(
+        modernRectHtml.includes('src="https://altcdn.example.org/77/m1n2o3p4q5r6s7t8u9v0"'),
+      );
+      assert.ok(modernRectHtml.includes('"key":"m1n2o3p4q5r6s7t8u9v0"'));
+
+      // Unsafe full script URLs (non-HTTPS, localhost, query strings) must be rejected
+      assert.equal(adsMod.resolveAdsterraUnit("http://bicea.org/22/abcdef123456"), undefined);
+      assert.equal(adsMod.resolveAdsterraUnit("https://localhost/22/abcdef123456"), undefined);
+      assert.equal(adsMod.resolveAdsterraUnit("https://bicea.org/22/abcdef123456?x=1"), undefined);
 
       // Unknown provider/format rejected with 404
       const badFrameUrl = new URL(

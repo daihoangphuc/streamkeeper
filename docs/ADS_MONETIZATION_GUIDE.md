@@ -38,10 +38,10 @@ Go to **Cloudflare Dashboard → Workers & Pages → `streamkeeper-console` → 
 | `ADS_ENABLED` | `true` | Master kill-switch (`false` instantly disables all ad slots & gates). |
 | `ADS_AADS_BANNER_ID` | `2345678` | A-ADS numeric ad unit ID for horizontal banners (`728x90` / `320x50`, cookie-free). |
 | `ADS_AADS_RECT_ID` | `2345679` | A-ADS numeric ad unit ID for `300x250` dialog slots (cookie-free). |
-| `ADS_ADSTERRA_HOST` | `www.highperformanceformat.com` | Hostname from your Adsterra banner invoke snippet (validated HTTPS hostname). |
-| `ADS_ADSTERRA_BANNER_KEY` | `0123456789abcdef0123456789abcdef` | Adsterra 728×90 Leaderboard `key` (32-char hex). |
-| `ADS_ADSTERRA_MOBILE_KEY` | `fedcba9876543210fedcba9876543210` | Adsterra 320×50 Mobile Banner `key` (32-char hex). |
-| `ADS_ADSTERRA_RECT_KEY` | `abcdef0123456789abcdef0123456789` | Adsterra 300×250 Medium Rectangle `key` (32-char hex). |
+| `ADS_ADSTERRA_HOST` | `bicea.org/22` or `www.highperformanceformat.com` | Host (and optional path prefix like `bicea.org/22`) from your Adsterra `<script src="...">` snippet. Leave blank if you paste full HTTPS script URLs directly into `ADS_ADSTERRA_*_KEY`. |
+| `ADS_ADSTERRA_BANNER_KEY` | `https://bicea.org/22/<key>` or `<key>` | Adsterra 728×90 Leaderboard full script `src` URL or zone `key`. |
+| `ADS_ADSTERRA_MOBILE_KEY` | `https://bicea.org/22/<key>` or `<key>` | Adsterra 320×50 Mobile Banner full script `src` URL or zone `key`. |
+| `ADS_ADSTERRA_RECT_KEY` | `https://bicea.org/22/<key>` or `<key>` | Adsterra 300×250 Medium Rectangle full script `src` URL or zone `key`. |
 | `ADS_RENEW_GATE_SECONDS` | `5` | Countdown seconds (`0`–`15`) in Free Renewal dialog when an ad is active. |
 | `ADS_EXPORT_GATE_SECONDS` | `5` | Countdown seconds (`0`–`15`) before Free MP4 Export (`0` disables export gate). |
 

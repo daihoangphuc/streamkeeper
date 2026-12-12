@@ -69,7 +69,8 @@ export interface PublicAdsConfig {
 export type AdFrameFormat = "banner" | "mobile" | "rect";
 
 const AADS_ID_RE = /^\d{4,12}$/;
-const ADSTERRA_KEY_RE = /^[a-f0-9]{16,64}$/i;
+const ADSTERRA_KEY_RE = /^[a-z0-9_-]{8,96}$/i;
+const SAFE_PATH_SEGMENT_RE = /^[a-z0-9._-]{1,96}$/i;
 const SAFE_HOSTNAME_RE =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 const DEFAULT_ADSTERRA_HOST = "www.highperformanceformat.com";
@@ -101,15 +102,9 @@ function sanitizeAadsId(raw: string | undefined): string | undefined {
   return val && AADS_ID_RE.test(val) ? val : undefined;
 }
 
-function sanitizeAdsterraKey(raw: string | undefined): string | undefined {
-  const val = raw?.trim();
-  return val && ADSTERRA_KEY_RE.test(val) ? val : undefined;
-}
-
-export function sanitizeAdsterraHost(raw: string | undefined): string {
-  const val = raw?.trim().toLowerCase();
-  if (!val) return DEFAULT_ADSTERRA_HOST;
-  if (!SAFE_HOSTNAME_RE.test(val)) return DEFAULT_ADSTERRA_HOST;
+function isSafePublicHostname(host: string): boolean {
+  const val = host.trim().toLowerCase();
+  if (!val || !SAFE_HOSTNAME_RE.test(val)) return false;
   if (
     val === "localhost" ||
     val.endsWith(".localhost") ||
@@ -117,9 +112,115 @@ export function sanitizeAdsterraHost(raw: string | undefined): string {
     val.endsWith(".internal") ||
     /^\d+\.\d+\.\d+\.\d+$/.test(val)
   ) {
-    return DEFAULT_ADSTERRA_HOST;
+    return false;
   }
+  return true;
+}
+
+export function sanitizeAdsterraHost(raw: string | undefined): string {
+  const val = raw?.trim().toLowerCase();
+  if (!val || !isSafePublicHostname(val)) return DEFAULT_ADSTERRA_HOST;
   return val;
+}
+
+function parseAdsterraHostSpec(raw: string | undefined): {
+  host: string;
+  pathPrefix: string | null;
+} {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return { host: DEFAULT_ADSTERRA_HOST, pathPrefix: null };
+  }
+  // Reject query/hash/whitespace/backslashes explicitly.
+  if (/[?#\s\\]/.test(trimmed)) {
+    return { host: DEFAULT_ADSTERRA_HOST, pathPrefix: null };
+  }
+  const withoutScheme = trimmed
+    .replace(/^https:\/\//i, "")
+    .replace(/^\/\//, "")
+    .replace(/\/+$/, "");
+  const [rawHost, ...rawSegs] = withoutScheme.split("/");
+  if (!rawHost || !isSafePublicHostname(rawHost)) {
+    return { host: DEFAULT_ADSTERRA_HOST, pathPrefix: null };
+  }
+  const host = rawHost.toLowerCase();
+  if (rawSegs.length === 0) {
+    return { host, pathPrefix: null };
+  }
+  const cleanSegs: string[] = [];
+  for (const seg of rawSegs) {
+    if (!seg || seg === "." || seg === ".." || !SAFE_PATH_SEGMENT_RE.test(seg)) {
+      return { host: DEFAULT_ADSTERRA_HOST, pathPrefix: null };
+    }
+    cleanSegs.push(seg);
+  }
+  return { host, pathPrefix: `/${cleanSegs.join("/")}` };
+}
+
+export interface ResolvedAdsterraUnit {
+  key: string;
+  host: string;
+  invokeUrl: string;
+}
+
+/**
+ * Resolve an Adsterra banner zone from either:
+ * 1) Full HTTPS `<script src="...">` URL (e.g. `https://bicea.org/22/<key>` or
+ *    `https://www.highperformanceformat.com/<key>/invoke.js`), OR
+ * 2) Bare zone key paired with `ADS_ADSTERRA_HOST` (e.g. `bicea.org/22` ->
+ *    `https://bicea.org/22/<key>`, or bare `www.highperformanceformat.com` ->
+ *    `https://www.highperformanceformat.com/<key>/invoke.js`).
+ */
+export function resolveAdsterraUnit(
+  rawValue: string | undefined,
+  rawHostSpec?: string,
+): ResolvedAdsterraUnit | undefined {
+  const val = rawValue?.trim();
+  if (!val) return undefined;
+
+  if (/^(?:https:\/\/|\/\/)/i.test(val)) {
+    const normalizedUrl = val.startsWith("//") ? `https:${val}` : val;
+    let parsed: URL;
+    try {
+      parsed = new URL(normalizedUrl);
+    } catch {
+      return undefined;
+    }
+    if (parsed.protocol !== "https:" || parsed.search || parsed.hash || parsed.username) {
+      return undefined;
+    }
+    if (!isSafePublicHostname(parsed.hostname)) {
+      return undefined;
+    }
+    const segs = parsed.pathname.split("/").filter(Boolean);
+    if (segs.length === 0) return undefined;
+    for (const seg of segs) {
+      if (seg === "." || seg === ".." || !SAFE_PATH_SEGMENT_RE.test(seg)) {
+        return undefined;
+      }
+    }
+    const last = segs[segs.length - 1]!;
+    const rawKey = last.toLowerCase() === "invoke.js" ? segs[segs.length - 2] : last;
+    if (!rawKey || !ADSTERRA_KEY_RE.test(rawKey)) {
+      return undefined;
+    }
+    const host = parsed.hostname.toLowerCase();
+    return {
+      key: rawKey,
+      host,
+      invokeUrl: `https://${host}/${segs.join("/")}`,
+    };
+  }
+
+  if (!ADSTERRA_KEY_RE.test(val)) {
+    return undefined;
+  }
+
+  const { host, pathPrefix } = parseAdsterraHostSpec(rawHostSpec);
+  const invokeUrl = pathPrefix
+    ? `https://${host}${pathPrefix}/${val}`
+    : `https://${host}/${val}/invoke.js`;
+  return { key: val, host, invokeUrl };
 }
 
 function sanitizeSponsor(env: AdsEnv): PublicAdSponsorConfig | undefined {
@@ -160,9 +261,9 @@ export function getPublicAdsConfig(env: AdsEnv): PublicAdsConfig | null {
   const aadsRectId = sanitizeAadsId(env.ADS_AADS_RECT_ID);
   const hasAads = Boolean(aadsBannerId || aadsRectId);
 
-  const adsterraBanner = sanitizeAdsterraKey(env.ADS_ADSTERRA_BANNER_KEY);
-  const adsterraMobile = sanitizeAdsterraKey(env.ADS_ADSTERRA_MOBILE_KEY);
-  const adsterraRect = sanitizeAdsterraKey(env.ADS_ADSTERRA_RECT_KEY);
+  const adsterraBanner = resolveAdsterraUnit(env.ADS_ADSTERRA_BANNER_KEY, env.ADS_ADSTERRA_HOST);
+  const adsterraMobile = resolveAdsterraUnit(env.ADS_ADSTERRA_MOBILE_KEY, env.ADS_ADSTERRA_HOST);
+  const adsterraRect = resolveAdsterraUnit(env.ADS_ADSTERRA_RECT_KEY, env.ADS_ADSTERRA_HOST);
   const hasAdsterra = Boolean(adsterraBanner || adsterraMobile || adsterraRect);
 
   const sponsor = sanitizeSponsor(env);
@@ -210,10 +311,17 @@ function generateCspNonce(): string {
   return btoa(bin);
 }
 
-function resolveAdsterraZoneKey(env: AdsEnv, format: AdFrameFormat): string | undefined {
-  if (format === "banner") return sanitizeAdsterraKey(env.ADS_ADSTERRA_BANNER_KEY);
-  if (format === "mobile") return sanitizeAdsterraKey(env.ADS_ADSTERRA_MOBILE_KEY);
-  return sanitizeAdsterraKey(env.ADS_ADSTERRA_RECT_KEY);
+function resolveAdsterraZoneUnit(
+  env: AdsEnv,
+  format: AdFrameFormat,
+): ResolvedAdsterraUnit | undefined {
+  if (format === "banner") {
+    return resolveAdsterraUnit(env.ADS_ADSTERRA_BANNER_KEY, env.ADS_ADSTERRA_HOST);
+  }
+  if (format === "mobile") {
+    return resolveAdsterraUnit(env.ADS_ADSTERRA_MOBILE_KEY, env.ADS_ADSTERRA_HOST);
+  }
+  return resolveAdsterraUnit(env.ADS_ADSTERRA_RECT_KEY, env.ADS_ADSTERRA_HOST);
 }
 
 /**
@@ -255,15 +363,14 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
     });
   }
 
-  const zoneKey = resolveAdsterraZoneKey(env, format);
-  if (!zoneKey) {
+  const unit = resolveAdsterraZoneUnit(env, format);
+  if (!unit) {
     return new Response("", { status: 204, headers: baseHeaders });
   }
 
-  const host = sanitizeAdsterraHost(env.ADS_ADSTERRA_HOST);
+  const { key: zoneKey, host, invokeUrl } = unit;
   const { width, height } = ADSTERRA_DIMENSIONS[format];
   const nonce = generateCspNonce();
-  const invokeUrl = `https://${host}/${zoneKey}/invoke.js`;
 
   // Per-request cryptographic nonce + strict-dynamic isolates execution strictly
   // to the operator-configured Adsterra invoke loader and its children, while
@@ -290,7 +397,7 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
 </head>
 <body>
 <script nonce="${nonce}">window.atOptions=${JSON.stringify({ key: zoneKey, format: "iframe", height, width, params: {} })};</script>
-<script nonce="${nonce}" async src="${invokeUrl}"></script>
+<script nonce="${nonce}" data-cfasync="false" src="${invokeUrl}"></script>
 </body>
 </html>`;
 
