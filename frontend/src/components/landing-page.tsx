@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Check, Cloud, Film, Lock, Smartphone } from "lucide-react";
 
+import { AdSlot } from "@/components/ads/ad-slot";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { interpolate, useLocaleBundle } from "@/lib/i18n";
@@ -184,6 +185,8 @@ export function LandingPage() {
             ))}
           </div>
         </section>
+
+        {!billingVisible && !isAdmin ? <AdSlot placement="home_mid" hidden={isAdmin} /> : null}
 
         {/* Core Capabilities */}
         <section className="cv-section space-y-5">

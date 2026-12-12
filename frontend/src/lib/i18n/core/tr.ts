@@ -516,7 +516,7 @@ const trCore: CoreDict = {
   "checkin.notEligibleYet":
     "Ücretsiz erişiminiz hâlâ etkin. Yenileme, süre dolmadan son {window} gün içinde açılır.",
   "checkin.renewingBtn": "Yenileniyor…",
-  "checkin.countdownBtn": "{seconds}s sonra açılıyor…",
+  "checkin.countdownBtn": "Lütfen bekleyin ({seconds}s)…",
   "checkin.confirmBtn": "+{days} günü ücretsiz etkinleştir",
   "checkin.renewedToast": "Ücretsiz erişim {days} gün uzatıldı",
   "checkin.renewedResumedDesc": "Duraklatılan {count} kanal otomatik olarak yeniden başlatıldı.",

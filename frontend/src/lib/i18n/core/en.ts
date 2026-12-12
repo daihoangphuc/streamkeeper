@@ -615,7 +615,7 @@ export const enCore = {
   "checkin.notEligibleYet":
     "Your free access is still active. Free renewal opens within the last {window} days before expiry.",
   "checkin.renewingBtn": "Renewing…",
-  "checkin.countdownBtn": "Unlocking in {seconds}s…",
+  "checkin.countdownBtn": "Please wait ({seconds}s)…",
   "checkin.confirmBtn": "Activate +{days} days free",
   "checkin.renewedToast": "Free access renewed for {days} days",
   "checkin.renewedResumedDesc": "{count} paused channel(s) automatically resumed.",

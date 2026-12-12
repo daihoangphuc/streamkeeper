@@ -34,8 +34,15 @@ export interface BffEnv {
 export interface BffPublicAdsSnapshot {
   enabled: boolean;
   hasCookieProviders: boolean;
+  requiresConsent: boolean;
+  frameOrigin?: string;
   aads?: { bannerId?: string; rectId?: string };
-  adsterra?: { hasBanner?: boolean; hasMobile?: boolean; hasRect?: boolean };
+  adsterra?: {
+    hasBanner?: boolean;
+    hasMobile?: boolean;
+    hasRect?: boolean;
+    hasNative?: boolean;
+  };
   sponsor?: { url: string; title: string; desc: string; cta: string; badge?: string };
   renewGateSeconds: number;
   exportGateSeconds: number;

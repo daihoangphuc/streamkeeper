@@ -305,9 +305,9 @@ function DiscoveryPage() {
                 />
               ))}
             </div>
-            <AdSlot placement="discovery_bottom" hidden={isAdmin} />
           </div>
         )}
+        <AdSlot placement="discovery_bottom" hidden={isAdmin} eager />
       </div>
     </>
   );

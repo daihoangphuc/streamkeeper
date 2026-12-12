@@ -1,24 +1,38 @@
 import { Link } from "@tanstack/react-router";
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { setAdConsent, useAdConsent } from "@/lib/ad-consent";
+import {
+  closeAdPreferences,
+  setAdConsent,
+  useAdConsent,
+  useAdPreferencesOpen,
+} from "@/lib/ad-consent";
 import { useT } from "@/lib/i18n";
 import { useAdsConfig } from "@/lib/use-ads-config";
 
 /**
- * Non-blocking EU/GDPR ad preference bar.
+ * Geo-aware GDPR / CCPA ad preference bar.
  *
- * Appears ONLY when a cookie-based ad provider is configured and the visitor
- * has not yet chosen between cookie-free contextual ads and standard ad cookies.
- * Uses equal-weight actions (no dark patterns).
+ * - For EEA/UK/CH visitors (`adsConfig.requiresConsent !== false`), appears automatically
+ *   until the visitor chooses between cookie-free contextual ads and standard ad cookies.
+ * - For non-EEA visitors (`adsConfig.requiresConsent === false`), stays hidden by default
+ *   so impressions load immediately, and opens on-demand whenever the visitor clicks
+ *   "Ad preferences" in the footer (CCPA-compliant opt-out).
+ * - Uses equal-weight actions (no dark patterns).
  */
 export function AdConsentBanner({ hidden = false }: { hidden?: boolean }) {
   const tr = useT();
   const adsConfig = useAdsConfig();
   const consent = useAdConsent();
+  const manuallyOpened = useAdPreferencesOpen();
 
-  if (hidden || !adsConfig?.enabled || !adsConfig.hasCookieProviders || consent !== "unset") {
+  if (hidden || !adsConfig?.enabled || !adsConfig.hasCookieProviders) {
+    return null;
+  }
+
+  const autoPromptForGdpr = adsConfig.requiresConsent !== false && consent === "unset";
+  if (!manuallyOpened && !autoPromptForGdpr) {
     return null;
   }
 
@@ -55,6 +69,18 @@ export function AdConsentBanner({ hidden = false }: { hidden?: boolean }) {
           <Button type="button" size="sm" onClick={() => setAdConsent("all")}>
             {tr("ads.consentAcceptBtn")}
           </Button>
+          {manuallyOpened ? (
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8"
+              aria-label={tr("common.close")}
+              onClick={closeAdPreferences}
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          ) : null}
         </div>
       </div>
     </div>

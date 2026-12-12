@@ -515,7 +515,7 @@ const ruCore: CoreDict = {
   "checkin.notEligibleYet":
     "Бесплатный доступ ещё активен. Продление открывается за {window} дн. до окончания срока.",
   "checkin.renewingBtn": "Продление…",
-  "checkin.countdownBtn": "Разблокировка через {seconds}с…",
+  "checkin.countdownBtn": "Подождите ({seconds}с)…",
   "checkin.confirmBtn": "Активировать +{days} дн. бесплатно",
   "checkin.renewedToast": "Бесплатный доступ продлён на {days} дн.",
   "checkin.renewedResumedDesc": "Автоматически возобновлено каналов: {count}.",

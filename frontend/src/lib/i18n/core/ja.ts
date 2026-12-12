@@ -511,7 +511,7 @@ const jaCore: CoreDict = {
   "checkin.notEligibleYet":
     "無料アクセスは有効です。期限の{window}日前から無料更新できるようになります。",
   "checkin.renewingBtn": "更新中…",
-  "checkin.countdownBtn": "あと{seconds}秒で解除…",
+  "checkin.countdownBtn": "しばらくお待ちください ({seconds}秒)…",
   "checkin.confirmBtn": "無料で+{days}日間有効化",
   "checkin.renewedToast": "無料アクセスを{days}日間更新しました",
   "checkin.renewedResumedDesc": "一時停止中の{count}件のチャンネルを自動再開しました。",

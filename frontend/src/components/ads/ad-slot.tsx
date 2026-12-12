@@ -1,11 +1,20 @@
 import { ExternalLink, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { useAdConsent } from "@/lib/ad-consent";
-import { type AdPlacement, resolveAdRenderPlan } from "@/lib/ads-config";
+import {
+  type AdPlacement,
+  isVerifiedCrossOriginSafeFrame,
+  resolveAdRenderPlan,
+} from "@/lib/ads-config";
 import { useT } from "@/lib/i18n";
+import { themeStore } from "@/lib/theme";
 import { useAdsConfig } from "@/lib/use-ads-config";
 import { cn } from "@/lib/utils";
+
+const SAME_ORIGIN_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms";
+const CROSS_ORIGIN_SAFEFRAME_SANDBOX =
+  "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms";
 
 function useIsCompactViewport(): boolean {
   const [compact, setCompact] = useState<boolean>(() =>
@@ -28,31 +37,40 @@ export interface AdSlotProps {
   placement: AdPlacement;
   /** Hide ads automatically for privileged admin views unless previewing user UI. */
   hidden?: boolean;
-  /** Mount iframe immediately without waiting for viewport intersection (for dialogs). */
+  /** Mount iframe immediately without waiting for viewport intersection (for dialogs/above-the-fold). */
   eager?: boolean;
   className?: string;
 }
 
 /**
- * CSP-safe, zero-CLS, privacy-respecting advertisement container.
+ * CSP-safe, zero-CLS, theme-matched advertisement container.
  *
  * - Reserves exact creative height upfront with CSS containment (`contain: layout style paint`).
- * - Defers off-screen iframe mounting via IntersectionObserver so HLS playback and LCP stay unaffected.
- * - Embeds all third-party creatives inside an opaque-origin sandbox (`allow-scripts allow-popups
- *   allow-popups-to-escape-sandbox`, deliberately excluding `allow-same-origin` and `allow-top-navigation`).
+ * - Syncs active `color-scheme` (`dark` / `light`) onto both the `<iframe>` and `/bff/ad-frame`
+ *   so browsers never paint a stark white canvas behind transparent dark-mode ad frames.
+ * - Enforces strict sandbox separation:
+ *   - Same-origin `/bff/ad-frame`: opaque origin (`SAME_ORIGIN_SANDBOX`, NO `allow-same-origin`).
+ *   - Verified cross-origin IAB SafeFrame (`ADS_FRAME_ORIGIN`): grants `allow-same-origin` ONLY
+ *     after `isVerifiedCrossOriginSafeFrame()` proves strict origin separation from the app.
+ *   - Never grants `allow-top-navigation` in any mode.
  */
 export function AdSlot({ placement, hidden = false, eager = false, className }: AdSlotProps) {
   const tr = useT();
   const adsConfig = useAdsConfig();
   const consent = useAdConsent();
+  const theme = useSyncExternalStore(
+    themeStore.subscribe,
+    themeStore.getSnapshot,
+    themeStore.getServerSnapshot,
+  );
   const isMobile = useIsCompactViewport();
 
   const plan = useMemo(
     () =>
       hidden
         ? ({ kind: "none" } as const)
-        : resolveAdRenderPlan(placement, adsConfig, consent, isMobile),
-    [hidden, placement, adsConfig, consent, isMobile],
+        : resolveAdRenderPlan(placement, adsConfig, consent, isMobile, theme),
+    [hidden, placement, adsConfig, consent, isMobile, theme],
   );
 
   const containerRef = useRef<HTMLElement | null>(null);
@@ -124,6 +142,12 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
     );
   }
 
+  const currentOrigin = typeof window !== "undefined" ? window.location.origin : "";
+  const useSafeFrameSandbox =
+    Boolean(plan.crossOriginSafeFrame) &&
+    isVerifiedCrossOriginSafeFrame(plan.src, adsConfig?.frameOrigin, currentOrigin);
+  const sandboxAttr = useSafeFrameSandbox ? CROSS_ORIGIN_SAFEFRAME_SANDBOX : SAME_ORIGIN_SANDBOX;
+
   return (
     <aside
       ref={containerRef}
@@ -149,19 +173,26 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
             key={plan.src}
             src={plan.src}
             title={tr("ads.frameTitle")}
-            width={plan.width}
+            width={plan.responsive ? "100%" : plan.width}
             height={plan.height}
             loading={eager ? "eager" : "lazy"}
             referrerPolicy="origin"
-            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+            sandbox={sandboxAttr}
             className="max-w-full border-0 bg-transparent"
-            style={{ width: `${plan.width}px`, height: `${plan.height}px` }}
+            style={{
+              width: plan.responsive ? "100%" : `${plan.width}px`,
+              height: `${plan.height}px`,
+              colorScheme: theme,
+            }}
           />
         ) : (
           <div
             aria-hidden="true"
             className="rounded-md bg-surface-2/60"
-            style={{ width: `min(100%, ${plan.width}px)`, height: `${plan.height}px` }}
+            style={{
+              width: plan.responsive ? "100%" : `min(100%, ${plan.width}px)`,
+              height: `${plan.height}px`,
+            }}
           />
         )}
       </div>

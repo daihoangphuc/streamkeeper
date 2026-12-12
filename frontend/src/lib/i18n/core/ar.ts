@@ -504,7 +504,7 @@ const arCore: CoreDict = {
   "checkin.notEligibleYet":
     "وصولك المجاني لا يزال نشطاً. يُفتح التجديد المجاني خلال آخر {window} أيام قبل الانتهاء.",
   "checkin.renewingBtn": "جارٍ التجديد…",
-  "checkin.countdownBtn": "يُفتح خلال {seconds}ث…",
+  "checkin.countdownBtn": "يرجى الانتظار ({seconds}ث)…",
   "checkin.confirmBtn": "تفعيل +{days} أيام مجاناً",
   "checkin.renewedToast": "تم تجديد الوصول المجاني لمدة {days} أيام",
   "checkin.renewedResumedDesc": "تم استئناف {count} قناة متوقفة تلقائياً.",

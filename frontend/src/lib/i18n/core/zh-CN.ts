@@ -484,7 +484,7 @@ const zhCNCore: CoreDict = {
   "checkin.notEligibleYetDate": "您的免费访问仍剩余 {days} 天，将于 {date} 开放免费续期。",
   "checkin.notEligibleYet": "您的免费访问仍在有效期内，到期前 {window} 天内将开放免费续期。",
   "checkin.renewingBtn": "正在续期…",
-  "checkin.countdownBtn": "{seconds}秒后解锁…",
+  "checkin.countdownBtn": "请稍候（{seconds}秒）…",
   "checkin.confirmBtn": "免费激活 +{days} 天",
   "checkin.renewedToast": "已免费续期 {days} 天",
   "checkin.renewedResumedDesc": "已自动恢复 {count} 个暂停的频道。",

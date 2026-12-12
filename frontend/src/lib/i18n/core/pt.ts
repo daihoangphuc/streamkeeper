@@ -518,7 +518,7 @@ const ptCore: CoreDict = {
   "checkin.notEligibleYet":
     "Seu acesso gratuito ainda está ativo. A renovação abre nos últimos {window} dias antes do vencimento.",
   "checkin.renewingBtn": "Renovando…",
-  "checkin.countdownBtn": "Liberando em {seconds}s…",
+  "checkin.countdownBtn": "Aguarde ({seconds}s)…",
   "checkin.confirmBtn": "Ativar +{days} dias grátis",
   "checkin.renewedToast": "Acesso gratuito renovado por {days} dias",
   "checkin.renewedResumedDesc": "{count} canal(is) pausado(s) retomado(s) automaticamente.",

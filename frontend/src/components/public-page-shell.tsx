@@ -3,7 +3,7 @@ import { Suspense, lazy, useContext, useState, type ReactNode } from "react";
 
 import { LangToggle, ThemeToggle } from "@/components/shell-controls";
 import { Button } from "@/components/ui/button";
-import { setAdConsent } from "@/lib/ad-consent";
+import { openAdPreferences } from "@/lib/ad-consent";
 import { stripTrailingSlashes } from "@/lib/api-client";
 import { useBffSelector } from "@/lib/bff-auth";
 import { type I18nKey, type TranslationParams, useT } from "@/lib/i18n";
@@ -482,7 +482,7 @@ function PublicPageShellInner({
               {adsConfig?.enabled && adsConfig.hasCookieProviders && !isAdmin ? (
                 <button
                   type="button"
-                  onClick={() => setAdConsent("unset")}
+                  onClick={openAdPreferences}
                   className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
                 >
                   {tr("ads.preferencesLink")}

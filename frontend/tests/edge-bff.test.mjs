@@ -2194,12 +2194,86 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(replayRes.status, 401);
         assert.equal(replayRes.headers.get("x-sk-clear-session"), "1");
         assert.equal(originHitCount, 1, "KV-revoked cookie must not reach origin");
+
+        // 15b) End-to-end Worker SafeFrame lockdown, dynamic SPA frame-src & geo-aware /bff/session
+        const safeWorkerEnv = {
+          ...revEnv,
+          ADS_ENABLED: "true",
+          ADS_FRAME_ORIGIN: "https://ads.streamkeeper.dpdns.org",
+          ADS_ADSTERRA_HOST: "bicea.org/22",
+          ADS_ADSTERRA_BANNER_KEY: "a1b2c3d4e5f6a7b8c9d0e1f2",
+          ASSETS: {
+            async fetch() {
+              return new Response("<!doctype html><html></html>", {
+                status: 200,
+                headers: {
+                  "Content-Type": "text/html; charset=utf-8",
+                  "Content-Security-Policy":
+                    "default-src 'self'; frame-src 'self' https://challenges.cloudflare.com; object-src 'none'",
+                },
+              });
+            },
+          },
+        };
+        const spaHtmlRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/targets", {
+            headers: { "CF-IPCountry": "US" },
+          }),
+          safeWorkerEnv,
+        );
+        assert.equal(spaHtmlRes.status, 200);
+        assert.match(
+          spaHtmlRes.headers.get("content-security-policy") ?? "",
+          /frame-src 'self' https:\/\/challenges\.cloudflare\.com https:\/\/ads\.streamkeeper\.dpdns\.org;/,
+          "Worker must append ONLY the configured SafeFrame origin to SPA HTML frame-src",
+        );
+
+        const usSessRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/bff/session", {
+            headers: { "CF-IPCountry": "US" },
+          }),
+          safeWorkerEnv,
+        );
+        const usSessBody = await usSessRes.json();
+        assert.equal(usSessBody.ads?.requiresConsent, false);
+        assert.equal(usSessBody.ads?.frameOrigin, "https://ads.streamkeeper.dpdns.org");
+
+        const frSessRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/bff/session", {
+            headers: { "CF-IPCountry": "FR" },
+          }),
+          safeWorkerEnv,
+        );
+        const frSessBody = await frSessRes.json();
+        assert.equal(frSessBody.ads?.requiresConsent, true);
+
+        const sfRootRes = await w.default.fetch(
+          new Request("https://ads.streamkeeper.dpdns.org/", {
+            headers: { "CF-IPCountry": "US" },
+          }),
+          safeWorkerEnv,
+        );
+        assert.equal(sfRootRes.status, 404, "SafeFrame host must block SPA root");
+
+        const sfFrameRes = await w.default.fetch(
+          new Request(
+            "https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner&theme=dark",
+            { headers: { "CF-IPCountry": "US" } },
+          ),
+          safeWorkerEnv,
+        );
+        assert.equal(sfFrameRes.status, 200);
+        assert.equal(sfFrameRes.headers.get("x-frame-options"), null);
+        assert.match(
+          sfFrameRes.headers.get("content-security-policy") ?? "",
+          /frame-ancestors 'self' https:\/\/streamkeeper\.dpdns\.org/,
+        );
       } finally {
         fs.rmSync(geoWorkerFile, { force: true, maxRetries: 5, retryDelay: 50 });
       }
     }
 
-    // 16) Edge Ads: isolated /bff/ad-frame nonce CSP, /ads.txt, session exposure & GDPR render waterfall
+    // 16) Edge Ads: isolated /bff/ad-frame CSP, dark-mode color-scheme, SafeFrame, Native Banner & geo-consent
     {
       const adsMod = await import(pathToFileURL(adsProbeFile).href);
       const adsClientMod = await import(pathToFileURL(adsClientProbeFile).href);
@@ -2228,15 +2302,31 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         ADS_TXT: "example.com, pub-123, DIRECT\\nother.com, pub-456, RESELLER",
       };
 
-      const pubAds = adsMod.getPublicAdsConfig(adEnv);
-      assert.ok(pubAds && pubAds.enabled === true);
-      assert.equal(pubAds.hasCookieProviders, true);
-      assert.deepEqual(pubAds.aads, { bannerId: "2345678", rectId: "2345679" });
-      assert.deepEqual(pubAds.adsterra, { hasBanner: true, hasMobile: true, hasRect: true });
-      assert.equal(pubAds.renewGateSeconds, 6);
-      assert.equal(pubAds.exportGateSeconds, 4);
+      // Geo-aware GDPR consent: EEA/UK/CH & unknown default to true; non-EEA (US, JP, SG) -> false
+      assert.equal(adsMod.requiresAdConsentForCountry("FR"), true);
+      assert.equal(adsMod.requiresAdConsentForCountry("DE"), true);
+      assert.equal(adsMod.requiresAdConsentForCountry("GB"), true);
+      assert.equal(adsMod.requiresAdConsentForCountry("CH"), true);
+      assert.equal(adsMod.requiresAdConsentForCountry("NO"), true);
+      assert.equal(adsMod.requiresAdConsentForCountry(null), true);
+      assert.equal(adsMod.requiresAdConsentForCountry("US"), false);
+      assert.equal(adsMod.requiresAdConsentForCountry("JP"), false);
+      assert.equal(adsMod.requiresAdConsentForCountry("SG"), false);
+      assert.equal(adsMod.requiresAdConsentForCountry("US", "true"), true);
+
+      const pubAdsEu = adsMod.getPublicAdsConfig(adEnv, "FR");
+      assert.ok(pubAdsEu && pubAdsEu.enabled === true);
+      assert.equal(pubAdsEu.hasCookieProviders, true);
+      assert.equal(pubAdsEu.requiresConsent, true);
+      assert.deepEqual(pubAdsEu.aads, { bannerId: "2345678", rectId: "2345679" });
+      assert.deepEqual(pubAdsEu.adsterra, { hasBanner: true, hasMobile: true, hasRect: true });
+      assert.equal(pubAdsEu.renewGateSeconds, 6);
+      assert.equal(pubAdsEu.exportGateSeconds, 4);
       // Raw Adsterra zone keys stay server-side (never leaked in /bff/session JSON)
-      assert.equal(JSON.stringify(pubAds).includes(adEnv.ADS_ADSTERRA_BANNER_KEY), false);
+      assert.equal(JSON.stringify(pubAdsEu).includes(adEnv.ADS_ADSTERRA_BANNER_KEY), false);
+
+      const pubAdsUs = adsMod.getPublicAdsConfig(adEnv, "US");
+      assert.ok(pubAdsUs && pubAdsUs.requiresConsent === false);
 
       // Invalid / unsafe hostnames fall back to default Adsterra host; non-HTTPS sponsor URLs rejected
       assert.equal(adsMod.sanitizeAdsterraHost("localhost"), "www.highperformanceformat.com");
@@ -2259,15 +2349,16 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         BASE_ENV,
         ORIGIN,
         null,
-        pubAds,
+        pubAdsEu,
       );
       assert.equal(sessWithAds.status, 200);
       const sessWithAdsBody = await sessWithAds.json();
-      assert.deepEqual(sessWithAdsBody.ads, pubAds);
+      assert.deepEqual(sessWithAdsBody.ads, pubAdsEu);
 
-      // /bff/ad-frame enforces per-request CSP nonce, SAMEORIGIN framing, and ignores query key spoofing
+      // /bff/ad-frame uses W3C-compatible CSP (no nonce overriding unsafe-inline), theme-synced color-scheme,
+      // origin-only Referrer-Policy, SAMEORIGIN framing, and ignores query key spoofing
       const frameUrl = new URL(
-        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner&key=deadbeefdeadbeef",
+        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner&theme=dark&key=deadbeefdeadbeef",
       );
       const frameRes = adsMod.handleAdFrameRequest(new Request(frameUrl), frameUrl, adEnv);
       assert.equal(frameRes.status, 200);
@@ -2275,21 +2366,40 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(frameRes.headers.get("referrer-policy"), "origin");
       assert.equal(frameRes.headers.get("cache-control"), "no-store");
       const frameCsp = frameRes.headers.get("content-security-policy") ?? "";
-      assert.match(frameCsp, /script-src 'nonce-[A-Za-z0-9+/=]+' 'unsafe-inline'/);
+      assert.match(frameCsp, /script-src 'unsafe-inline' 'unsafe-eval'/);
+      assert.doesNotMatch(
+        frameCsp,
+        /'nonce-/,
+        "ad-frame CSP must not mix nonce with unsafe-inline (W3C CSP ignores unsafe-inline when a nonce is present)",
+      );
+      assert.match(frameCsp, /frame-src https: blob: data: about:/);
       assert.match(frameCsp, /frame-ancestors 'self'/);
       assert.match(frameCsp, /object-src 'none'/);
       assert.match(frameCsp, /base-uri 'none'/);
       const frameHtml = await frameRes.text();
+      assert.ok(frameHtml.includes('<meta name="color-scheme" content="dark">'));
+      assert.ok(frameHtml.includes("color-scheme:dark;background:transparent"));
       assert.ok(frameHtml.includes(adEnv.ADS_ADSTERRA_BANNER_KEY));
       assert.ok(frameHtml.includes('data-cfasync="false"'));
       assert.equal(frameHtml.includes("deadbeefdeadbeef"), false);
 
-      // Modern Adsterra path-prefix format (e.g. ADS_ADSTERRA_HOST="bicea.org/22" or full HTTPS src URL)
+      // Light theme query renders matching light color-scheme
+      const lightUrl = new URL(
+        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner&theme=light",
+      );
+      const lightHtml = await adsMod
+        .handleAdFrameRequest(new Request(lightUrl), lightUrl, adEnv)
+        .text();
+      assert.ok(lightHtml.includes('<meta name="color-scheme" content="light">'));
+
+      // Modern Adsterra path-prefix format + Native Banner support
       const modernPathEnv = {
         ADS_ENABLED: "true",
+        ADS_FRAME_ORIGIN: "https://ads.streamkeeper.dpdns.org",
         ADS_ADSTERRA_HOST: "bicea.org/22",
         ADS_ADSTERRA_BANNER_KEY: "z9y8x7w6v5u4t3s2r1q0p9o8n7",
         ADS_ADSTERRA_RECT_KEY: "https://altcdn.example.org/77/m1n2o3p4q5r6s7t8u9v0",
+        ADS_ADSTERRA_NATIVE_URL: "https://pl999999.effectivegatecpm.com/abcdef1234567890/invoke.js",
       };
       const modernBannerUrl = new URL(
         "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner",
@@ -2316,20 +2426,87 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         modernPathEnv,
       );
       assert.equal(modernRectRes.status, 200);
-      assert.match(
-        modernRectRes.headers.get("content-security-policy") ?? "",
-        /https:\/\/altcdn\.example\.org/,
-      );
       const modernRectHtml = await modernRectRes.text();
       assert.ok(
         modernRectHtml.includes('src="https://altcdn.example.org/77/m1n2o3p4q5r6s7t8u9v0"'),
       );
       assert.ok(modernRectHtml.includes('"key":"m1n2o3p4q5r6s7t8u9v0"'));
 
-      // Unsafe full script URLs (non-HTTPS, localhost, query strings) must be rejected
+      // Native Banner renders auto-derived container div + async invoke script
+      const nativeUrl = new URL(
+        "https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=native&theme=dark",
+      );
+      const nativeRes = adsMod.handleSafeFrameHostLockdown(
+        new Request(nativeUrl),
+        nativeUrl,
+        modernPathEnv,
+      );
+      assert.ok(nativeRes && nativeRes.status === 200);
+      // Cross-origin SafeFrame host omits X-Frame-Options, sets CORP cross-origin & explicit parent frame-ancestors
+      assert.equal(nativeRes.headers.get("x-frame-options"), null);
+      assert.equal(nativeRes.headers.get("cross-origin-resource-policy"), "cross-origin");
+      assert.match(
+        nativeRes.headers.get("content-security-policy") ?? "",
+        /frame-ancestors 'self' https:\/\/streamkeeper\.dpdns\.org/,
+      );
+      const nativeHtml = await nativeRes.text();
+      assert.ok(nativeHtml.includes('<div id="container-abcdef1234567890"'));
+      assert.ok(
+        nativeHtml.includes(
+          'src="https://pl999999.effectivegatecpm.com/abcdef1234567890/invoke.js"',
+        ),
+      );
+
+      // SafeFrame host lockdown rejects every non-ad-frame route (/, /bff/session, /api/*) with 404
+      for (const blockedPath of ["/", "/bff/session", "/api/v1/users/me", "/ads.txt"]) {
+        const blockedUrl = new URL(`https://ads.streamkeeper.dpdns.org${blockedPath}`);
+        const lockedRes = adsMod.handleSafeFrameHostLockdown(
+          new Request(blockedUrl),
+          blockedUrl,
+          modernPathEnv,
+        );
+        assert.ok(
+          lockedRes && lockedRes.status === 404,
+          `SafeFrame host must block ${blockedPath}`,
+        );
+      }
+      // Primary app origin is unaffected by SafeFrame host lockdown
+      assert.equal(
+        adsMod.handleSafeFrameHostLockdown(
+          new Request("https://streamkeeper.dpdns.org/"),
+          new URL("https://streamkeeper.dpdns.org/"),
+          modernPathEnv,
+        ),
+        null,
+      );
+
+      // Dynamic main-SPA CSP frame-src helper appends ONLY the single validated SafeFrame origin
+      const sampleSpaCsp =
+        "default-src 'self'; frame-src 'self' https://challenges.cloudflare.com; object-src 'none'";
+      const updatedSpaCsp = adsMod.appendSafeFrameSrcToCsp(
+        sampleSpaCsp,
+        "https://ads.streamkeeper.dpdns.org",
+      );
+      assert.equal(
+        updatedSpaCsp,
+        "default-src 'self'; frame-src 'self' https://challenges.cloudflare.com https://ads.streamkeeper.dpdns.org; object-src 'none'",
+      );
+      assert.equal(
+        adsMod.appendSafeFrameSrcToCsp(updatedSpaCsp, "https://ads.streamkeeper.dpdns.org"),
+        updatedSpaCsp,
+        "appendSafeFrameSrcToCsp must be idempotent",
+      );
+
+      // Unsafe full script URLs & frame origins must be rejected
       assert.equal(adsMod.resolveAdsterraUnit("http://bicea.org/22/abcdef123456"), undefined);
       assert.equal(adsMod.resolveAdsterraUnit("https://localhost/22/abcdef123456"), undefined);
       assert.equal(adsMod.resolveAdsterraUnit("https://bicea.org/22/abcdef123456?x=1"), undefined);
+      assert.equal(adsMod.sanitizePublicOrigin("http://ads.streamkeeper.dpdns.org"), undefined);
+      assert.equal(
+        adsMod.sanitizePublicOrigin("https://ads.streamkeeper.dpdns.org/path"),
+        undefined,
+      );
+      assert.equal(adsMod.sanitizePublicOrigin("https://127.0.0.1"), undefined);
 
       // Unknown provider/format rejected with 404
       const badFrameUrl = new URL(
@@ -2356,20 +2533,27 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         null,
       );
 
-      // Client render waterfall: EU unset/contextual NEVER selects cookie-based Adsterra; "all" upgrades
-      const parsedAds = adsClientMod.parsePublicAdsConfig(pubAds);
-      assert.ok(parsedAds);
-      const unsetPlan = adsClientMod.resolveAdRenderPlan("player_below", parsedAds, "unset", false);
-      assert.equal(unsetPlan.kind, "iframe");
-      assert.equal(unsetPlan.provider, "aads");
-      assert.equal(unsetPlan.cookieBased, false);
-      assert.equal(unsetPlan.src, "https://ad.a-ads.com/2345678?size=728x90");
+      // Client render waterfall (EU requiresConsent=true): unset/contextual NEVER selects Adsterra; "all" upgrades
+      const parsedAdsEu = adsClientMod.parsePublicAdsConfig(pubAdsEu);
+      assert.ok(parsedAdsEu && parsedAdsEu.requiresConsent === true);
+      const unsetEuPlan = adsClientMod.resolveAdRenderPlan(
+        "player_below",
+        parsedAdsEu,
+        "unset",
+        false,
+        "dark",
+      );
+      assert.equal(unsetEuPlan.kind, "iframe");
+      assert.equal(unsetEuPlan.provider, "aads");
+      assert.equal(unsetEuPlan.cookieBased, false);
+      assert.equal(unsetEuPlan.src, "https://ad.a-ads.com/2345678?size=728x90");
 
       const ctxRectPlan = adsClientMod.resolveAdRenderPlan(
         "action_gate",
-        parsedAds,
+        parsedAdsEu,
         "contextual",
         false,
+        "dark",
       );
       assert.equal(ctxRectPlan.kind, "iframe");
       assert.equal(ctxRectPlan.provider, "aads");
@@ -2377,35 +2561,148 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       const consentedDesktop = adsClientMod.resolveAdRenderPlan(
         "player_below",
-        parsedAds,
+        parsedAdsEu,
         "all",
         false,
+        "dark",
       );
       assert.equal(consentedDesktop.kind, "iframe");
       assert.equal(consentedDesktop.provider, "adsterra");
-      assert.equal(consentedDesktop.src, "/bff/ad-frame?provider=adsterra&format=banner");
+      assert.equal(
+        consentedDesktop.src,
+        "/bff/ad-frame?provider=adsterra&format=banner&theme=dark",
+      );
       assert.equal(consentedDesktop.width, 728);
       assert.equal(consentedDesktop.height, 90);
 
-      const consentedMobile = adsClientMod.resolveAdRenderPlan(
+      // recordings_bottom stays "none" when no Native Banner is set (avoids duplicating 728x90 zone on /recordings)
+      assert.deepEqual(
+        adsClientMod.resolveAdRenderPlan("recordings_bottom", parsedAdsEu, "all", false, "dark"),
+        { kind: "none" },
+      );
+
+      // Client render waterfall (non-EEA requiresConsent=false): unset loads Adsterra immediately; "contextual" opts out
+      const parsedAdsUs = adsClientMod.parsePublicAdsConfig(pubAdsUs);
+      assert.ok(parsedAdsUs && parsedAdsUs.requiresConsent === false);
+      const unsetUsPlan = adsClientMod.resolveAdRenderPlan(
+        "recordings_top",
+        parsedAdsUs,
+        "unset",
+        false,
+        "light",
+      );
+      assert.equal(unsetUsPlan.kind, "iframe");
+      assert.equal(unsetUsPlan.provider, "adsterra");
+      assert.equal(unsetUsPlan.src, "/bff/ad-frame?provider=adsterra&format=banner&theme=light");
+      const optOutUsPlan = adsClientMod.resolveAdRenderPlan(
+        "recordings_top",
+        parsedAdsUs,
+        "contextual",
+        false,
+        "dark",
+      );
+      assert.equal(optOutUsPlan.provider, "aads", "non-EEA CCPA opt-out must stop cookie ads");
+
+      // SafeFrame + Native Banner client plan & strict cross-origin verifier
+      const pubSafeNative = adsMod.getPublicAdsConfig(modernPathEnv, "US");
+      const parsedSafeNative = adsClientMod.parsePublicAdsConfig(pubSafeNative);
+      assert.ok(
+        parsedSafeNative && parsedSafeNative.frameOrigin === "https://ads.streamkeeper.dpdns.org",
+      );
+      assert.equal(parsedSafeNative.adsterra?.hasNative, true);
+
+      const playerNativePlan = adsClientMod.resolveAdRenderPlan(
         "player_below",
-        parsedAds,
+        parsedSafeNative,
+        "unset",
+        false,
+        "dark",
+      );
+      assert.equal(playerNativePlan.kind, "iframe");
+      assert.equal(
+        playerNativePlan.src,
+        "https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=native&theme=dark",
+      );
+      assert.equal(playerNativePlan.responsive, true);
+      assert.equal(playerNativePlan.crossOriginSafeFrame, true);
+
+      const recBottomNative = adsClientMod.resolveAdRenderPlan(
+        "recordings_bottom",
+        parsedSafeNative,
+        "unset",
+        false,
+        "dark",
+      );
+      assert.equal(recBottomNative.kind, "iframe");
+      assert.equal(recBottomNative.responsive, true);
+
+      // Strict SafeFrame cross-origin verification (prevents sandbox escape on same-origin or spoofed hosts)
+      assert.equal(
+        adsClientMod.isVerifiedCrossOriginSafeFrame(
+          "https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner",
+          "https://ads.streamkeeper.dpdns.org",
+          "https://streamkeeper.dpdns.org",
+        ),
+        true,
+      );
+      assert.equal(
+        adsClientMod.isVerifiedCrossOriginSafeFrame(
+          "/bff/ad-frame?provider=adsterra&format=banner",
+          "https://ads.streamkeeper.dpdns.org",
+          "https://streamkeeper.dpdns.org",
+        ),
+        false,
+        "relative same-origin frame must NEVER pass cross-origin SafeFrame check",
+      );
+      assert.equal(
+        adsClientMod.isVerifiedCrossOriginSafeFrame(
+          "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner",
+          "https://streamkeeper.dpdns.org",
+          "https://streamkeeper.dpdns.org",
+        ),
+        false,
+        "same-origin frameOrigin must NEVER pass cross-origin SafeFrame check",
+      );
+      assert.equal(
+        adsClientMod.isVerifiedCrossOriginSafeFrame(
+          "https://ads.streamkeeper.dpdns.org.evil.com/bff/ad-frame",
+          "https://ads.streamkeeper.dpdns.org",
+          "https://streamkeeper.dpdns.org",
+        ),
+        false,
+        "prefix-spoofed hostname must NEVER pass SafeFrame check",
+      );
+      assert.equal(
+        adsClientMod.isVerifiedCrossOriginSafeFrame(
+          "http://ads.streamkeeper.dpdns.org/bff/ad-frame",
+          "https://ads.streamkeeper.dpdns.org",
+          "https://streamkeeper.dpdns.org",
+        ),
+        false,
+        "HTTP downgrade must NEVER pass SafeFrame check",
+      );
+
+      const consentedMobile = adsClientMod.resolveAdRenderPlan(
+        "targets_bottom",
+        parsedAdsEu,
         "all",
         true,
+        "dark",
       );
       assert.equal(consentedMobile.kind, "iframe");
       assert.equal(consentedMobile.provider, "adsterra");
-      assert.equal(consentedMobile.src, "/bff/ad-frame?provider=adsterra&format=mobile");
+      assert.equal(consentedMobile.src, "/bff/ad-frame?provider=adsterra&format=mobile&theme=dark");
 
       const consentedGate = adsClientMod.resolveAdRenderPlan(
         "action_gate",
-        parsedAds,
+        parsedAdsEu,
         "all",
         false,
+        "dark",
       );
       assert.equal(consentedGate.kind, "iframe");
       assert.equal(consentedGate.provider, "adsterra");
-      assert.equal(consentedGate.src, "/bff/ad-frame?provider=adsterra&format=rect");
+      assert.equal(consentedGate.src, "/bff/ad-frame?provider=adsterra&format=rect&theme=dark");
       assert.equal(consentedGate.width, 300);
       assert.equal(consentedGate.height, 250);
 
@@ -2413,7 +2710,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const sponsorOnly = adsClientMod.parsePublicAdsConfig({
         enabled: true,
         hasCookieProviders: false,
-        sponsor: pubAds.sponsor,
+        sponsor: pubAdsEu.sponsor,
         renewGateSeconds: 5,
         exportGateSeconds: 5,
       });
@@ -2422,6 +2719,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         sponsorOnly,
         "unset",
         false,
+        "dark",
       );
       assert.equal(sponsorPlan.kind, "sponsor");
       assert.equal(sponsorPlan.sponsor.url, "https://partner.example.com/?ref=sk");

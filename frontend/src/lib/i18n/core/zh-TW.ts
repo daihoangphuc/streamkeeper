@@ -485,7 +485,7 @@ const zhTWCore: CoreDict = {
   "checkin.notEligibleYetDate": "您的免費存取仍剩餘 {days} 天，將於 {date} 開放免費續期。",
   "checkin.notEligibleYet": "您的免費存取仍在有效期內，到期前 {window} 天內將開放免費續期。",
   "checkin.renewingBtn": "續期中…",
-  "checkin.countdownBtn": "{seconds}秒後解鎖…",
+  "checkin.countdownBtn": "請稍候（{seconds}秒）…",
   "checkin.confirmBtn": "免費啟用 +{days} 天",
   "checkin.renewedToast": "已免費續期 {days} 天",
   "checkin.renewedResumedDesc": "已自動恢復 {count} 個暫停的頻道。",

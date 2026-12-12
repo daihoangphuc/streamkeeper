@@ -151,7 +151,7 @@ export function FreeRenewalDialog({ open, onOpenChange, onRenewed }: FreeRenewal
           </p>
         ) : null}
 
-        <DialogFooter className="gap-2 pt-1">
+        <DialogFooter className="mt-3 gap-2 border-t border-border/70 pt-5">
           <Button
             type="button"
             variant="outline"

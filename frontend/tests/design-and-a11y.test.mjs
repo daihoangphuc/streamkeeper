@@ -663,13 +663,23 @@ await test("design system, a11y and modularity regressions", async () => {
   const adSlotSrc = fs.readFileSync(path.resolve(srcDir, "components/ads/ad-slot.tsx"), "utf8");
   assert.match(
     adSlotSrc,
-    /sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"/,
-    "AdSlot iframe must run in an opaque sandbox without allow-same-origin or allow-top-navigation",
+    /SAME_ORIGIN_SANDBOX\s*=\s*\n?\s*"allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms"/,
+    "AdSlot same-origin sandbox must strictly omit allow-same-origin and allow-top-navigation",
+  );
+  assert.match(
+    adSlotSrc,
+    /isVerifiedCrossOriginSafeFrame\(plan\.src,\s*adsConfig\?\.frameOrigin,\s*currentOrigin\)/,
+    "AdSlot may enable SafeFrame allow-same-origin ONLY after strict cross-origin origin verification",
   );
   assert.doesNotMatch(
     adSlotSrc,
-    /sandbox="[^"]*(?:allow-same-origin|allow-top-navigation)/,
-    "AdSlot iframe must never grant allow-same-origin or allow-top-navigation to ad creatives",
+    /"[^"\r\n]*allow-top-navigation[^"\r\n]*"/,
+    "AdSlot iframe must never grant allow-top-navigation to ad creatives",
+  );
+  assert.match(
+    adSlotSrc,
+    /colorScheme:\s*theme/,
+    "AdSlot iframe must sync color-scheme with parent theme to prevent opaque white canvases in dark mode",
   );
   assert.match(
     adSlotSrc,

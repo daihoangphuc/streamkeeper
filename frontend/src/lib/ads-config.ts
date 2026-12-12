@@ -11,6 +11,10 @@ export interface PublicAdSponsorConfig {
 export interface PublicAdsConfig {
   enabled: boolean;
   hasCookieProviders: boolean;
+  /** True for EEA/UK/CH visitors (GDPR opt-in required); false for non-EEA (CCPA opt-out). */
+  requiresConsent: boolean;
+  /** Optional dedicated cross-origin SafeFrame origin (e.g. `https://ads.streamkeeper.dpdns.org`). */
+  frameOrigin?: string;
   aads?: {
     bannerId?: string;
     rectId?: string;
@@ -19,6 +23,7 @@ export interface PublicAdsConfig {
     hasBanner?: boolean;
     hasMobile?: boolean;
     hasRect?: boolean;
+    hasNative?: boolean;
   };
   sponsor?: PublicAdSponsorConfig;
   renewGateSeconds: number;
@@ -26,7 +31,15 @@ export interface PublicAdsConfig {
 }
 
 export type AdPlacement =
-  "player_below" | "recordings_bottom" | "targets_bottom" | "discovery_bottom" | "action_gate";
+  | "home_mid"
+  | "player_below"
+  | "recordings_top"
+  | "recordings_bottom"
+  | "targets_bottom"
+  | "discovery_bottom"
+  | "action_gate";
+
+export type AdFrameTheme = "light" | "dark";
 
 export type AdRenderPlan =
   | { kind: "none" }
@@ -37,6 +50,8 @@ export type AdRenderPlan =
       width: number;
       height: number;
       cookieBased: boolean;
+      responsive?: boolean;
+      crossOriginSafeFrame?: boolean;
     }
   | {
       kind: "sponsor";
@@ -45,6 +60,85 @@ export type AdRenderPlan =
     };
 
 const AADS_ID_RE = /^\d{4,12}$/;
+const SAFE_HOSTNAME_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
+function isSafePublicHostname(host: string): boolean {
+  const val = host.trim().toLowerCase();
+  if (!val || !SAFE_HOSTNAME_RE.test(val)) return false;
+  if (
+    val === "localhost" ||
+    val.endsWith(".localhost") ||
+    val.endsWith(".local") ||
+    val.endsWith(".internal") ||
+    /^\d+\.\d+\.\d+\.\d+$/.test(val)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function sanitizeFrameOrigin(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\s\\?#]/.test(trimmed)) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    (parsed.pathname !== "/" && parsed.pathname !== "")
+  ) {
+    return undefined;
+  }
+  if (!isSafePublicHostname(parsed.hostname)) {
+    return undefined;
+  }
+  return parsed.origin.toLowerCase();
+}
+
+/**
+ * Strictly verify that an iframe `src` targets the configured cross-origin SafeFrame
+ * origin and is NEVER same-origin with the embedding application (prevents sandbox escape
+ * when granting `allow-same-origin` alongside `allow-scripts`).
+ */
+export function isVerifiedCrossOriginSafeFrame(
+  src: string,
+  configuredFrameOrigin: string | undefined,
+  currentAppOrigin: string,
+): boolean {
+  const expectedOrigin = sanitizeFrameOrigin(configuredFrameOrigin);
+  if (!expectedOrigin || !src || !currentAppOrigin) return false;
+  try {
+    const baseUrl = new URL(currentAppOrigin);
+    if (baseUrl.origin === "null") return false;
+    const srcUrl = new URL(src, baseUrl);
+    if (srcUrl.protocol !== "https:" || srcUrl.origin === "null") {
+      return false;
+    }
+    const OriginCtor = (
+      globalThis as unknown as {
+        Origin?: { from(input: URL | string): { isSameOrigin(other: unknown): boolean } };
+      }
+    ).Origin;
+    if (OriginCtor && typeof OriginCtor.from === "function") {
+      const srcOrig = OriginCtor.from(srcUrl);
+      const expectedOrig = OriginCtor.from(expectedOrigin);
+      const appOrig = OriginCtor.from(baseUrl);
+      return srcOrig.isSameOrigin(expectedOrig) && !srcOrig.isSameOrigin(appOrig);
+    }
+    return srcUrl.origin === expectedOrigin && srcUrl.origin !== baseUrl.origin;
+  } catch {
+    return false;
+  }
+}
 
 function clampGateSeconds(raw: unknown, fallback: number): number {
   const n = typeof raw === "number" ? raw : Number(raw);
@@ -103,14 +197,21 @@ export function parsePublicAdsConfig(raw: unknown): PublicAdsConfig | undefined 
   const hasBanner = rawAdsterra?.hasBanner === true;
   const hasMobile = rawAdsterra?.hasMobile === true;
   const hasRect = rawAdsterra?.hasRect === true;
-  const hasAdsterra = hasBanner || hasMobile || hasRect;
+  const hasNative = rawAdsterra?.hasNative === true;
+  const hasAdsterra = hasBanner || hasMobile || hasRect || hasNative;
 
   const sponsor = sanitizeSponsor(obj.sponsor);
   if (!hasAads && !hasAdsterra && !sponsor) return undefined;
 
+  const frameOrigin = sanitizeFrameOrigin(obj.frameOrigin);
+  // Fail-safe GDPR default: require consent unless Edge explicitly confirms non-EEA (`false`).
+  const requiresConsent = obj.requiresConsent !== false;
+
   return {
     enabled: true,
     hasCookieProviders: Boolean(obj.hasCookieProviders) && hasAdsterra,
+    requiresConsent,
+    ...(frameOrigin ? { frameOrigin } : {}),
     ...(hasAads
       ? {
           aads: {
@@ -125,6 +226,7 @@ export function parsePublicAdsConfig(raw: unknown): PublicAdsConfig | undefined 
             ...(hasBanner ? { hasBanner: true } : {}),
             ...(hasMobile ? { hasMobile: true } : {}),
             ...(hasRect ? { hasRect: true } : {}),
+            ...(hasNative ? { hasNative: true } : {}),
           },
         }
       : {}),
@@ -159,6 +261,7 @@ export function buildBuildTimeAdsConfig(
   return {
     enabled: true,
     hasCookieProviders: false,
+    requiresConsent: true,
     ...(validBanner || validRect
       ? {
           aads: {
@@ -174,70 +277,78 @@ export function buildBuildTimeAdsConfig(
 }
 
 /**
- * Resolve the exact creative plan for a slot given operator config, EU consent state,
- * and viewport class.
+ * Resolve the exact creative plan for a slot given operator config, geo-aware consent,
+ * viewport class, and active UI theme.
  *
- * Revenue & GDPR waterfall:
- * - When `consent === "all"` and Adsterra is configured for the format, render the
- *   higher-CPM Adsterra unit inside our isolated opaque-origin `/bff/ad-frame`.
- * - Otherwise (consent unset/contextual, or Adsterra not configured for this format),
- *   render cookie-free A-ADS (works immediately for EU users with zero ad cookies).
- * - If no network unit matches, render the first-party sponsor/affiliate card if set.
+ * Revenue & Privacy waterfall:
+ * - EEA/UK/CH visitors (`requiresConsent === true`): require explicit `consent === "all"`
+ *   for cookie-based Adsterra; otherwise fall back to cookie-free A-ADS or sponsor card.
+ * - Non-EEA visitors (`requiresConsent === false`): serve Adsterra immediately unless the
+ *   visitor explicitly opted out (`consent === "contextual"`) via footer Ad preferences.
+ * - `recordings_bottom` renders ONLY a distinct Native Banner (when configured) so we never
+ *   mount duplicate identical Banner zone keys on the same `/recordings` page.
  */
 export function resolveAdRenderPlan(
   placement: AdPlacement,
   config: PublicAdsConfig | null | undefined,
   consent: AdConsentChoice,
   isMobile: boolean,
+  theme: AdFrameTheme = "dark",
 ): AdRenderPlan {
   if (!config || !config.enabled) {
     return { kind: "none" };
   }
 
-  const allowCookieAds = consent === "all";
+  const allowCookieAds =
+    config.requiresConsent === false ? consent !== "contextual" : consent === "all";
   const isRect = placement === "action_gate";
+  const safeTheme: AdFrameTheme = theme === "light" ? "light" : "dark";
+  const frameBase = config.frameOrigin ? `${config.frameOrigin}/bff/ad-frame` : "/bff/ad-frame";
+  const crossOriginSafeFrame = Boolean(config.frameOrigin);
+
+  const buildAdsterraPlan = (
+    format: "banner" | "mobile" | "rect" | "native",
+    width: number,
+    height: number,
+    responsive = false,
+  ): AdRenderPlan => ({
+    kind: "iframe",
+    provider: "adsterra",
+    src: `${frameBase}?provider=adsterra&format=${format}&theme=${safeTheme}`,
+    width,
+    height,
+    cookieBased: true,
+    ...(responsive ? { responsive: true } : {}),
+    ...(crossOriginSafeFrame ? { crossOriginSafeFrame: true } : {}),
+  });
+
+  if (placement === "recordings_bottom") {
+    if (allowCookieAds && config.adsterra?.hasNative) {
+      return buildAdsterraPlan("native", 728, 250, true);
+    }
+    return { kind: "none" };
+  }
 
   if (allowCookieAds && config.adsterra) {
     if (isRect && config.adsterra.hasRect) {
-      return {
-        kind: "iframe",
-        provider: "adsterra",
-        src: "/bff/ad-frame?provider=adsterra&format=rect",
-        width: 300,
-        height: 250,
-        cookieBased: true,
-      };
+      return buildAdsterraPlan("rect", 300, 250);
     }
     if (!isRect) {
+      // Below the video player, Native Banner blends cleanly and yields higher eCPM than static banners.
+      if (placement === "player_below" && config.adsterra.hasNative) {
+        return buildAdsterraPlan("native", 728, 250, true);
+      }
       if (isMobile && config.adsterra.hasMobile) {
-        return {
-          kind: "iframe",
-          provider: "adsterra",
-          src: "/bff/ad-frame?provider=adsterra&format=mobile",
-          width: 320,
-          height: 50,
-          cookieBased: true,
-        };
+        return buildAdsterraPlan("mobile", 320, 50);
       }
       if (!isMobile && config.adsterra.hasBanner) {
-        return {
-          kind: "iframe",
-          provider: "adsterra",
-          src: "/bff/ad-frame?provider=adsterra&format=banner",
-          width: 728,
-          height: 90,
-          cookieBased: true,
-        };
+        return buildAdsterraPlan("banner", 728, 90);
+      }
+      if (config.adsterra.hasNative) {
+        return buildAdsterraPlan("native", 728, 250, true);
       }
       if (isMobile && config.adsterra.hasRect) {
-        return {
-          kind: "iframe",
-          provider: "adsterra",
-          src: "/bff/ad-frame?provider=adsterra&format=rect",
-          width: 300,
-          height: 250,
-          cookieBased: true,
-        };
+        return buildAdsterraPlan("rect", 300, 250);
       }
     }
   }

@@ -486,6 +486,10 @@ function RecordingsPage() {
           />
         ) : null}
 
+        {!state.initialLoading && !state.error ? (
+          <AdSlot placement="recordings_top" hidden={isAdmin} eager />
+        ) : null}
+
         {state.initialLoading ? (
           view === "list" ? (
             <section className="panel divide-y divide-border overflow-hidden">

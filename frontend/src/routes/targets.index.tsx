@@ -443,7 +443,7 @@ function TargetsPage() {
           </div>
         ) : null}
         {!targetsState.initialLoading && !targetsState.error ? (
-          <AdSlot placement="targets_bottom" hidden={isAdmin} />
+          <AdSlot placement="targets_bottom" hidden={isAdmin} eager />
         ) : null}
       </div>
     </>

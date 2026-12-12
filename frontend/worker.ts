@@ -11,9 +11,12 @@
  */
 import {
   type AdsEnv,
+  appendSafeFrameSrcToCsp,
   getPublicAdsConfig,
   handleAdFrameRequest,
   handleAdsTxtRequest,
+  handleSafeFrameHostLockdown,
+  sanitizePublicOrigin,
 } from "./worker-ads";
 import {
   type BffEnv,
@@ -297,6 +300,11 @@ export default {
         ? await signOriginGeoBypassToken(env.MEDIA_SIGNING_SECRET.trim())
         : null;
 
+    const safeFrameLockdown = handleSafeFrameHostLockdown(request, url, env);
+    if (safeFrameLockdown) {
+      return safeFrameLockdown;
+    }
+
     if (url.pathname === "/ads.txt" && (request.method === "GET" || request.method === "HEAD")) {
       const dynamicAdsTxt = handleAdsTxtRequest(request, env);
       if (dynamicAdsTxt) {
@@ -318,7 +326,7 @@ export default {
         env,
         resolved.origin ?? null,
         originGeoBypassToken,
-        getPublicAdsConfig(env),
+        getPublicAdsConfig(env, geo.country),
       );
     }
 
@@ -331,7 +339,28 @@ export default {
     }
 
     if (!PROXY_PATH.test(url.pathname)) {
-      return env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      const safeFrameOrigin = sanitizePublicOrigin(env.ADS_FRAME_ORIGIN);
+      const contentType = (assetRes.headers.get("content-type") || "").toLowerCase();
+      const existingCsp = assetRes.headers.get("content-security-policy");
+      if (
+        safeFrameOrigin &&
+        safeFrameOrigin !== url.origin.toLowerCase() &&
+        contentType.includes("text/html") &&
+        existingCsp
+      ) {
+        const updatedCsp = appendSafeFrameSrcToCsp(existingCsp, safeFrameOrigin);
+        if (updatedCsp !== existingCsp) {
+          const nextHeaders = new Headers(assetRes.headers);
+          nextHeaders.set("Content-Security-Policy", updatedCsp);
+          return new Response(assetRes.body, {
+            status: assetRes.status,
+            statusText: assetRes.statusText,
+            headers: nextHeaders,
+          });
+        }
+      }
+      return assetRes;
     }
 
     const resolved = resolveOrigin(env, url);

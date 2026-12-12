@@ -505,7 +505,7 @@ const koCore: CoreDict = {
   "checkin.notEligibleYet":
     "무료 이용이 아직 활성 상태입니다. 만료 전 마지막 {window}일 이내에 무료 연장이 열립니다.",
   "checkin.renewingBtn": "연장 중…",
-  "checkin.countdownBtn": "{seconds}초 후 잠금 해제…",
+  "checkin.countdownBtn": "잠시만 기다려 주세요 ({seconds}초)…",
   "checkin.confirmBtn": "무료로 +{days}일 활성화",
   "checkin.renewedToast": "무료 이용이 {days}일 연장되었습니다",
   "checkin.renewedResumedDesc": "일시 중지된 채널 {count}개가 자동으로 재개되었습니다.",

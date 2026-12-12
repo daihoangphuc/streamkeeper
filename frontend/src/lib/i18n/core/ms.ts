@@ -517,7 +517,7 @@ const msCore: CoreDict = {
   "checkin.notEligibleYet":
     "Akses percuma anda masih aktif. Pembaharuan percuma dibuka dalam {window} hari terakhir sebelum tamat tempoh.",
   "checkin.renewingBtn": "Memperbaharui…",
-  "checkin.countdownBtn": "Dibuka dalam {seconds}s…",
+  "checkin.countdownBtn": "Sila tunggu ({seconds}s)…",
   "checkin.confirmBtn": "Aktifkan +{days} hari percuma",
   "checkin.renewedToast": "Akses percuma diperbaharui selama {days} hari",
   "checkin.renewedResumedDesc": "{count} saluran dijeda disambung semula secara automatik.",

@@ -36,6 +36,8 @@ export function PrivacyDataDialog({
   const bff = useBffSession();
   const adsConfig = useAdsConfig();
   const adConsent = useAdConsent();
+  const cookieAdsActive =
+    adsConfig?.requiresConsent === false ? adConsent !== "contextual" : adConsent === "all";
   const { name, isAdmin, isEnvAdmin, privacyConsentAt, privacyPolicyVersion } = useCurrentUser({
     enabled: open,
   });
@@ -206,7 +208,7 @@ export function PrivacyDataDialog({
                 <Button
                   type="button"
                   size="sm"
-                  variant={adConsent === "all" ? "outline" : "default"}
+                  variant={cookieAdsActive ? "outline" : "default"}
                   onClick={() => setAdConsent("contextual")}
                 >
                   {tr("ads.consentContextualBtn")}
@@ -214,7 +216,7 @@ export function PrivacyDataDialog({
                 <Button
                   type="button"
                   size="sm"
-                  variant={adConsent === "all" ? "default" : "outline"}
+                  variant={cookieAdsActive ? "default" : "outline"}
                   onClick={() => setAdConsent("all")}
                 >
                   {tr("ads.consentAcceptBtn")}

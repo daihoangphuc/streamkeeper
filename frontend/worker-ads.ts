@@ -1,32 +1,48 @@
 /**
- * Edge advertising config, dynamic `/ads.txt`, and isolated sandboxed `/bff/ad-frame`
- * renderer for Cloudflare Workers.
+ * Edge advertising config, dynamic `/ads.txt`, geo-aware GDPR consent signaling,
+ * and isolated `/bff/ad-frame` renderer (supporting optional cross-origin IAB
+ * SafeFrame isolation via `ADS_FRAME_ORIGIN`) for Cloudflare Workers.
  *
  * Security design:
  * - Main SPA keeps its strict SHA-256 script CSP with ZERO third-party ad scripts.
- * - Cookie-based ad networks (Adsterra banners) render exclusively inside `/bff/ad-frame`,
- *   embedded by the SPA via `<iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox">`
- *   (deliberately omitting `allow-same-origin` and `allow-top-navigation`).
- * - Ad zone keys & hostnames are read strictly from server-side Worker env vars, never query params,
- *   preventing reflected script injection through `/bff/ad-frame`.
- * - Cookie-free contextual networks (A-ADS) and first-party sponsor cards work without ad cookies
- *   for privacy-first EU/EEA visitors.
+ * - Cookie-based ad networks (Adsterra banners & native banners) render exclusively
+ *   inside `/bff/ad-frame`.
+ * - When `ADS_FRAME_ORIGIN` (e.g. `https://ads.streamkeeper.dpdns.org`) is configured:
+ *   - Requests arriving on `ADS_FRAME_ORIGIN` are locked down to `/bff/ad-frame` ONLY
+ *     (all SPA/API/session endpoints return 404).
+ *   - Main SPA HTML dynamically appends ONLY that single origin to `frame-src`.
+ *   - `<AdSlot>` verifies strict cross-origin separation before granting
+ *     `allow-same-origin` inside its sandbox (IAB SafeFrame model), keeping
+ *     `__Host-sk_session` cookies, localStorage, and parent DOM 100% isolated
+ *     while allowing ad networks real origin/cookies/viewability telemetry.
+ * - Ad zone keys & script URLs are read strictly from server-side Worker env vars,
+ *   never query params, preventing reflected script injection through `/bff/ad-frame`.
  */
 
 export interface AdsEnv {
   ADS_ENABLED?: string;
+  /** Optional dedicated cross-origin SafeFrame host (e.g. https://ads.streamkeeper.dpdns.org). */
+  ADS_FRAME_ORIGIN?: string;
+  /** Optional comma-separated parent origin allowlist for SafeFrame `frame-ancestors`. */
+  ADS_PARENT_ORIGIN?: string;
+  /** Optional override forcing GDPR opt-in consent globally ("true") instead of EEA/UK/CH only. */
+  ADS_FORCE_CONSENT?: string;
   /** A-ADS numeric unit ID for responsive/728x90 horizontal banner slots (cookie-free). */
   ADS_AADS_BANNER_ID?: string;
   /** A-ADS numeric unit ID for 300x250 dialog/rectangle slots (cookie-free). */
   ADS_AADS_RECT_ID?: string;
-  /** Adsterra invoke script hostname (defaults to www.highperformanceformat.com). */
+  /** Adsterra invoke script hostname / path prefix (e.g. `bicea.org/22`). */
   ADS_ADSTERRA_HOST?: string;
-  /** Adsterra 728x90 leaderboard zone key (desktop horizontal slots). */
+  /** Adsterra 728x90 leaderboard zone key or full HTTPS script URL (desktop horizontal slots). */
   ADS_ADSTERRA_BANNER_KEY?: string;
-  /** Adsterra 320x50 mobile banner zone key (mobile horizontal slots). */
+  /** Adsterra 320x50 mobile banner zone key or full HTTPS script URL (mobile horizontal slots). */
   ADS_ADSTERRA_MOBILE_KEY?: string;
-  /** Adsterra 300x250 medium rectangle zone key (support/renewal dialog slots). */
+  /** Adsterra 300x250 medium rectangle zone key or full HTTPS script URL (dialog slots). */
   ADS_ADSTERRA_RECT_KEY?: string;
+  /** Optional Adsterra Native Banner full HTTPS `<script src="...">` URL (clean grid widget). */
+  ADS_ADSTERRA_NATIVE_URL?: string;
+  /** Optional explicit container element ID for Adsterra Native Banner (`container-<hash>`). */
+  ADS_ADSTERRA_NATIVE_CONTAINER_ID?: string;
   /** Optional first-party sponsor/affiliate fallback card (zero cookies, zero 3P scripts). */
   ADS_SPONSOR_URL?: string;
   ADS_SPONSOR_TITLE?: string;
@@ -52,6 +68,10 @@ export interface PublicAdSponsorConfig {
 export interface PublicAdsConfig {
   enabled: boolean;
   hasCookieProviders: boolean;
+  /** True for EEA/UK/CH (or unknown geo) where GDPR opt-in is required before ad cookies. */
+  requiresConsent: boolean;
+  /** Optional verified cross-origin SafeFrame origin (e.g. `https://ads.streamkeeper.dpdns.org`). */
+  frameOrigin?: string;
   aads?: {
     bannerId?: string;
     rectId?: string;
@@ -60,22 +80,67 @@ export interface PublicAdsConfig {
     hasBanner?: boolean;
     hasMobile?: boolean;
     hasRect?: boolean;
+    hasNative?: boolean;
   };
   sponsor?: PublicAdSponsorConfig;
   renewGateSeconds: number;
   exportGateSeconds: number;
 }
 
-export type AdFrameFormat = "banner" | "mobile" | "rect";
+export type AdFrameFormat = "banner" | "mobile" | "rect" | "native";
+export type AdFrameTheme = "dark" | "light";
 
 const AADS_ID_RE = /^\d{4,12}$/;
 const ADSTERRA_KEY_RE = /^[a-z0-9_-]{8,96}$/i;
 const SAFE_PATH_SEGMENT_RE = /^[a-z0-9._-]{1,96}$/i;
+const SAFE_CONTAINER_ID_RE = /^[a-z][a-z0-9_-]{2,96}$/i;
 const SAFE_HOSTNAME_RE =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 const DEFAULT_ADSTERRA_HOST = "www.highperformanceformat.com";
 
-const ADSTERRA_DIMENSIONS: Record<AdFrameFormat, { width: number; height: number }> = {
+/**
+ * 27 EU member states + 3 EEA states (IS, LI, NO) + UK (GB) + Switzerland (CH).
+ * Visitors in these territories receive explicit GDPR/ePrivacy opt-in before cookie-based ads.
+ */
+export const GDPR_CONSENT_COUNTRIES = new Set([
+  "AT",
+  "BE",
+  "BG",
+  "HR",
+  "CY",
+  "CZ",
+  "DK",
+  "EE",
+  "FI",
+  "FR",
+  "DE",
+  "GR",
+  "HU",
+  "IE",
+  "IT",
+  "LV",
+  "LT",
+  "LU",
+  "MT",
+  "NL",
+  "PL",
+  "PT",
+  "RO",
+  "SK",
+  "SI",
+  "ES",
+  "SE",
+  "IS",
+  "LI",
+  "NO",
+  "GB",
+  "CH",
+]);
+
+const ADSTERRA_DIMENSIONS: Record<
+  Exclude<AdFrameFormat, "native">,
+  { width: number; height: number }
+> = {
   banner: { width: 728, height: 90 },
   mobile: { width: 320, height: 50 },
   rect: { width: 300, height: 250 },
@@ -117,10 +182,110 @@ function isSafePublicHostname(host: string): boolean {
   return true;
 }
 
+/**
+ * Validate an HTTPS public origin (no path, query, hash, credentials, or private/IP host).
+ * Accepts bare hostnames (`ads.streamkeeper.dpdns.org`) or `https://` origins.
+ */
+export function sanitizePublicOrigin(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || /[\s\\?#]/.test(trimmed)) return undefined;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return undefined;
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    (parsed.pathname !== "/" && parsed.pathname !== "")
+  ) {
+    return undefined;
+  }
+  if (!isSafePublicHostname(parsed.hostname)) {
+    return undefined;
+  }
+  return parsed.origin.toLowerCase();
+}
+
 export function sanitizeAdsterraHost(raw: string | undefined): string {
   const val = raw?.trim().toLowerCase();
   if (!val || !isSafePublicHostname(val)) return DEFAULT_ADSTERRA_HOST;
   return val;
+}
+
+/**
+ * Determine whether GDPR opt-in consent is required for the visitor's Cloudflare country.
+ * Fail-safe: unknown/missing country defaults to `true` (opt-in required).
+ */
+export function requiresAdConsentForCountry(
+  country: string | null | undefined,
+  forceConsent?: string,
+): boolean {
+  if (parseOptionalBool(forceConsent) === true) {
+    return true;
+  }
+  const code = country?.trim().toUpperCase();
+  if (!code || !/^[A-Z]{2}$/.test(code)) {
+    return true;
+  }
+  return GDPR_CONSENT_COUNTRIES.has(code);
+}
+
+/**
+ * Resolve explicit or inferred parent origins allowed to embed the cross-origin SafeFrame.
+ * If `ADS_PARENT_ORIGIN` is unset and `safeFrameOrigin` uses a dedicated `ads.` / `adframe.` /
+ * `safeframe.` subdomain (e.g. `https://ads.streamkeeper.dpdns.org`), automatically derives
+ * `https://streamkeeper.dpdns.org`.
+ */
+export function resolveSafeFrameAllowedParents(safeFrameOrigin: string, env: AdsEnv): string[] {
+  const out = new Set<string>();
+  const rawParents = env.ADS_PARENT_ORIGIN?.trim();
+  if (rawParents) {
+    for (const part of rawParents.split(",")) {
+      const origin = sanitizePublicOrigin(part);
+      if (origin && origin !== safeFrameOrigin) {
+        out.add(origin);
+      }
+    }
+  }
+  if (out.size === 0) {
+    try {
+      const host = new URL(safeFrameOrigin).hostname.toLowerCase();
+      for (const prefix of ["ads.", "adframe.", "safeframe."]) {
+        if (host.startsWith(prefix)) {
+          const parentHost = host.slice(prefix.length);
+          if (isSafePublicHostname(parentHost)) {
+            out.add(`https://${parentHost}`);
+          }
+          break;
+        }
+      }
+    } catch {
+      /* ignore invalid URL */
+    }
+  }
+  return Array.from(out);
+}
+
+/**
+ * Append a single verified SafeFrame origin to an HTML response's `frame-src` CSP directive
+ * without weakening static `_headers` or introducing wildcards.
+ */
+export function appendSafeFrameSrcToCsp(cspHeader: string, safeFrameOrigin: string): string {
+  const normalized = sanitizePublicOrigin(safeFrameOrigin);
+  if (!normalized || !cspHeader) return cspHeader;
+  return cspHeader.replace(/\bframe-src\s+([^;]+)/i, (match, sources: string) => {
+    const tokens = sources.trim().split(/\s+/);
+    if (tokens.includes(normalized)) {
+      return match;
+    }
+    return `frame-src ${sources.trim()} ${normalized}`;
+  });
 }
 
 function parseAdsterraHostSpec(raw: string | undefined): {
@@ -131,7 +296,6 @@ function parseAdsterraHostSpec(raw: string | undefined): {
   if (!trimmed) {
     return { host: DEFAULT_ADSTERRA_HOST, pathPrefix: null };
   }
-  // Reject query/hash/whitespace/backslashes explicitly.
   if (/[?#\s\\]/.test(trimmed)) {
     return { host: DEFAULT_ADSTERRA_HOST, pathPrefix: null };
   }
@@ -161,6 +325,12 @@ export interface ResolvedAdsterraUnit {
   key: string;
   host: string;
   invokeUrl: string;
+}
+
+export interface ResolvedAdsterraNativeUnit {
+  host: string;
+  invokeUrl: string;
+  containerId: string;
 }
 
 /**
@@ -223,6 +393,57 @@ export function resolveAdsterraUnit(
   return { key: val, host, invokeUrl };
 }
 
+/**
+ * Resolve an Adsterra Native Banner snippet:
+ * `<script async="async" data-cfasync="false" src="https://<host>/<hash>/invoke.js"></script>`
+ * paired with `<div id="container-<hash>"></div>`.
+ */
+export function resolveAdsterraNativeUnit(
+  rawUrl: string | undefined,
+  rawContainerId?: string,
+): ResolvedAdsterraNativeUnit | undefined {
+  const val = rawUrl?.trim();
+  if (!val || !/^(?:https:\/\/|\/\/)/i.test(val)) return undefined;
+  const normalizedUrl = val.startsWith("//") ? `https:${val}` : val;
+  let parsed: URL;
+  try {
+    parsed = new URL(normalizedUrl);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "https:" || parsed.search || parsed.hash || parsed.username) {
+    return undefined;
+  }
+  if (!isSafePublicHostname(parsed.hostname)) {
+    return undefined;
+  }
+  const segs = parsed.pathname.split("/").filter(Boolean);
+  if (segs.length === 0) return undefined;
+  for (const seg of segs) {
+    if (seg === "." || seg === ".." || !SAFE_PATH_SEGMENT_RE.test(seg)) {
+      return undefined;
+    }
+  }
+  const last = segs[segs.length - 1]!;
+  const inferredHash = last.toLowerCase() === "invoke.js" ? segs[segs.length - 2] : last;
+  const explicitId = rawContainerId?.trim();
+  let containerId: string | undefined;
+  if (explicitId) {
+    if (!SAFE_CONTAINER_ID_RE.test(explicitId)) return undefined;
+    containerId = explicitId;
+  } else if (inferredHash && ADSTERRA_KEY_RE.test(inferredHash)) {
+    containerId = `container-${inferredHash}`;
+  }
+  if (!containerId) return undefined;
+
+  const host = parsed.hostname.toLowerCase();
+  return {
+    host,
+    invokeUrl: `https://${host}/${segs.join("/")}`,
+    containerId,
+  };
+}
+
 function sanitizeSponsor(env: AdsEnv): PublicAdSponsorConfig | undefined {
   const rawUrl = env.ADS_SPONSOR_URL?.trim();
   const title = env.ADS_SPONSOR_TITLE?.trim().slice(0, 80);
@@ -251,7 +472,10 @@ function sanitizeSponsor(env: AdsEnv): PublicAdSponsorConfig | undefined {
  * Returns `null` when ads are disabled or no ad provider/sponsor is configured
  * so unconfigured deployments keep zero runtime overhead and identical session payloads.
  */
-export function getPublicAdsConfig(env: AdsEnv): PublicAdsConfig | null {
+export function getPublicAdsConfig(
+  env: AdsEnv,
+  requestCountry?: string | null,
+): PublicAdsConfig | null {
   const explicitToggle = parseOptionalBool(env.ADS_ENABLED);
   if (explicitToggle === false) {
     return null;
@@ -264,7 +488,11 @@ export function getPublicAdsConfig(env: AdsEnv): PublicAdsConfig | null {
   const adsterraBanner = resolveAdsterraUnit(env.ADS_ADSTERRA_BANNER_KEY, env.ADS_ADSTERRA_HOST);
   const adsterraMobile = resolveAdsterraUnit(env.ADS_ADSTERRA_MOBILE_KEY, env.ADS_ADSTERRA_HOST);
   const adsterraRect = resolveAdsterraUnit(env.ADS_ADSTERRA_RECT_KEY, env.ADS_ADSTERRA_HOST);
-  const hasAdsterra = Boolean(adsterraBanner || adsterraMobile || adsterraRect);
+  const adsterraNative = resolveAdsterraNativeUnit(
+    env.ADS_ADSTERRA_NATIVE_URL,
+    env.ADS_ADSTERRA_NATIVE_CONTAINER_ID,
+  );
+  const hasAdsterra = Boolean(adsterraBanner || adsterraMobile || adsterraRect || adsterraNative);
 
   const sponsor = sanitizeSponsor(env);
 
@@ -272,12 +500,15 @@ export function getPublicAdsConfig(env: AdsEnv): PublicAdsConfig | null {
     return null;
   }
 
+  const frameOrigin = sanitizePublicOrigin(env.ADS_FRAME_ORIGIN);
   const hasGateUnit = Boolean(aadsRectId || adsterraRect || aadsBannerId || sponsor);
   const defaultGate = hasGateUnit ? 5 : 0;
 
   return {
     enabled: true,
     hasCookieProviders: hasAdsterra,
+    requiresConsent: requiresAdConsentForCountry(requestCountry, env.ADS_FORCE_CONSENT),
+    ...(frameOrigin ? { frameOrigin } : {}),
     ...(hasAads
       ? {
           aads: {
@@ -292,6 +523,7 @@ export function getPublicAdsConfig(env: AdsEnv): PublicAdsConfig | null {
             ...(adsterraBanner ? { hasBanner: true } : {}),
             ...(adsterraMobile ? { hasMobile: true } : {}),
             ...(adsterraRect ? { hasRect: true } : {}),
+            ...(adsterraNative ? { hasNative: true } : {}),
           },
         }
       : {}),
@@ -301,19 +533,9 @@ export function getPublicAdsConfig(env: AdsEnv): PublicAdsConfig | null {
   };
 }
 
-function generateCspNonce(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    bin += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(bin);
-}
-
 function resolveAdsterraZoneUnit(
   env: AdsEnv,
-  format: AdFrameFormat,
+  format: Exclude<AdFrameFormat, "native">,
 ): ResolvedAdsterraUnit | undefined {
   if (format === "banner") {
     return resolveAdsterraUnit(env.ADS_ADSTERRA_BANNER_KEY, env.ADS_ADSTERRA_HOST);
@@ -325,19 +547,66 @@ function resolveAdsterraZoneUnit(
 }
 
 /**
- * Render an isolated, nonce-protected HTML document for third-party banner scripts
- * (currently Adsterra) intended exclusively for embedding in a sandboxed same-origin
- * iframe WITHOUT `allow-same-origin` or `allow-top-navigation`.
+ * Lock down a dedicated cross-origin SafeFrame host (e.g. `https://ads.streamkeeper.dpdns.org`)
+ * so ONLY `/bff/ad-frame` is reachable on that origin; every other route returns 404.
+ * Returns `null` for requests on the primary application origin.
+ */
+export function handleSafeFrameHostLockdown(
+  request: Request,
+  url: URL,
+  env: AdsEnv,
+): Response | null {
+  const safeFrameOrigin = sanitizePublicOrigin(env.ADS_FRAME_ORIGIN);
+  if (!safeFrameOrigin || url.origin.toLowerCase() !== safeFrameOrigin) {
+    return null;
+  }
+  if (url.pathname === "/bff/ad-frame") {
+    return handleAdFrameRequest(request, url, env);
+  }
+  return new Response("Not Found", {
+    status: 404,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "X-Robots-Tag": "noindex, nofollow",
+    },
+  });
+}
+
+/**
+ * Render an isolated HTML document for third-party banner / native banner scripts (Adsterra).
+ *
+ * Key production guarantees:
+ * 1. Matches parent `color-scheme` (`?theme=dark|light`) via `<meta name="color-scheme">` and
+ *    `:root { color-scheme }` so Chromium/Firefox/Safari never paint an opaque white canvas
+ *    behind the transparent iframe in dark mode.
+ * 2. Avoids combining `'nonce-...'` with `'unsafe-inline'` (per W3C CSP Level 2/3, any nonce
+ *    disables `'unsafe-inline'` and blocks Adsterra's `document.write('<script>')` creatives).
+ * 3. Sends `Referrer-Policy: origin` so ad networks verify domain ownership without leaking paths.
+ * 4. In cross-origin SafeFrame mode (`ADS_FRAME_ORIGIN`), omits `X-Frame-Options` and sets
+ *    explicit `frame-ancestors 'self' <parent-origin>` + `Cross-Origin-Resource-Policy: cross-origin`.
  */
 export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): Response {
+  const safeFrameOrigin = sanitizePublicOrigin(env.ADS_FRAME_ORIGIN);
+  const isCrossOriginHost = Boolean(
+    safeFrameOrigin && url.origin.toLowerCase() === safeFrameOrigin,
+  );
+  const allowedParents = isCrossOriginHost
+    ? resolveSafeFrameAllowedParents(safeFrameOrigin!, env)
+    : [];
+  const allowCrossOriginFraming = isCrossOriginHost && allowedParents.length > 0;
+
   const baseHeaders: Record<string, string> = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "SAMEORIGIN",
-    // Origin-only referrer proves approved domain ownership (https://streamkeeper.dpdns.org/)
-    // to ad networks without ever leaking private paths or query parameters.
+    // Omit X-Frame-Options when cross-origin SafeFrame allowlist is active (CSP frame-ancestors governs).
+    ...(allowCrossOriginFraming ? {} : { "X-Frame-Options": "SAMEORIGIN" }),
+    // Origin-only referrer proves approved domain ownership to ad networks without leaking paths.
     "Referrer-Policy": "origin",
-    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": allowCrossOriginFraming ? "cross-origin" : "same-origin",
     "Permissions-Policy": "geolocation=(), camera=(), microphone=(), payment=()",
     "X-Robots-Tag": "noindex, nofollow",
   };
@@ -356,12 +625,70 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
   const provider = (url.searchParams.get("provider") ?? "").trim().toLowerCase();
   const rawFormat = (url.searchParams.get("format") ?? "").trim().toLowerCase();
   const format: AdFrameFormat | null =
-    rawFormat === "banner" || rawFormat === "mobile" || rawFormat === "rect" ? rawFormat : null;
+    rawFormat === "banner" ||
+    rawFormat === "mobile" ||
+    rawFormat === "rect" ||
+    rawFormat === "native"
+      ? rawFormat
+      : null;
 
   if (provider !== "adsterra" || !format) {
     return new Response("Not Found", {
       status: 404,
       headers: { ...baseHeaders, "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
+
+  const rawTheme = (url.searchParams.get("theme") ?? "").trim().toLowerCase();
+  const theme: AdFrameTheme = rawTheme === "light" ? "light" : "dark";
+  const frameAncestors = allowCrossOriginFraming ? `'self' ${allowedParents.join(" ")}` : "'self'";
+
+  if (format === "native") {
+    const nativeUnit = resolveAdsterraNativeUnit(
+      env.ADS_ADSTERRA_NATIVE_URL,
+      env.ADS_ADSTERRA_NATIVE_CONTAINER_ID,
+    );
+    if (!nativeUnit) {
+      return new Response("", { status: 204, headers: baseHeaders });
+    }
+    const { host, invokeUrl, containerId } = nativeUnit;
+    const csp = [
+      "default-src 'none'",
+      `script-src 'unsafe-inline' 'unsafe-eval' https://${host} https:`,
+      "style-src 'unsafe-inline' https:",
+      "img-src https: data: blob:",
+      "font-src https: data:",
+      "media-src https: blob:",
+      "frame-src https: blob: data: about:",
+      "connect-src https:",
+      `frame-ancestors ${frameAncestors}`,
+      "base-uri 'none'",
+      "object-src 'none'",
+      "form-action https:",
+    ].join("; ");
+
+    const textColor = theme === "light" ? "#0f172a" : "#e2e8f0";
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="${theme}">
+<meta name="referrer" content="origin">
+<style>:root{color-scheme:${theme};background:transparent;}html,body{margin:0;padding:0;width:100%;min-height:100%;overflow-x:hidden;background:transparent;color:${textColor};font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;}</style>
+</head>
+<body>
+<div id="${containerId}" style="width:100%;max-width:100%;"></div>
+<script async="async" data-cfasync="false" src="${invokeUrl}"></script>
+</body>
+</html>`;
+
+    return new Response(request.method === "HEAD" ? null : html, {
+      status: 200,
+      headers: {
+        ...baseHeaders,
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": csp,
+      },
     });
   }
 
@@ -372,37 +699,37 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
 
   const { key: zoneKey, host, invokeUrl } = unit;
   const { width, height } = ADSTERRA_DIMENSIONS[format];
-  const nonce = generateCspNonce();
 
-  // Ad-frame runs inside an opaque-origin sandbox (no allow-same-origin, no allow-top-navigation)
-  // with zero user session/cookies. Avoid `'strict-dynamic'` here so ad loaders that inject
-  // parser-inserted creatives via `document.write` render reliably while still enforcing
-  // HTTPS-only origins, `frame-ancestors 'self'`, `base-uri 'none'`, and `object-src 'none'`.
+  // Isolated ad-frame document has zero user session cookies, zero API access, and sits
+  // inside a sandboxed iframe (opaque same-origin OR cross-origin SafeFrame). Deliberately
+  // omits `'nonce-...'` and `'strict-dynamic'` because W3C CSP ignores `'unsafe-inline'`
+  // whenever a nonce is present, which blocks Adsterra's `document.write('<script>')` tags.
   const csp = [
     "default-src 'none'",
-    `script-src 'nonce-${nonce}' 'unsafe-inline' https://${host} https:`,
+    `script-src 'unsafe-inline' 'unsafe-eval' https://${host} https:`,
     "style-src 'unsafe-inline' https:",
     "img-src https: data: blob:",
     "font-src https: data:",
     "media-src https: blob:",
-    "frame-src https:",
+    "frame-src https: blob: data: about:",
     "connect-src https:",
-    "frame-ancestors 'self'",
+    `frame-ancestors ${frameAncestors}`,
     "base-uri 'none'",
     "object-src 'none'",
-    "form-action 'none'",
+    "form-action https:",
   ].join("; ");
 
   const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="${theme}">
 <meta name="referrer" content="origin">
-<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;}</style>
+<style>:root{color-scheme:${theme};background:transparent;}html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;}</style>
 </head>
 <body>
-<script nonce="${nonce}">window.atOptions=${JSON.stringify({ key: zoneKey, format: "iframe", height, width, params: {} })};</script>
-<script nonce="${nonce}" data-cfasync="false" src="${invokeUrl}"></script>
+<script>var atOptions=${JSON.stringify({ key: zoneKey, format: "iframe", height, width, params: {} })};window.atOptions=atOptions;</script>
+<script data-cfasync="false" src="${invokeUrl}"></script>
 </body>
 </html>`;
 

@@ -515,7 +515,7 @@ const esCore: CoreDict = {
   "checkin.notEligibleYet":
     "Tu acceso gratuito sigue activo. La renovación gratuita se abre en los últimos {window} días antes del vencimiento.",
   "checkin.renewingBtn": "Renovando…",
-  "checkin.countdownBtn": "Disponible en {seconds}s…",
+  "checkin.countdownBtn": "Espera ({seconds}s)…",
   "checkin.confirmBtn": "Activar +{days} días gratis",
   "checkin.renewedToast": "Acceso gratuito renovado por {days} días",
   "checkin.renewedResumedDesc": "Se reanudaron automáticamente {count} canal(es) pausado(s).",
