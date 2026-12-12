@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { Compass, ListPlus, Loader2, Plus } from "lucide-react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
@@ -29,6 +29,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+const LazyFreeRenewalDialog = lazy(() =>
+  import("@/components/free-renewal-dialog").then((m) => ({ default: m.FreeRenewalDialog })),
+);
+
 export function AddTargetDialog({
   platforms,
   onCreated,
@@ -43,9 +47,11 @@ export function AddTargetDialog({
   targetsCount?: number;
 }) {
   const tr = useT();
-  const { isAdmin, isUnlimited, canRecord, isPlanExpired } = useCurrentUser();
+  const { isAdmin, isUnlimited, canRecord, isPlanExpired, freeCheckinEnabled, freeCheckinDays } =
+    useCurrentUser();
   const { billingVisible } = useBillingVisibility();
   const [open, setOpen] = useState(false);
+  const [renewOpen, setRenewOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
   const [username, setUsername] = useState("");
   const [quality, setQuality] = useState<QualityPref>("source");
@@ -84,159 +90,183 @@ export function AddTargetDialog({
   const enabledPlatforms = platforms.filter((p) => p.is_enabled);
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button type="button" size="sm">
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-          {isAdmin ? "Add target" : tr("targetDialog.addChannel")}
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{isAdmin ? "Add target" : tr("targetDialog.addChannelTitle")}</DialogTitle>
-          <DialogDescription>{tr("targetDialog.addDesc")}</DialogDescription>
-        </DialogHeader>
-        <div className="flex items-center justify-between gap-2 rounded-md border border-primary/20 bg-primary/5 p-2.5 text-[11px] text-muted-foreground">
-          <span>{tr("targetDialog.unsureHandle")}</span>
-          <Link
-            to="/discovery"
-            className="flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
-            onClick={() => setOpen(false)}
-          >
-            <span>{tr("targetDialog.openDiscovery")}</span>
-            <Compass className="h-3 w-3" aria-hidden="true" />
-          </Link>
-        </div>
-        {atQuotaLimit ? (
-          <div className="flex items-center justify-between gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
-            <span>
-              {planExpired
-                ? billingVisible
-                  ? tr("targetDialog.expiredBilling")
-                  : tr("targetDialog.expiredNoBilling")
-                : billingVisible
-                  ? tr("targetDialog.quotaBilling", {
-                      used: targetsCount,
-                      max: maxTargets,
-                      plan: (planTier === "free" ? "TRIAL" : planTier).toUpperCase(),
-                    })
-                  : tr("targetDialog.quotaNoBilling", {
-                      used: targetsCount,
-                      max: maxTargets,
-                    })}
-            </span>
-            {billingVisible ? (
-              <Link
-                to="/pricing"
-                onClick={() => setOpen(false)}
-                className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80"
-              >
-                {tr("targetDialog.viewPricing")}
-              </Link>
-            ) : null}
-          </div>
-        ) : null}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-          className="space-y-3"
-        >
-          {isAdmin || enabledPlatforms.length > 1 ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="add-target-platform">{tr("targetDialog.platform")}</Label>
-              <Select value={platform} onValueChange={setPlatform}>
-                <SelectTrigger id="add-target-platform">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(enabledPlatforms.length > 0
-                    ? enabledPlatforms
-                    : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
-                  ).map((p) => (
-                    <SelectItem key={p.code} value={p.code}>
-                      {p.display_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ) : null}
-          <div className="space-y-1.5">
-            <Label htmlFor="add-target-username">{tr("targetDialog.username")}</Label>
-            <Input
-              id="add-target-username"
-              name="username"
-              dir="ltr"
-              autoComplete="off"
-              spellCheck={false}
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="luna.streams"
-              className="font-mono"
-            />
-            <p className="text-[11px] text-muted-foreground">{tr("targetDialog.usernameHelp")}</p>
-          </div>
-          {isAdmin ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="add-target-quality">Quality</Label>
-                <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
-                  <SelectTrigger id="add-target-quality">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="source">source</SelectItem>
-                    <SelectItem value="fhd">fhd (1080p)</SelectItem>
-                    <SelectItem value="hd">hd (720p)</SelectItem>
-                    <SelectItem value="sd">sd</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="add-target-interval">Check interval</Label>
-                <Select value={interval} onValueChange={setIntervalValue}>
-                  <SelectTrigger id="add-target-interval">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={String(API_LIMITS.checkIntervalSeconds.min)}>
-                      {API_LIMITS.checkIntervalSeconds.min}s (min)
-                    </SelectItem>
-                    <SelectItem value="10">10s</SelectItem>
-                    <SelectItem value="30">30s</SelectItem>
-                    <SelectItem value="60">60s</SelectItem>
-                    <SelectItem value="300">5m</SelectItem>
-                    <SelectItem value="900">15m</SelectItem>
-                    <SelectItem value={String(API_LIMITS.checkIntervalSeconds.max)}>
-                      1h (max)
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          ) : null}
-          <InlineApiError error={error} />
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
+    <>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger asChild>
+          <Button type="button" size="sm">
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+            {isAdmin ? "Add target" : tr("targetDialog.addChannel")}
+          </Button>
+        </DialogTrigger>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{isAdmin ? "Add target" : tr("targetDialog.addChannelTitle")}</DialogTitle>
+            <DialogDescription>{tr("targetDialog.addDesc")}</DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center justify-between gap-2 rounded-md border border-primary/20 bg-primary/5 p-2.5 text-[11px] text-muted-foreground">
+            <span>{tr("targetDialog.unsureHandle")}</span>
+            <Link
+              to="/discovery"
+              className="flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
               onClick={() => setOpen(false)}
-              disabled={submitting}
             >
-              {tr("common.cancel")}
-            </Button>
-            <Button type="submit" disabled={submitting || !username.trim() || atQuotaLimit}>
-              {submitting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : null}{" "}
-              {isAdmin ? "Add target" : tr("targetDialog.addChannel")}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+              <span>{tr("targetDialog.openDiscovery")}</span>
+              <Compass className="h-3 w-3" aria-hidden="true" />
+            </Link>
+          </div>
+          {atQuotaLimit ? (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
+              <span>
+                {planExpired
+                  ? billingVisible
+                    ? tr("targetDialog.expiredBilling")
+                    : freeCheckinEnabled
+                      ? tr("checkin.expiredDialogNote", { days: freeCheckinDays })
+                      : tr("targetDialog.expiredNoBilling")
+                  : billingVisible
+                    ? tr("targetDialog.quotaBilling", {
+                        used: targetsCount,
+                        max: maxTargets,
+                        plan: (planTier === "free" ? "TRIAL" : planTier).toUpperCase(),
+                      })
+                    : tr("targetDialog.quotaNoBilling", {
+                        used: targetsCount,
+                        max: maxTargets,
+                      })}
+              </span>
+              {billingVisible ? (
+                <Link
+                  to="/pricing"
+                  onClick={() => setOpen(false)}
+                  className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80"
+                >
+                  {tr("targetDialog.viewPricing")}
+                </Link>
+              ) : planExpired && freeCheckinEnabled ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    setRenewOpen(true);
+                  }}
+                  className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80"
+                >
+                  {tr("checkin.renewNowShort")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+            className="space-y-3"
+          >
+            {isAdmin || enabledPlatforms.length > 1 ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="add-target-platform">{tr("targetDialog.platform")}</Label>
+                <Select value={platform} onValueChange={setPlatform}>
+                  <SelectTrigger id="add-target-platform">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(enabledPlatforms.length > 0
+                      ? enabledPlatforms
+                      : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
+                    ).map((p) => (
+                      <SelectItem key={p.code} value={p.code}>
+                        {p.display_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+            <div className="space-y-1.5">
+              <Label htmlFor="add-target-username">{tr("targetDialog.username")}</Label>
+              <Input
+                id="add-target-username"
+                name="username"
+                dir="ltr"
+                autoComplete="off"
+                spellCheck={false}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="luna.streams"
+                className="font-mono"
+              />
+              <p className="text-[11px] text-muted-foreground">{tr("targetDialog.usernameHelp")}</p>
+            </div>
+            {isAdmin ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="add-target-quality">Quality</Label>
+                  <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
+                    <SelectTrigger id="add-target-quality">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="source">source</SelectItem>
+                      <SelectItem value="fhd">fhd (1080p)</SelectItem>
+                      <SelectItem value="hd">hd (720p)</SelectItem>
+                      <SelectItem value="sd">sd</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="add-target-interval">Check interval</Label>
+                  <Select value={interval} onValueChange={setIntervalValue}>
+                    <SelectTrigger id="add-target-interval">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={String(API_LIMITS.checkIntervalSeconds.min)}>
+                        {API_LIMITS.checkIntervalSeconds.min}s (min)
+                      </SelectItem>
+                      <SelectItem value="10">10s</SelectItem>
+                      <SelectItem value="30">30s</SelectItem>
+                      <SelectItem value="60">60s</SelectItem>
+                      <SelectItem value="300">5m</SelectItem>
+                      <SelectItem value="900">15m</SelectItem>
+                      <SelectItem value={String(API_LIMITS.checkIntervalSeconds.max)}>
+                        1h (max)
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            ) : null}
+            <InlineApiError error={error} />
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setOpen(false)}
+                disabled={submitting}
+              >
+                {tr("common.cancel")}
+              </Button>
+              <Button type="submit" disabled={submitting || !username.trim() || atQuotaLimit}>
+                {submitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : null}{" "}
+                {isAdmin ? "Add target" : tr("targetDialog.addChannel")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      {renewOpen ? (
+        <Suspense fallback={null}>
+          <LazyFreeRenewalDialog
+            open={renewOpen}
+            onOpenChange={setRenewOpen}
+            onRenewed={onCreated}
+          />
+        </Suspense>
+      ) : null}
+    </>
   );
 }
 
@@ -271,9 +301,11 @@ export function BulkAddTargetDialog({
   targetsCount?: number;
 }) {
   const tr = useT();
-  const { isAdmin, isUnlimited, canRecord, isPlanExpired } = useCurrentUser();
+  const { isAdmin, isUnlimited, canRecord, isPlanExpired, freeCheckinEnabled, freeCheckinDays } =
+    useCurrentUser();
   const { billingVisible } = useBillingVisibility();
   const [open, setOpen] = useState(false);
+  const [renewOpen, setRenewOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
   const [rawText, setRawText] = useState("");
   const [quality, setQuality] = useState<QualityPref>("source");
@@ -323,140 +355,167 @@ export function BulkAddTargetDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button type="button" size="sm" variant="outline">
-          <ListPlus className="h-3.5 w-3.5" aria-hidden="true" /> {tr("targets.bulkButton")}
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>
-            {isAdmin ? tr("targets.bulkTitle") : tr("targetDialog.bulkTitle")}
-          </DialogTitle>
-          <DialogDescription>{tr("targets.bulkDescription")}</DialogDescription>
-        </DialogHeader>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-          className="space-y-3"
-        >
-          {isAdmin || enabledPlatforms.length > 1 ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="bulk-target-platform">{tr("targetDialog.platform")}</Label>
-              <Select value={platform} onValueChange={setPlatform}>
-                <SelectTrigger id="bulk-target-platform">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(enabledPlatforms.length > 0
-                    ? enabledPlatforms
-                    : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
-                  ).map((p) => (
-                    <SelectItem key={p.code} value={p.code}>
-                      {p.display_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ) : null}
-          <div className="space-y-1.5">
-            <Label htmlFor="bulk-target-usernames">
-              {isAdmin ? "Handles / URLs" : tr("targetDialog.bulkHandlesLabel")}
-            </Label>
-            <textarea
-              id="bulk-target-usernames"
-              name="handles"
-              dir="ltr"
-              rows={6}
-              spellCheck={false}
-              value={rawText}
-              onChange={(e) => setRawText(e.target.value)}
-              placeholder={tr("targets.bulkPlaceholder")}
-              className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-            <p className="text-[11px] tabular-nums text-muted-foreground">
-              {isAdmin
-                ? tr("targets.bulkCount").replace("{n}", String(parsedHandles.length))
-                : tr("targetDialog.bulkDetected", { n: parsedHandles.length })}
-              {remainingSlots !== null
-                ? ` · ${tr("targetDialog.bulkRemaining", { n: remainingSlots, max: maxTargets })}`
-                : ""}
-            </p>
-            {atQuotaLimit ? (
-              <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
-                {billingVisible
-                  ? tr("targetDialog.bulkQuotaBilling", {
-                      used: targetsCount,
-                      max: maxTargets,
-                      plan: planTier.toUpperCase(),
-                    })
-                  : tr("targetDialog.bulkQuotaNoBilling", {
-                      used: targetsCount,
-                      max: maxTargets,
-                    })}
+    <>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger asChild>
+          <Button type="button" size="sm" variant="outline">
+            <ListPlus className="h-3.5 w-3.5" aria-hidden="true" /> {tr("targets.bulkButton")}
+          </Button>
+        </DialogTrigger>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {isAdmin ? tr("targets.bulkTitle") : tr("targetDialog.bulkTitle")}
+            </DialogTitle>
+            <DialogDescription>{tr("targets.bulkDescription")}</DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+            className="space-y-3"
+          >
+            {isAdmin || enabledPlatforms.length > 1 ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="bulk-target-platform">{tr("targetDialog.platform")}</Label>
+                <Select value={platform} onValueChange={setPlatform}>
+                  <SelectTrigger id="bulk-target-platform">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(enabledPlatforms.length > 0
+                      ? enabledPlatforms
+                      : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
+                    ).map((p) => (
+                      <SelectItem key={p.code} value={p.code}>
+                        {p.display_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             ) : null}
-          </div>
-          {isAdmin ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="bulk-target-quality">Quality</Label>
-                <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
-                  <SelectTrigger id="bulk-target-quality">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="source">source</SelectItem>
-                    <SelectItem value="fhd">fhd (1080p)</SelectItem>
-                    <SelectItem value="hd">hd (720p)</SelectItem>
-                    <SelectItem value="sd">sd</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="bulk-target-interval">Check interval</Label>
-                <Select value={interval} onValueChange={setIntervalValue}>
-                  <SelectTrigger id="bulk-target-interval">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="30">30s</SelectItem>
-                    <SelectItem value="60">60s</SelectItem>
-                    <SelectItem value="120">2m</SelectItem>
-                    <SelectItem value="300">5m</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          ) : null}
-          <InlineApiError error={error} />
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setOpen(false)}
-              disabled={submitting}
-            >
-              {tr("common.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              disabled={submitting || parsedHandles.length === 0 || atQuotaLimit}
-            >
-              {submitting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            <div className="space-y-1.5">
+              <Label htmlFor="bulk-target-usernames">
+                {isAdmin ? "Handles / URLs" : tr("targetDialog.bulkHandlesLabel")}
+              </Label>
+              <textarea
+                id="bulk-target-usernames"
+                name="handles"
+                dir="ltr"
+                rows={6}
+                spellCheck={false}
+                value={rawText}
+                onChange={(e) => setRawText(e.target.value)}
+                placeholder={tr("targets.bulkPlaceholder")}
+                className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <p className="text-[11px] tabular-nums text-muted-foreground">
+                {isAdmin
+                  ? tr("targets.bulkCount").replace("{n}", String(parsedHandles.length))
+                  : tr("targetDialog.bulkDetected", { n: parsedHandles.length })}
+                {remainingSlots !== null
+                  ? ` · ${tr("targetDialog.bulkRemaining", { n: remainingSlots, max: maxTargets })}`
+                  : ""}
+              </p>
+              {atQuotaLimit ? (
+                <div className="flex items-center justify-between gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
+                  <span>
+                    {planExpired && !billingVisible && freeCheckinEnabled
+                      ? tr("checkin.expiredDialogNote", { days: freeCheckinDays })
+                      : billingVisible
+                        ? tr("targetDialog.bulkQuotaBilling", {
+                            used: targetsCount,
+                            max: maxTargets,
+                            plan: planTier.toUpperCase(),
+                          })
+                        : tr("targetDialog.bulkQuotaNoBilling", {
+                            used: targetsCount,
+                            max: maxTargets,
+                          })}
+                  </span>
+                  {planExpired && !billingVisible && freeCheckinEnabled ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        setRenewOpen(true);
+                      }}
+                      className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80"
+                    >
+                      {tr("checkin.renewNowShort")}
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
-              {isAdmin
-                ? tr("targets.bulkSubmit").replace("{n}", String(parsedHandles.length))
-                : tr("targetDialog.bulkSubmitChannels", { n: parsedHandles.length })}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+            </div>
+            {isAdmin ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="bulk-target-quality">Quality</Label>
+                  <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
+                    <SelectTrigger id="bulk-target-quality">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="source">source</SelectItem>
+                      <SelectItem value="fhd">fhd (1080p)</SelectItem>
+                      <SelectItem value="hd">hd (720p)</SelectItem>
+                      <SelectItem value="sd">sd</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="bulk-target-interval">Check interval</Label>
+                  <Select value={interval} onValueChange={setIntervalValue}>
+                    <SelectTrigger id="bulk-target-interval">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="30">30s</SelectItem>
+                      <SelectItem value="60">60s</SelectItem>
+                      <SelectItem value="120">2m</SelectItem>
+                      <SelectItem value="300">5m</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            ) : null}
+            <InlineApiError error={error} />
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setOpen(false)}
+                disabled={submitting}
+              >
+                {tr("common.cancel")}
+              </Button>
+              <Button
+                type="submit"
+                disabled={submitting || parsedHandles.length === 0 || atQuotaLimit}
+              >
+                {submitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : null}
+                {isAdmin
+                  ? tr("targets.bulkSubmit").replace("{n}", String(parsedHandles.length))
+                  : tr("targetDialog.bulkSubmitChannels", { n: parsedHandles.length })}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      {renewOpen ? (
+        <Suspense fallback={null}>
+          <LazyFreeRenewalDialog
+            open={renewOpen}
+            onOpenChange={setRenewOpen}
+            onRenewed={onCreated}
+          />
+        </Suspense>
+      ) : null}
+    </>
   );
 }

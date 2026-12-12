@@ -9,6 +9,7 @@ import {
   Home,
   LogOut,
   Radio,
+  RefreshCw,
   Settings,
   ShieldCheck,
   Users,
@@ -30,6 +31,9 @@ const LazyConfirmDialog = lazy(() =>
 );
 const LazyPrivacyDataDialog = lazy(() =>
   import("@/components/privacy-data-dialog").then((m) => ({ default: m.PrivacyDataDialog })),
+);
+const LazyFreeRenewalDialog = lazy(() =>
+  import("@/components/free-renewal-dialog").then((m) => ({ default: m.FreeRenewalDialog })),
 );
 
 function formatMenuPlan(tier: string): string {
@@ -163,6 +167,9 @@ export function UserAccountMenu({ className }: { className?: string }) {
     trialDaysRemaining,
     maxTargets,
     targetsUsed,
+    freeCheckinEnabled,
+    canRenewFree,
+    freeCheckinDays,
   } = useCurrentUser();
   const { billingVisible } = useBillingVisibility();
   const { canInstall, installing, install: installPwa } = usePwaInstall();
@@ -171,6 +178,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
   const [open, setOpen] = useState(false);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
   const [privacyDialogOpen, setPrivacyDialogOpen] = useState(false);
+  const [renewDialogOpen, setRenewDialogOpen] = useState(false);
   const [imgBroken, setImgBroken] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -232,8 +240,12 @@ export function UserAccountMenu({ className }: { className?: string }) {
       ? tr("userMenu.planExpired")
       : isTrial
         ? trialDaysRemaining
-          ? tr("userMenu.trialDaysLeft", { days: trialDaysRemaining })
-          : tr("shell.planTrial7d")
+          ? freeCheckinEnabled
+            ? tr("checkin.menuDaysLeft", { days: trialDaysRemaining })
+            : tr("userMenu.trialDaysLeft", { days: trialDaysRemaining })
+          : freeCheckinEnabled
+            ? tr("checkin.planBadgeFree")
+            : tr("shell.planTrial7d")
         : tr("shell.planLabel", { plan: formatMenuPlan(planTier) });
   const menuItems = isAdmin
     ? [
@@ -403,6 +415,34 @@ export function UserAccountMenu({ className }: { className?: string }) {
 
           <div role="separator" className="my-1 h-px bg-border" />
 
+          {!isAdmin && !billingVisible && freeCheckinEnabled ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                setRenewDialogOpen(true);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <RefreshCw
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0",
+                  canRenewFree || isPlanExpired ? "text-primary" : "text-muted-foreground",
+                )}
+                aria-hidden="true"
+              />
+              <span className="flex-1 truncate">
+                {tr("checkin.menuRenew", { days: freeCheckinDays })}
+              </span>
+              {canRenewFree || isPlanExpired ? (
+                <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                  +{freeCheckinDays}d
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+
           <button
             type="button"
             role="menuitem"
@@ -462,6 +502,12 @@ export function UserAccountMenu({ className }: { className?: string }) {
       {privacyDialogOpen ? (
         <Suspense fallback={null}>
           <LazyPrivacyDataDialog open={privacyDialogOpen} onOpenChange={setPrivacyDialogOpen} />
+        </Suspense>
+      ) : null}
+
+      {renewDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyFreeRenewalDialog open={renewDialogOpen} onOpenChange={setRenewDialogOpen} />
         </Suspense>
       ) : null}
     </div>

@@ -29,6 +29,11 @@ export interface UserProfile {
   billing_enabled?: boolean;
   billing_mode?: BillingMode | string;
   free_trial_enforced?: boolean;
+  free_checkin_enabled?: boolean;
+  can_renew_free?: boolean;
+  free_checkin_days?: number;
+  free_checkin_window_days?: number;
+  next_free_checkin_at?: string | null;
   is_suspended?: boolean;
   suspended_reason?: string | null;
   privacy_consent_at?: string | null;
@@ -99,6 +104,18 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
   const billingMode = normalizeBillingMode(query.data?.billing_mode);
   const freeTrialEnforced =
     typeof query.data?.free_trial_enforced === "boolean" ? query.data.free_trial_enforced : true;
+  const freeCheckinEnabled = Boolean(query.data?.free_checkin_enabled);
+  const canRenewFree = Boolean(query.data?.can_renew_free);
+  const freeCheckinDays =
+    typeof query.data?.free_checkin_days === "number" && query.data.free_checkin_days > 0
+      ? query.data.free_checkin_days
+      : 7;
+  const freeCheckinWindowDays =
+    typeof query.data?.free_checkin_window_days === "number" &&
+    query.data.free_checkin_window_days >= 0
+      ? query.data.free_checkin_window_days
+      : 3;
+  const nextFreeCheckinAt = query.data?.next_free_checkin_at ?? null;
 
   useEffect(() => {
     if (!query.data) return;
@@ -174,11 +191,16 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     billingEnabled,
     billingMode,
     freeTrialEnforced,
+    freeCheckinEnabled,
+    canRenewFree,
+    freeCheckinDays,
+    freeCheckinWindowDays,
+    nextFreeCheckinAt,
     isSuspended: Boolean(query.data?.is_suspended),
     suspendedReason: query.data?.suspended_reason ?? null,
     privacyConsentAt: query.data?.privacy_consent_at ?? null,
     privacyPolicyVersion: query.data?.privacy_policy_version ?? null,
-    currentPrivacyPolicyVersion: query.data?.current_privacy_policy_version ?? "2026-12-10",
+    currentPrivacyPolicyVersion: query.data?.current_privacy_policy_version ?? "2026-12-12",
     requiresPrivacyConsent: Boolean(query.data?.requires_privacy_consent),
   };
 }

@@ -10,6 +10,12 @@
  *   hoac proxy + Edge Cache tai Worker.
  */
 import {
+  type AdsEnv,
+  getPublicAdsConfig,
+  handleAdFrameRequest,
+  handleAdsTxtRequest,
+} from "./worker-ads";
+import {
   type BffEnv,
   clearBffSessionOnUpstreamReject,
   handleBffRequest,
@@ -27,7 +33,7 @@ import { type GeoEnv, checkEdgeGeoAccess, signOriginGeoBypassToken } from "./wor
 import { type R2AssetsEnv, tryServeSignedR2Asset } from "./worker-r2";
 import { type UptimeEnv, runEdgeUptimeCheck } from "./worker-uptime";
 
-type WorkerEnv = BffEnv & BillingQueueEnv & GeoEnv & UptimeEnv & R2AssetsEnv;
+type WorkerEnv = AdsEnv & BffEnv & BillingQueueEnv & GeoEnv & UptimeEnv & R2AssetsEnv;
 
 interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
@@ -291,11 +297,29 @@ export default {
         ? await signOriginGeoBypassToken(env.MEDIA_SIGNING_SECRET.trim())
         : null;
 
+    if (url.pathname === "/ads.txt" && (request.method === "GET" || request.method === "HEAD")) {
+      const dynamicAdsTxt = handleAdsTxtRequest(request, env);
+      if (dynamicAdsTxt) {
+        return dynamicAdsTxt;
+      }
+      return env.ASSETS.fetch(request);
+    }
+
+    if (url.pathname === "/bff/ad-frame") {
+      return handleAdFrameRequest(request, url, env);
+    }
+
     const isBffRoute = url.pathname === "/bff" || url.pathname.startsWith("/bff/");
 
     if (isBffRoute) {
       const resolved = resolveOrigin(env, url);
-      return handleBffRequest(request, env, resolved.origin ?? null, originGeoBypassToken);
+      return handleBffRequest(
+        request,
+        env,
+        resolved.origin ?? null,
+        originGeoBypassToken,
+        getPublicAdsConfig(env),
+      );
     }
 
     if (

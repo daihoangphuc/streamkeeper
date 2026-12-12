@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { Topbar } from "@/components/app-shell";
+import { AdSlot } from "@/components/ads/ad-slot";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LoadError } from "@/components/load-error";
 import { type JoinedRecording, RecordingCard } from "@/components/recordings/recording-card";
@@ -576,6 +577,10 @@ function RecordingsPage() {
               scrollToTopAccessible();
             }}
           />
+        ) : null}
+
+        {!state.initialLoading && rows.length > 0 ? (
+          <AdSlot placement="recordings_bottom" hidden={isAdmin} />
         ) : null}
       </div>
     </>

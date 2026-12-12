@@ -65,6 +65,8 @@ export const enPrivacy: PrivacyLegalCopy = {
         "Google Identity Services: authenticates your Google account when you choose to sign in.",
       bulletNetwork:
         "EU & global cloud security infrastructure: primary account and application servers are hosted in France (European Union), protected and delivered through Cloudflare's global edge network with TLS and AES-256-GCM encryption.",
+      bulletAds:
+        "Sandboxed advertising & sponsor partners: to keep StreamKeeper free without paid subscriptions, selected workspace pages may display isolated, sandboxed banner ads. Ads default to cookie-free contextual delivery without access to your account session, and you can switch ad cookie preferences anytime via Account → Privacy & My Data.",
       bulletPayment:
         "Payment verification partners (when upgrading): receive only the order code and amount required to confirm upgrades.",
     },

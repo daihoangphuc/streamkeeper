@@ -1,12 +1,14 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Suspense, lazy, useContext, type ReactNode } from "react";
+import { Suspense, lazy, useContext, useState, type ReactNode } from "react";
 
 import { LangToggle, ThemeToggle } from "@/components/shell-controls";
 import { Button } from "@/components/ui/button";
+import { setAdConsent } from "@/lib/ad-consent";
 import { stripTrailingSlashes } from "@/lib/api-client";
 import { useBffSelector } from "@/lib/bff-auth";
 import { type I18nKey, type TranslationParams, useT } from "@/lib/i18n";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
+import { useAdsConfig } from "@/lib/use-ads-config";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
@@ -16,12 +18,19 @@ import { cn } from "@/lib/utils";
 const UserAccountMenu = lazy(() =>
   import("@/components/user-menu").then((m) => ({ default: m.UserAccountMenu })),
 );
+const LazyFreeRenewalDialog = lazy(() =>
+  import("@/components/free-renewal-dialog").then((m) => ({ default: m.FreeRenewalDialog })),
+);
+const LazyAdConsentBanner = lazy(() =>
+  import("@/components/ads/ad-consent-banner").then((m) => ({ default: m.AdConsentBanner })),
+);
 
 function formatPlanLabel(
   tier: string,
   options: {
     isPlanExpired: boolean;
     isTrial: boolean;
+    freeCheckinEnabled: boolean;
     trialDaysRemaining: number | null;
     tr: (key: I18nKey, params?: TranslationParams) => string;
   },
@@ -33,9 +42,13 @@ function formatPlanLabel(
     return options.tr("shell.planExpiredShort");
   }
   if (options.isTrial && options.trialDaysRemaining !== null && options.trialDaysRemaining > 0) {
-    return options.tr("shell.planTrialDays", { days: options.trialDaysRemaining });
+    return options.freeCheckinEnabled
+      ? options.tr("checkin.planBadgeDays", { days: options.trialDaysRemaining })
+      : options.tr("shell.planTrialDays", { days: options.trialDaysRemaining });
   }
-  return options.tr("shell.planTrial7d");
+  return options.freeCheckinEnabled
+    ? options.tr("checkin.planBadgeFree")
+    : options.tr("shell.planTrial7d");
 }
 
 interface PublicPageShellProps {
@@ -66,10 +79,15 @@ function PublicPageShellInner({
     canRecord,
     trialDaysRemaining,
     canExportMp4,
+    freeCheckinEnabled,
+    canRenewFree,
+    freeCheckinDays,
   } = useCurrentUser({
     enabled: effectiveAuthed,
   });
   const { billingVisible } = useBillingVisibility();
+  const adsConfig = useAdsConfig();
+  const [renewOpen, setRenewOpen] = useState(false);
 
   const roleReady = !userLoading || Boolean(bootHint?.authenticated);
   const showUserWorkspaceNav = effectiveAuthed && roleReady && !isAdmin;
@@ -183,10 +201,33 @@ function PublicPageShellInner({
                     {formatPlanLabel(planTier, {
                       isPlanExpired,
                       isTrial,
+                      freeCheckinEnabled,
                       trialDaysRemaining,
                       tr,
                     })}
                   </Link>
+                ) : freeCheckinEnabled ? (
+                  <button
+                    type="button"
+                    onClick={() => setRenewOpen(true)}
+                    title={tr("checkin.planBadgeTooltip")}
+                    className={cn(
+                      "hidden items-center rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors md:inline-flex",
+                      isPlanExpired || planTier === "expired"
+                        ? "border-destructive/40 bg-destructive/10 text-destructive hover:border-destructive/60"
+                        : canRenewFree
+                          ? "border-warn/40 bg-warn/10 text-warn hover:border-warn/60"
+                          : "border-border bg-surface-2 text-foreground hover:border-primary/40",
+                    )}
+                  >
+                    {formatPlanLabel(planTier, {
+                      isPlanExpired,
+                      isTrial,
+                      freeCheckinEnabled,
+                      trialDaysRemaining,
+                      tr,
+                    })}
+                  </button>
                 ) : (
                   <span
                     className={cn(
@@ -201,6 +242,7 @@ function PublicPageShellInner({
                     {formatPlanLabel(planTier, {
                       isPlanExpired,
                       isTrial,
+                      freeCheckinEnabled,
                       trialDaysRemaining,
                       tr,
                     })}
@@ -283,7 +325,9 @@ function PublicPageShellInner({
             >
               <span>
                 {!billingVisible
-                  ? tr("shell.expiredBannerNoBilling")
+                  ? freeCheckinEnabled
+                    ? tr("checkin.expiredBanner", { days: freeCheckinDays })
+                    : tr("shell.expiredBannerNoBilling")
                   : configuredPlanTier === "free"
                     ? tr("shell.expiredBannerFree")
                     : tr("shell.expiredBannerPaid")}
@@ -291,6 +335,15 @@ function PublicPageShellInner({
               {billingVisible ? (
                 <Button asChild size="sm" className="h-7 shrink-0 px-3 text-xs">
                   <Link to="/pricing">{tr("shell.upgradeNow")}</Link>
+                </Button>
+              ) : freeCheckinEnabled ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 shrink-0 px-3 text-xs"
+                  onClick={() => setRenewOpen(true)}
+                >
+                  {tr("checkin.renewBtn", { days: freeCheckinDays })}
                 </Button>
               ) : null}
             </div>
@@ -306,9 +359,18 @@ function PublicPageShellInner({
               <span>
                 {billingVisible
                   ? tr("shell.trialBannerBilling", { days: trialDaysRemaining })
-                  : canExportMp4
-                    ? tr("shell.trialBannerNoBillingExport", { days: trialDaysRemaining })
-                    : tr("shell.trialBannerNoBillingView", { days: trialDaysRemaining })}
+                  : freeCheckinEnabled
+                    ? canRenewFree
+                      ? tr("checkin.expiringBanner", {
+                          days: trialDaysRemaining,
+                          renewDays: freeCheckinDays,
+                        })
+                      : canExportMp4
+                        ? tr("checkin.activeBannerExport", { days: trialDaysRemaining })
+                        : tr("checkin.activeBannerView", { days: trialDaysRemaining })
+                    : canExportMp4
+                      ? tr("shell.trialBannerNoBillingExport", { days: trialDaysRemaining })
+                      : tr("shell.trialBannerNoBillingView", { days: trialDaysRemaining })}
               </span>
               {billingVisible ? (
                 <Link
@@ -317,6 +379,16 @@ function PublicPageShellInner({
                 >
                   {tr("shell.viewPricingArrow")}
                 </Link>
+              ) : freeCheckinEnabled && canRenewFree ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 shrink-0 px-3 text-xs"
+                  onClick={() => setRenewOpen(true)}
+                >
+                  {tr("checkin.renewBtn", { days: freeCheckinDays })}
+                </Button>
               ) : null}
             </div>
           </div>
@@ -407,9 +479,28 @@ function PublicPageShellInner({
               >
                 {tr("nav.termsOfService")}
               </Link>
+              {adsConfig?.enabled && adsConfig.hasCookieProviders && !isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => setAdConsent("unset")}
+                  className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
+                >
+                  {tr("ads.preferencesLink")}
+                </button>
+              ) : null}
             </div>
           </div>
         </footer>
+        {renewOpen ? (
+          <Suspense fallback={null}>
+            <LazyFreeRenewalDialog open={renewOpen} onOpenChange={setRenewOpen} />
+          </Suspense>
+        ) : null}
+        {adsConfig?.enabled && adsConfig.hasCookieProviders && !isAdmin ? (
+          <Suspense fallback={null}>
+            <LazyAdConsentBanner hidden={isAdmin} />
+          </Suspense>
+        ) : null}
       </div>
     </UserShellContext.Provider>
   );

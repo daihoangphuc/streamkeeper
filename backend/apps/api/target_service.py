@@ -304,6 +304,59 @@ async def enforce_user_target_cap(session: AsyncSession, user: User) -> int:
     return len(paused_target_ids)
 
 
+async def resume_user_paused_targets(
+    session: AsyncSession,
+    user: User,
+    max_targets: int,
+) -> int:
+    """Resume paused channels up to the user's restored plan cap after check-in renewal."""
+    active_count = int(
+        (
+            await session.execute(
+                select(func.count())
+                .select_from(UserTarget)
+                .where(UserTarget.user_id == user.id, UserTarget.status == "active")
+            )
+        ).scalar_one()
+        or 0
+    )
+    stmt = (
+        select(UserTarget)
+        .where(UserTarget.user_id == user.id, UserTarget.status == "paused")
+        .order_by(UserTarget.added_at.asc(), UserTarget.target_id.asc())
+    )
+    if max_targets > 0:
+        slots = max(0, max_targets - active_count)
+        if slots == 0:
+            return 0
+        stmt = stmt.limit(slots)
+
+    paused_rows = (await session.execute(stmt)).scalars().all()
+    if not paused_rows:
+        return 0
+
+    resumed = 0
+    for ut in paused_rows:
+        tgt = await session.get(Target, ut.target_id)
+        if tgt is None or tgt.status == "archived":
+            continue
+        ut.status = "active"
+        if tgt.status == "paused":
+            tgt.status = "active"
+            tgt.consecutive_failures = 0
+        resumed += 1
+
+    if resumed > 0:
+        await session.flush()
+        log.info(
+            "targets.resumed_after_renewal",
+            user_id=str(user.id),
+            resumed_count=resumed,
+            max_targets=max_targets,
+        )
+    return resumed
+
+
 async def purge_recordings(session: AsyncSession, target_id: UUID) -> list[str]:
     """Queue unowned/unlinked non-deleted recordings of `target_id` for async deletion."""
     still_held = exists(

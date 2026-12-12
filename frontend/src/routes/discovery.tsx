@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 import { Topbar } from "@/components/app-shell";
+import { AdSlot } from "@/components/ads/ad-slot";
 import { LiveBadge, PlatformDot } from "@/components/badges";
 import { TargetAvatar } from "@/components/target-avatar";
 import { LoadError } from "@/components/load-error";
@@ -304,6 +305,7 @@ function DiscoveryPage() {
                 />
               ))}
             </div>
+            <AdSlot placement="discovery_bottom" hidden={isAdmin} />
           </div>
         )}
       </div>

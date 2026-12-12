@@ -13,6 +13,9 @@
     // Territorial access restriction enforced at Cloudflare Edge (HTTP 451):
     // Service is hosted in France (EU) for international users outside Vietnam.
     "BLOCKED_COUNTRIES": "VN",
+    // Ad monetization stays disabled until at least one ADS_* provider var is set in Cloudflare Dashboard
+    // (supports A-ADS cookie-free units, sandboxed Adsterra banners via /bff/ad-frame, sponsor card & ADS_TXT).
+    // See docs/ADS_MONETIZATION_GUIDE.md for plug-and-play setup.
   },
   "observability": {
     "enabled": true,

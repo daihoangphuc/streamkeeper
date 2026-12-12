@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 import { Topbar } from "@/components/app-shell";
+import { AdSlot } from "@/components/ads/ad-slot";
 import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LoadError } from "@/components/load-error";
@@ -435,6 +436,9 @@ function TargetsPage() {
               </Button>
             </div>
           </div>
+        ) : null}
+        {!targetsState.initialLoading && !targetsState.error ? (
+          <AdSlot placement="targets_bottom" hidden={isAdmin} />
         ) : null}
       </div>
     </>

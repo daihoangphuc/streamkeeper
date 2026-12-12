@@ -11,10 +11,11 @@ import {
   Trash2,
   User as UserIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { Topbar } from "@/components/app-shell";
+import { AdSlot } from "@/components/ads/ad-slot";
 import { PlatformDot } from "@/components/badges";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LoadError } from "@/components/load-error";
@@ -41,8 +42,20 @@ import {
 import { recordingsRepository } from "@/lib/repositories/recordings";
 import { sessionsRepository } from "@/lib/repositories/sessions";
 import { targetsRepository } from "@/lib/repositories/targets";
+import { useAdConsent } from "@/lib/ad-consent";
+import { hasRecentExportGatePass, resolveAdRenderPlan } from "@/lib/ads-config";
+import { useAdsConfig } from "@/lib/use-ads-config";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
+
+const LazyFreeRenewalDialog = lazy(() =>
+  import("@/components/free-renewal-dialog").then((m) => ({ default: m.FreeRenewalDialog })),
+);
+const LazySupportActionGateDialog = lazy(() =>
+  import("@/components/ads/support-action-gate-dialog").then((m) => ({
+    default: m.SupportActionGateDialog,
+  })),
+);
 
 type RecordingDetailSearch = {
   inspectUser?: string;
@@ -97,8 +110,10 @@ function findCachedRecording(recordingId: string): RecordingOut | undefined {
 function RecordingDetail() {
   const tr = useT();
   const lang = useLang();
-  const { canExportMp4, isAdmin, isPlanExpired } = useCurrentUser();
+  const { canExportMp4, isAdmin, isPlanExpired, freeCheckinEnabled } = useCurrentUser();
   const { billingVisible } = useBillingVisibility();
+  const adsConfig = useAdsConfig();
+  const adConsent = useAdConsent();
   const { id } = Route.useParams();
   const routeSearch = Route.useSearch();
   const routeNavigate = Route.useNavigate();
@@ -154,7 +169,18 @@ function RecordingDetail() {
 
   const [busy, setBusy] = useState<"delete" | "export" | "download" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [renewDialogOpen, setRenewDialogOpen] = useState(false);
+  const [exportGateAction, setExportGateAction] = useState<"export" | "download" | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
+
+  const hasExportGateAd = useMemo(
+    () =>
+      !showAdminUi &&
+      !billingVisible &&
+      resolveAdRenderPlan("action_gate", adsConfig, adConsent, false).kind !== "none",
+    [showAdminUi, billingVisible, adsConfig, adConsent],
+  );
+  const exportGateSeconds = hasExportGateAd && adsConfig ? adsConfig.exportGateSeconds : 0;
   const actionErrorInfo = actionError ? describeApiError(actionError) : null;
   const [exportJob, setExportJob] = useState<ExportJobOut | null>(null);
   const downloadedJobRef = useRef<string | null>(null);
@@ -264,6 +290,10 @@ function RecordingDetail() {
 
   function showExportUpgradeToast() {
     if (!billingVisible) {
+      if (isPlanExpired && freeCheckinEnabled) {
+        setRenewDialogOpen(true);
+        return;
+      }
       toast.info(
         isPlanExpired ? tr("recording.exportTrialExpiredToast") : tr("recording.exportLockedToast"),
       );
@@ -279,12 +309,8 @@ function RecordingDetail() {
     });
   }
 
-  async function startDirectDownload() {
+  async function runDirectDownload() {
     if (!recording || busy !== null) return;
-    if (!canExportMp4) {
-      showExportUpgradeToast();
-      return;
-    }
     setBusy("download");
     setActionError(null);
     try {
@@ -305,6 +331,19 @@ function RecordingDetail() {
     }
   }
 
+  function startDirectDownload() {
+    if (!recording || busy !== null) return;
+    if (!canExportMp4) {
+      showExportUpgradeToast();
+      return;
+    }
+    if (hasExportGateAd && exportGateSeconds > 0 && !hasRecentExportGatePass()) {
+      setExportGateAction("download");
+      return;
+    }
+    void runDirectDownload();
+  }
+
   async function startServerExport(recordingId: string) {
     const created = await recordingsRepository.createExportJob(recordingId);
     const job =
@@ -315,12 +354,21 @@ function RecordingDetail() {
     if (job.state === "done") finishExport(job);
   }
 
-  async function startExport() {
+  function startExport() {
     if (!recording || busy !== null) return;
     if (!canExportMp4) {
       showExportUpgradeToast();
       return;
     }
+    if (hasExportGateAd && exportGateSeconds > 0 && !hasRecentExportGatePass()) {
+      setExportGateAction("export");
+      return;
+    }
+    void runExport();
+  }
+
+  async function runExport() {
+    if (!recording || busy !== null) return;
     setBusy("export");
     setActionError(null);
     downloadedJobRef.current = null;
@@ -788,7 +836,7 @@ function RecordingDetail() {
                 size="xs"
                 variant="outline"
                 className="touch-44"
-                onClick={() => void startDirectDownload()}
+                onClick={startDirectDownload}
                 disabled={busy !== null}
                 title={
                   !canExportMp4
@@ -991,7 +1039,40 @@ function RecordingDetail() {
             />
           ) : null}
         </div>
+
+        {!showAdminUi ? (
+          <div className="mx-auto w-full max-w-5xl">
+            <AdSlot placement="player_below" hidden={showAdminUi} />
+          </div>
+        ) : null}
       </div>
+
+      {renewDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyFreeRenewalDialog open={renewDialogOpen} onOpenChange={setRenewDialogOpen} />
+        </Suspense>
+      ) : null}
+
+      {exportGateAction ? (
+        <Suspense fallback={null}>
+          <LazySupportActionGateDialog
+            open={Boolean(exportGateAction)}
+            onOpenChange={(next) => {
+              if (!next) setExportGateAction(null);
+            }}
+            countdownSeconds={exportGateSeconds}
+            onProceed={() => {
+              const action = exportGateAction;
+              setExportGateAction(null);
+              if (action === "download") {
+                void runDirectDownload();
+              } else if (action === "export") {
+                void runExport();
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

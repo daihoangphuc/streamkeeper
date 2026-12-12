@@ -66,6 +66,8 @@ const trPrivacy: PrivacyLegalCopy = {
         "Google Identity Services: Oturum açmayı seçtiğinizde Google hesabınızı doğrular.",
       bulletNetwork:
         "AB ve küresel bulut güvenliği altyapısı: Birincil hesap ve uygulama sunucuları Fransa'da (Avrupa Birliği) barındırılır; TLS ve AES-256-GCM şifrelemesiyle Cloudflare'in küresel uç ağı üzerinden korunur ve iletilir.",
+      bulletAds:
+        "Korumalı alanlı reklam ve sponsor iş ortakları: StreamKeeper'ı ücretli abonelik olmadan ücretsiz tutmak için seçili çalışma alanı sayfalarında izole edilmiş banner reklamlar gösterilebilir. Reklamlar varsayılan olarak hesap oturumunuza erişmeden çerezsiz bağlamsal olarak sunulur ve reklam çerezi tercihlerinizi Hesap → Gizlilik ve Verilerim bölümünden istediğiniz zaman değiştirebilirsiniz.",
       bulletPayment:
         "Ödeme doğrulama iş ortakları (yükseltme sırasında): Yalnızca yükseltmeyi onaylamak için gereken sipariş kodunu ve tutarı alır.",
     },

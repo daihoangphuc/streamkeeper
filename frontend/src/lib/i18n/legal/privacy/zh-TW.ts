@@ -60,6 +60,8 @@ const zhTWPrivacy: PrivacyLegalCopy = {
       bulletGoogle: "Google Identity Services：在您選擇登入時驗證您的 Google 帳號身分。",
       bulletNetwork:
         "歐盟與全球雲端安全基礎架構：主要帳號與應用程式伺服器託管於法國（歐盟），並透過 Cloudflare 的全球邊緣網路以 TLS 與 AES-256-GCM 加密進行保護及傳遞。",
+      bulletAds:
+        "沙盒隔離廣告與贊助合作夥伴：為在無付費訂閱的情況下維持 StreamKeeper 免費，部分工作區頁面可能顯示獨立沙盒隔離的橫幅廣告。廣告預設採用無 Cookie 內容投放且無法存取您的帳號工作階段，您可隨時於「帳號 → 隱私與我的資料」變更廣告 Cookie 偏好。",
       bulletPayment: "付款核驗合作夥伴（升級方案時）：僅接收確認升級所需的訂單編號與交易金額。",
     },
     retention: {

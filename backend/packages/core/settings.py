@@ -54,11 +54,15 @@ class Settings(BaseSettings):
     billing_beta_emails: str = ""
     free_trial_enforced: bool = True
     free_max_targets: int = 2
+    # Self-serve ad-supported 7-day active check-in renewal when billing is hidden.
+    free_checkin_enabled: bool = True
+    free_checkin_days: int = 7
+    free_checkin_window_days: int = 3
     # Blank/"auto" = True when billing is hidden for the user, False when billing is enabled.
     # Explicit "true"/"false" overrides the automatic policy in any billing_mode.
     free_can_export_mp4: str = ""
     # Privacy & data minimization (international / GDPR-aligned defaults)
-    privacy_policy_version: str = "2026-12-11"
+    privacy_policy_version: str = "2026-12-12"
     # Auto-purge inactive expired non-admin Free Trial accounts (0 paid orders) after N days past expiry (<= 0 disables).
     expired_trial_purge_days: int = 30
     # Comma-separated ISO 3166-1 alpha-2 country codes blocked at API origin (defense-in-depth behind Cloudflare Edge).
@@ -518,9 +522,13 @@ class Settings(BaseSettings):
         self.billing_mode = b_mode
         if self.free_max_targets < 0:
             raise ValueError("FREE_MAX_TARGETS must be >= 0")
+        if not 1 <= self.free_checkin_days <= 30:
+            raise ValueError("FREE_CHECKIN_DAYS must be between 1 and 30")
+        if not 0 <= self.free_checkin_window_days <= self.free_checkin_days:
+            raise ValueError("FREE_CHECKIN_WINDOW_DAYS must be between 0 and FREE_CHECKIN_DAYS")
         if self.expired_trial_purge_days < 0:
             raise ValueError("EXPIRED_TRIAL_PURGE_DAYS must be >= 0")
-        self.privacy_policy_version = (self.privacy_policy_version or "2026-12-10").strip() or "2026-12-10"
+        self.privacy_policy_version = (self.privacy_policy_version or "2026-12-12").strip() or "2026-12-12"
         raw_free_mp4 = (
             ""
             if self.free_can_export_mp4 is None

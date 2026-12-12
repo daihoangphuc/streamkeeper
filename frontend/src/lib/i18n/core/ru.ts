@@ -483,6 +483,63 @@ const ruCore: CoreDict = {
   "apiError.msgNetwork": "Не удалось связаться с сервером. Проверьте подключение к интернету.",
   "apiError.msgParse": "Получен неожиданный формат ответа от сервера.",
   "apiError.hint401": "Ваша сессия истекла или не авторизована. Войдите снова.",
+
+  // Free Active Check-in Renewal
+  "checkin.planBadgeDays": "Бесплатно · {days}д",
+  "checkin.planBadgeFree": "Бесплатно · 7д",
+  "checkin.planBadgeTooltip": "Управление бесплатным продлением на 7 дней",
+  "checkin.menuDaysLeft": "Бесплатно · осталось {days}д",
+  "checkin.menuRenew": "Продлить бесплатно (+{days}д)",
+  "checkin.renewBtn": "Продлить бесплатно (+{days}д)",
+  "checkin.renewNowShort": "Продлить бесплатно",
+  "checkin.expiredBanner":
+    "Бесплатный 7-дневный доступ приостановлен — продлите бесплатно (+{days} дн.) в один клик, чтобы возобновить автозапись и экспорт MP4.",
+  "checkin.expiringBanner":
+    "До конца бесплатного доступа {days}д — подтвердите активность, чтобы бесплатно продлить ещё на {renewDays} дн. (без карты).",
+  "checkin.activeBannerExport":
+    "Бесплатный доступ с рекламой (осталось {days}д) — до 2 каналов и экспорт MP4. Продление доступно в последние 3 дня.",
+  "checkin.activeBannerView":
+    "Бесплатный доступ с рекламой (осталось {days}д) — до 2 каналов и онлайн-просмотр. Продление доступно в последние 3 дня.",
+  "checkin.expiredDialogNote":
+    "Бесплатный доступ приостановлен. Продлите бесплатно (+{days}д), чтобы снова добавлять каналы.",
+  "checkin.dialogTitle": "Продлить бесплатный доступ (+{days} дн.)",
+  "checkin.dialogDescExpired":
+    "Подтвердите активность, чтобы бесплатно возобновить автозапись и экспорт MP4 ещё на {days} дн.",
+  "checkin.dialogDescActive":
+    "Продлите бесплатный доступ с поддержкой рекламы на {days} новых дней с сегодняшнего дня — банковская карта не нужна.",
+  "checkin.bulletFreeForever": "100% бесплатно за счёт рекламы — без подписок и платёжных данных.",
+  "checkin.bulletAutoResume":
+    "Каналы, приостановленные при истечении срока, автоматически возобновятся после продления.",
+  "checkin.notEligibleYetDate":
+    "У вас осталось ещё {days}д бесплатного доступа. Бесплатное продление откроется {date}.",
+  "checkin.notEligibleYet":
+    "Бесплатный доступ ещё активен. Продление открывается за {window} дн. до окончания срока.",
+  "checkin.renewingBtn": "Продление…",
+  "checkin.countdownBtn": "Разблокировка через {seconds}с…",
+  "checkin.confirmBtn": "Активировать +{days} дн. бесплатно",
+  "checkin.renewedToast": "Бесплатный доступ продлён на {days} дн.",
+  "checkin.renewedResumedDesc": "Автоматически возобновлено каналов: {count}.",
+
+  // Advertising & Consent Preferences
+  "ads.sponsoredLabel": "Реклама",
+  "ads.keepsServiceFree": "Помогает сохранять StreamKeeper на 100% бесплатным",
+  "ads.frameTitle": "Рекламное объявление",
+  "ads.consentTitle": "Настройки рекламы:",
+  "ads.consentDesc":
+    "StreamKeeper остаётся на 100% бесплатным благодаря ненавязчивой рекламе. Выберите контекстную рекламу без cookie или разрешите стандартные рекламные cookie.",
+  "ads.consentContextualBtn": "Только без cookie",
+  "ads.consentAcceptBtn": "Принять рекламные cookie",
+  "ads.preferencesLink": "Настройки рекламы",
+  "ads.preferencesTitle": "Настройки рекламы",
+  "ads.preferencesDesc":
+    "Ненавязчивая реклама позволяет использовать StreamKeeper бесплатно без подписок. Вы можете в любой момент переключиться между контекстной рекламой без cookie и стандартными рекламными cookie.",
+  "ads.preferencesCookieFreeOnly":
+    "Сейчас показывается только контекстная реклама без cookie (без отслеживающих cookie).",
+  "ads.exportGateTitle": "Подготовка бесплатной загрузки MP4",
+  "ads.exportGateDesc":
+    "Короткая спонсорская пауза позволяет сохранять экспорт MP4 на 100% бесплатным без подписки.",
+  "ads.exportGateWaitBtn": "Готово через {seconds}с…",
+  "ads.exportGateContinueBtn": "Перейти к экспорту MP4",
 };
 
 export default ruCore;

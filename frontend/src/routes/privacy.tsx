@@ -94,6 +94,7 @@ function PrivacyPolicy() {
         bullets: [
           s.thirdParties.bulletGoogle,
           s.thirdParties.bulletNetwork,
+          s.thirdParties.bulletAds,
           ...(billingVisible ? [s.thirdParties.bulletPayment] : []),
         ],
       },

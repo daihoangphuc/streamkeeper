@@ -483,6 +483,64 @@ const trCore: CoreDict = {
   "apiError.msgNetwork": "Sunucuya ulaşılamıyor. Lütfen internet bağlantınızı kontrol edin.",
   "apiError.msgParse": "Sunucudan beklenmeyen bir yanıt biçimi alındı.",
   "apiError.hint401": "Oturumunuzun süresi doldu veya yetkiniz yok. Lütfen tekrar giriş yapın.",
+
+  // Free Active Check-in Renewal
+  "checkin.planBadgeDays": "Ücretsiz · {days}g",
+  "checkin.planBadgeFree": "Ücretsiz · 7g",
+  "checkin.planBadgeTooltip": "Ücretsiz 7 günlük yenilemeyi yönet",
+  "checkin.menuDaysLeft": "Ücretsiz · {days}g kaldı",
+  "checkin.menuRenew": "Ücretsiz Yenile (+{days}g)",
+  "checkin.renewBtn": "Ücretsiz Yenile (+{days}g)",
+  "checkin.renewNowShort": "Ücretsiz yenile",
+  "checkin.expiredBanner":
+    "7 günlük ücretsiz erişiminiz duraklatıldı — otomatik kayıt ve MP4 indirmeye devam etmek için tek tıkla ücretsiz yenileyin (+{days} gün).",
+  "checkin.expiringBanner":
+    "Ücretsiz erişimin bitmesine {days}g kaldı — kart gerekmeden {renewDays} gün daha ücretsiz uzatın.",
+  "checkin.activeBannerExport":
+    "Reklam destekli ücretsiz erişim ({days}g kaldı) — MP4 dışa aktarma dahil 2 kanala kadar izleyin. Son 3 günde istediğiniz zaman yenileyin.",
+  "checkin.activeBannerView":
+    "Reklam destekli ücretsiz erişim ({days}g kaldı) — çevrimiçi oynatma ile 2 kanala kadar izleyin. Son 3 günde istediğiniz zaman yenileyin.",
+  "checkin.expiredDialogNote":
+    "Ücretsiz erişiminiz duraklatıldı. Tekrar kanal eklemek için ücretsiz yenileyin (+{days}g).",
+  "checkin.dialogTitle": "Ücretsiz Erişimi Yenile (+{days} gün)",
+  "checkin.dialogDescExpired":
+    "Otomatik kayıt ve MP4 dışa aktarmayı {days} gün daha tamamen ücretsiz etkinleştirmek için onaylayın.",
+  "checkin.dialogDescActive":
+    "Reklam destekli ücretsiz erişiminizi bugünden itibaren {days} gün uzatın — kredi kartı gerekmez.",
+  "checkin.bulletFreeForever":
+    "100% ücretsiz ve reklam destekli — abonelik veya ödeme bilgisi gerekmez.",
+  "checkin.bulletAutoResume":
+    "Süre dolduğunda duraklatılan kanallar yenileme sonrası otomatik olarak devam eder.",
+  "checkin.notEligibleYetDate":
+    "Ücretsiz erişiminizde hâlâ {days}g kaldı. Ücretsiz yenileme {date} tarihinde açılır.",
+  "checkin.notEligibleYet":
+    "Ücretsiz erişiminiz hâlâ etkin. Yenileme, süre dolmadan son {window} gün içinde açılır.",
+  "checkin.renewingBtn": "Yenileniyor…",
+  "checkin.countdownBtn": "{seconds}s sonra açılıyor…",
+  "checkin.confirmBtn": "+{days} günü ücretsiz etkinleştir",
+  "checkin.renewedToast": "Ücretsiz erişim {days} gün uzatıldı",
+  "checkin.renewedResumedDesc": "Duraklatılan {count} kanal otomatik olarak yeniden başlatıldı.",
+
+  // Advertising & Consent Preferences
+  "ads.sponsoredLabel": "Sponsorlu",
+  "ads.keepsServiceFree": "StreamKeeper'ı 100% ücretsiz tutmaya yardımcı olur",
+  "ads.frameTitle": "Reklam",
+  "ads.consentTitle": "Reklam tercihleri:",
+  "ads.consentDesc":
+    "StreamKeeper rahatsız etmeyen reklamlarla 100% ücretsiz kalır. Çerezsiz bağlamsal reklamları seçebilir veya standart reklam çerezlerine izin verebilirsiniz.",
+  "ads.consentContextualBtn": "Yalnızca çerezsiz reklamlar",
+  "ads.consentAcceptBtn": "Reklam çerezlerini kabul et",
+  "ads.preferencesLink": "Reklam tercihleri",
+  "ads.preferencesTitle": "Reklam tercihleri",
+  "ads.preferencesDesc":
+    "Rahatsız etmeyen reklamlar StreamKeeper'ı ücretli abonelik olmadan ücretsiz tutar. İstediğiniz zaman çerezsiz veya standart reklamlar arasında geçiş yapabilirsiniz.",
+  "ads.preferencesCookieFreeOnly":
+    "Şu anda yalnızca çerezsiz bağlamsal reklamlar sunuluyor (sıfır reklam takip çerezi).",
+  "ads.exportGateTitle": "Ücretsiz MP4 indirmeniz hazırlanıyor",
+  "ads.exportGateDesc":
+    "Kısa bir sponsor beklemesi MP4 dışa aktarmayı abonelik olmadan 100% ücretsiz tutar.",
+  "ads.exportGateWaitBtn": "{seconds}s içinde hazır…",
+  "ads.exportGateContinueBtn": "MP4 dışa aktarmaya devam et",
 };
 
 export default trCore;

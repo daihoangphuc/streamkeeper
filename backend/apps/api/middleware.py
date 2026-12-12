@@ -340,6 +340,7 @@ class RateLimitMiddleware:
         if method == "POST" and (
             path == "/api/v1/billing/orders"
             or path == "/api/v1/billing/portal"
+            or path == "/api/v1/users/me/renew-free"
             or (path.startswith("/api/v1/billing/orders/") and path.endswith("/cancel"))
         ):
             bw = int(getattr(settings, "rate_limit_billing_write_per_minute", 10) or 10)

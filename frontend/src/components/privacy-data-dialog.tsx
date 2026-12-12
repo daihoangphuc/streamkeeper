@@ -14,12 +14,14 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { describeApiError } from "@/lib/api-error";
+import { setAdConsent, useAdConsent } from "@/lib/ad-consent";
 import { setApiKeyCredential } from "@/lib/auth-token";
 import { logoutBff, markBffLoggingOut, useBffSession } from "@/lib/bff-auth";
 import { fmtDate } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { purgeGlobalQueryCache, qk } from "@/lib/queries";
 import { usersRepository } from "@/lib/repositories/users";
+import { useAdsConfig } from "@/lib/use-ads-config";
 import { useCurrentUser } from "@/lib/use-current-user";
 
 export function PrivacyDataDialog({
@@ -32,7 +34,9 @@ export function PrivacyDataDialog({
   const tr = useT();
   const queryClient = useQueryClient();
   const bff = useBffSession();
-  const { name, isEnvAdmin, privacyConsentAt, privacyPolicyVersion } = useCurrentUser({
+  const adsConfig = useAdsConfig();
+  const adConsent = useAdConsent();
+  const { name, isAdmin, isEnvAdmin, privacyConsentAt, privacyPolicyVersion } = useCurrentUser({
     enabled: open,
   });
 
@@ -146,7 +150,7 @@ export function PrivacyDataDialog({
               {privacyConsentAt
                 ? tr("privacyDialog.consentRecorded", {
                     date: fmtDate(privacyConsentAt),
-                    version: privacyPolicyVersion ?? "2026-12-10",
+                    version: privacyPolicyVersion ?? "2026-12-12",
                   })
                 : tr("privacyDialog.consentPending")}
             </span>
@@ -185,6 +189,44 @@ export function PrivacyDataDialog({
             </Button>
           </div>
         </form>
+
+        {/* Ad Preferences (GDPR / Cookie-free toggle) */}
+        {adsConfig?.enabled && !isAdmin ? (
+          <div className="space-y-2 rounded-lg border border-border p-3.5">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold text-foreground">
+                {tr("ads.preferencesTitle")}
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {tr("ads.preferencesDesc")}
+              </p>
+            </div>
+            {adsConfig.hasCookieProviders ? (
+              <div className="flex flex-wrap gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={adConsent === "all" ? "outline" : "default"}
+                  onClick={() => setAdConsent("contextual")}
+                >
+                  {tr("ads.consentContextualBtn")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={adConsent === "all" ? "default" : "outline"}
+                  onClick={() => setAdConsent("all")}
+                >
+                  {tr("ads.consentAcceptBtn")}
+                </Button>
+              </div>
+            ) : (
+              <p className="text-[11px] font-medium text-primary">
+                {tr("ads.preferencesCookieFreeOnly")}
+              </p>
+            )}
+          </div>
+        ) : null}
 
         {/* Right to Access / Data Portability */}
         <div className="flex flex-col justify-between gap-3 rounded-lg border border-border p-3.5 sm:flex-row sm:items-center">

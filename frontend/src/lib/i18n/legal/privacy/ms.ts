@@ -67,6 +67,8 @@ const msPrivacy: PrivacyLegalCopy = {
         "Google Identity Services: mengesahkan akaun Google anda apabila anda memilih untuk log masuk.",
       bulletNetwork:
         "Infrastruktur keselamatan awan EU & global: pelayan utama akaun dan aplikasi dihoskan di Perancis (Kesatuan Eropah), dilindungi dan dihantar melalui rangkaian pinggir global Cloudflare dengan penyulitan TLS dan AES-256-GCM.",
+      bulletAds:
+        "Rakan pengiklanan & tajaan terpencil (sandbox): untuk mengekalkan StreamKeeper percuma tanpa langganan berbayar, halaman ruang kerja terpilih mungkin memaparkan sepanduk iklan terpencil. Iklan menggunakan penghantaran kontekstual tanpa kuki secara lalai tanpa akses kepada sesi akaun anda, dan anda boleh menukar keutamaan kuki iklan bila-bila masa melalui Akaun → Privasi & Data Saya.",
       bulletPayment:
         "Rakan pengesahan pembayaran (semasa menaik taraf): hanya menerima kod pesanan dan amaun yang diperlukan untuk mengesahkan naik taraf.",
     },

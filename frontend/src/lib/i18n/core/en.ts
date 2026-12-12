@@ -583,6 +583,63 @@ export const enCore = {
   "apiError.msgNetwork": "Unable to reach the server. Please check your internet connection.",
   "apiError.msgParse": "Received an unexpected response format from the server.",
   "apiError.hint401": "Your session has expired or is unauthorized. Please sign in again.",
+
+  // Free Active Check-in Renewal (all 11 languages)
+  "checkin.planBadgeDays": "Free · {days}d",
+  "checkin.planBadgeFree": "Free · 7d",
+  "checkin.planBadgeTooltip": "Manage your free 7-day check-in renewal",
+  "checkin.menuDaysLeft": "Free · {days}d left",
+  "checkin.menuRenew": "Renew Free (+{days}d)",
+  "checkin.renewBtn": "Renew Free (+{days}d)",
+  "checkin.renewNowShort": "Renew free",
+  "checkin.expiredBanner":
+    "Your 7-day free access paused — renew for free (+{days} days) in one click to resume automatic channel recording and MP4 downloads.",
+  "checkin.expiringBanner":
+    "Free access ends in {days}d — check in now to extend another {renewDays} days for free (no card required).",
+  "checkin.activeBannerExport":
+    "Free ad-supported access ({days}d left) — monitor up to 2 channels with MP4 export included. Renew anytime in the last 3 days.",
+  "checkin.activeBannerView":
+    "Free ad-supported access ({days}d left) — monitor up to 2 channels with online playback. Renew anytime in the last 3 days.",
+  "checkin.expiredDialogNote":
+    "Your free access is paused. Renew for free (+{days}d) to add channels again.",
+  "checkin.dialogTitle": "Renew Free Access (+{days} days)",
+  "checkin.dialogDescExpired":
+    "Check in to reactivate automatic recording and MP4 export for another {days} days — completely free.",
+  "checkin.dialogDescActive":
+    "Extend your free ad-supported access to {days} fresh days from today — no credit card required.",
+  "checkin.bulletFreeForever":
+    "100% free & ad-supported — no subscription or payment details required.",
+  "checkin.bulletAutoResume": "Any channels paused on expiry automatically resume after renewal.",
+  "checkin.notEligibleYetDate":
+    "Your free access still has {days}d left. Free renewal unlocks on {date}.",
+  "checkin.notEligibleYet":
+    "Your free access is still active. Free renewal opens within the last {window} days before expiry.",
+  "checkin.renewingBtn": "Renewing…",
+  "checkin.countdownBtn": "Unlocking in {seconds}s…",
+  "checkin.confirmBtn": "Activate +{days} days free",
+  "checkin.renewedToast": "Free access renewed for {days} days",
+  "checkin.renewedResumedDesc": "{count} paused channel(s) automatically resumed.",
+
+  // Advertising & Consent Preferences (all 11 languages)
+  "ads.sponsoredLabel": "Sponsored",
+  "ads.keepsServiceFree": "Helps keep StreamKeeper 100% free",
+  "ads.frameTitle": "Advertisement",
+  "ads.consentTitle": "Ad preferences:",
+  "ads.consentDesc":
+    "StreamKeeper stays 100% free through non-intrusive ads. Choose cookie-free contextual ads or allow standard ad cookies.",
+  "ads.consentContextualBtn": "Cookie-free ads only",
+  "ads.consentAcceptBtn": "Accept ad cookies",
+  "ads.preferencesLink": "Ad preferences",
+  "ads.preferencesTitle": "Advertising preferences",
+  "ads.preferencesDesc":
+    "Non-intrusive ads keep StreamKeeper free without paid subscriptions. Switch between cookie-free contextual ads and standard ad cookies anytime.",
+  "ads.preferencesCookieFreeOnly":
+    "Currently serving cookie-free contextual ads only (zero ad tracking cookies).",
+  "ads.exportGateTitle": "Preparing your free MP4 download",
+  "ads.exportGateDesc":
+    "A short sponsor pause keeps MP4 exports 100% free with no subscription required.",
+  "ads.exportGateWaitBtn": "Ready in {seconds}s…",
+  "ads.exportGateContinueBtn": "Continue to MP4 export",
 } as const;
 
 export type I18nKey = keyof typeof enCore;

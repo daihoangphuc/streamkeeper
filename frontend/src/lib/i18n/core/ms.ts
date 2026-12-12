@@ -484,6 +484,64 @@ const msCore: CoreDict = {
   "apiError.msgNetwork": "Tidak dapat mencapai pelayan. Sila semak sambungan internet anda.",
   "apiError.msgParse": "Menerima format respons yang tidak dijangka daripada pelayan.",
   "apiError.hint401": "Sesi anda telah tamat atau tidak dibenarkan. Sila log masuk semula.",
+
+  // Free Active Check-in Renewal
+  "checkin.planBadgeDays": "Percuma · {days}h",
+  "checkin.planBadgeFree": "Percuma · 7h",
+  "checkin.planBadgeTooltip": "Urus pembaharuan daftar masuk percuma 7 hari",
+  "checkin.menuDaysLeft": "Percuma · {days}h lagi",
+  "checkin.menuRenew": "Perbaharui Percuma (+{days}h)",
+  "checkin.renewBtn": "Perbaharui Percuma (+{days}h)",
+  "checkin.renewNowShort": "Perbaharui percuma",
+  "checkin.expiredBanner":
+    "Akses percuma 7 hari anda dijeda — perbaharui secara percuma (+{days} hari) dengan satu klik untuk menyambung rakaman automatik dan muat turun MP4.",
+  "checkin.expiringBanner":
+    "Akses percuma tamat dalam {days}h — daftar masuk sekarang untuk melanjutkan {renewDays} hari lagi secara percuma (tanpa kad).",
+  "checkin.activeBannerExport":
+    "Akses percuma disokong iklan ({days}h lagi) — pantau hingga 2 saluran dengan eksport MP4. Perbaharui bila-bila masa dalam 3 hari terakhir.",
+  "checkin.activeBannerView":
+    "Akses percuma disokong iklan ({days}h lagi) — pantau hingga 2 saluran dengan main balik dalam talian. Perbaharui bila-bila masa dalam 3 hari terakhir.",
+  "checkin.expiredDialogNote":
+    "Akses percuma anda dijeda. Perbaharui secara percuma (+{days}h) untuk menambah saluran semula.",
+  "checkin.dialogTitle": "Perbaharui Akses Percuma (+{days} hari)",
+  "checkin.dialogDescExpired":
+    "Daftar masuk untuk mengaktifkan semula rakaman automatik dan eksport MP4 selama {days} hari lagi — percuma sepenuhnya.",
+  "checkin.dialogDescActive":
+    "Lanjutkan akses percuma disokong iklan anda kepada {days} hari baharu mulai hari ini — tanpa kad kredit.",
+  "checkin.bulletFreeForever":
+    "100% percuma & disokong iklan — tiada langganan atau maklumat pembayaran diperlukan.",
+  "checkin.bulletAutoResume":
+    "Sebarang saluran yang dijeda apabila tamat tempoh akan disambung semula secara automatik selepas pembaharuan.",
+  "checkin.notEligibleYetDate":
+    "Akses percuma anda masih berbaki {days}h. Pembaharuan percuma dibuka pada {date}.",
+  "checkin.notEligibleYet":
+    "Akses percuma anda masih aktif. Pembaharuan percuma dibuka dalam {window} hari terakhir sebelum tamat tempoh.",
+  "checkin.renewingBtn": "Memperbaharui…",
+  "checkin.countdownBtn": "Dibuka dalam {seconds}s…",
+  "checkin.confirmBtn": "Aktifkan +{days} hari percuma",
+  "checkin.renewedToast": "Akses percuma diperbaharui selama {days} hari",
+  "checkin.renewedResumedDesc": "{count} saluran dijeda disambung semula secara automatik.",
+
+  // Advertising & Consent Preferences
+  "ads.sponsoredLabel": "Ditaja",
+  "ads.keepsServiceFree": "Membantu mengekalkan StreamKeeper 100% percuma",
+  "ads.frameTitle": "Iklan",
+  "ads.consentTitle": "Keutamaan iklan:",
+  "ads.consentDesc":
+    "StreamKeeper kekal 100% percuma melalui iklan tidak mengganggu. Pilih iklan kontekstual tanpa kuki atau benarkan kuki iklan standard.",
+  "ads.consentContextualBtn": "Iklan tanpa kuki sahaja",
+  "ads.consentAcceptBtn": "Terima kuki iklan",
+  "ads.preferencesLink": "Keutamaan iklan",
+  "ads.preferencesTitle": "Keutamaan pengiklanan",
+  "ads.preferencesDesc":
+    "Iklan ringan mengekalkan StreamKeeper percuma tanpa langganan berbayar. Tukar antara iklan kontekstual tanpa kuki dan kuki iklan standard pada bila-bila masa.",
+  "ads.preferencesCookieFreeOnly":
+    "Kini memaparkan iklan kontekstual tanpa kuki sahaja (sifar kuki penjejakan iklan).",
+  "ads.exportGateTitle": "Menyediakan muat turun MP4 percuma anda",
+  "ads.exportGateDesc":
+    "Hentian tajaan ringkas memastikan eksport MP4 kekal 100% percuma tanpa langganan.",
+  "ads.exportGateWaitBtn": "Sedia dalam {seconds}s…",
+  "ads.exportGateContinueBtn": "Teruskan eksport MP4",
 };
 
 export default msCore;

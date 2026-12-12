@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { parsePublicAdsConfig, type PublicAdsConfig } from "@/lib/ads-config";
 import { registerCachePurger } from "@/lib/query-client";
 import { clearUiBootHint, readUiBootHint, writeUiBootHint } from "@/lib/ui-boot-hint";
 
@@ -16,6 +17,7 @@ export type BffSessionState = {
   billingMode?: BillingMode;
   turnstileSiteKey?: string;
   webAnalyticsToken?: string;
+  ads?: PublicAdsConfig;
   mode?: "api_key" | "google";
   email?: string;
 };
@@ -168,6 +170,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         typeof data?.webAnalyticsToken === "string" && data.webAnalyticsToken.trim()
           ? data.webAnalyticsToken.trim()
           : undefined;
+      const ads = parsePublicAdsConfig(data?.ads);
       if (!res.ok || !data || data.enabled !== true) {
         setState({
           checked: true,
@@ -176,6 +179,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
           googleEnabled: false,
           ...(billingMode ? { billingMode } : {}),
           ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
+          ...(ads ? { ads } : {}),
         });
         return state;
       }
@@ -247,6 +251,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         ...(billingMode ? { billingMode } : {}),
         ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
         ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
+        ...(ads ? { ads } : {}),
         ...(authenticated ? { mode, email } : {}),
       });
       return state;

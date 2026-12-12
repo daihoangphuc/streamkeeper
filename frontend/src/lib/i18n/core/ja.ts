@@ -480,6 +480,62 @@ const jaCore: CoreDict = {
   "apiError.msgParse": "サーバーから予期しない形式の応答を受信しました。",
   "apiError.hint401":
     "セッションの有効期限が切れたか、権限がありません。再度ログインしてください。",
+
+  // Free Active Check-in Renewal
+  "checkin.planBadgeDays": "無料 · 残り{days}日",
+  "checkin.planBadgeFree": "無料 · 7日",
+  "checkin.planBadgeTooltip": "無料の7日間チェックイン更新を管理",
+  "checkin.menuDaysLeft": "無料 · 残り{days}日",
+  "checkin.menuRenew": "無料更新 (+{days}日)",
+  "checkin.renewBtn": "無料更新 (+{days}日)",
+  "checkin.renewNowShort": "無料で更新",
+  "checkin.expiredBanner":
+    "7日間の無料アクセスが一時停止されました — ワンクリックで無料更新（+{days}日）すると自動録画とMP4書き出しを再開できます。",
+  "checkin.expiringBanner":
+    "無料アクセスは残り{days}日です — 今すぐチェックインして無料で{renewDays}日間延長できます（カード不要）。",
+  "checkin.activeBannerExport":
+    "広告支援の無料アクセス（残り{days}日）— 最大2チャンネルを監視しMP4書き出しも可能。残り3日以内ならいつでも無料更新できます。",
+  "checkin.activeBannerView":
+    "広告支援の無料アクセス（残り{days}日）— 最大2チャンネルを監視しオンライン再生が可能。残り3日以内ならいつでも無料更新できます。",
+  "checkin.expiredDialogNote":
+    "無料アクセスが一時停止中です。無料更新（+{days}日）するとチャンネルを追加できます。",
+  "checkin.dialogTitle": "無料アクセスを更新 (+{days}日)",
+  "checkin.dialogDescExpired":
+    "チェックインして自動録画とMP4書き出しを無料で{days}日間再有効化します。",
+  "checkin.dialogDescActive":
+    "本日から{days}日間、広告支援の無料アクセスを延長します（クレジットカード不要）。",
+  "checkin.bulletFreeForever": "100%無料・広告支援 — 有料サブスクリプションや決済情報は不要です。",
+  "checkin.bulletAutoResume": "期限切れで一時停止したチャンネルは更新後に自動で再開されます。",
+  "checkin.notEligibleYetDate":
+    "無料アクセスは残り{days}日あります。次回更新は{date}から可能です。",
+  "checkin.notEligibleYet":
+    "無料アクセスは有効です。期限の{window}日前から無料更新できるようになります。",
+  "checkin.renewingBtn": "更新中…",
+  "checkin.countdownBtn": "あと{seconds}秒で解除…",
+  "checkin.confirmBtn": "無料で+{days}日間有効化",
+  "checkin.renewedToast": "無料アクセスを{days}日間更新しました",
+  "checkin.renewedResumedDesc": "一時停止中の{count}件のチャンネルを自動再開しました。",
+
+  // Advertising & Consent Preferences
+  "ads.sponsoredLabel": "スポンサー",
+  "ads.keepsServiceFree": "StreamKeeperを100%無料で維持します",
+  "ads.frameTitle": "広告",
+  "ads.consentTitle": "広告設定：",
+  "ads.consentDesc":
+    "StreamKeeperは控えめな広告で100%無料を維持しています。Cookieなしのコンテキスト広告または標準広告Cookieを選択できます。",
+  "ads.consentContextualBtn": "Cookieなし広告のみ",
+  "ads.consentAcceptBtn": "広告Cookieを許可",
+  "ads.preferencesLink": "広告設定",
+  "ads.preferencesTitle": "広告の表示設定",
+  "ads.preferencesDesc":
+    "控えめな広告により有料プランなしで無料提供を続けています。Cookieなし広告と標準広告Cookieはいつでも切り替えられます。",
+  "ads.preferencesCookieFreeOnly":
+    "現在、Cookieなしのコンテキスト広告のみを表示しています（広告追跡Cookieなし）。",
+  "ads.exportGateTitle": "無料のMP4ダウンロードを準備中",
+  "ads.exportGateDesc":
+    "短いスポンサー待機により、MP4書き出しをサブスクリプション不要で100%無料に保っています。",
+  "ads.exportGateWaitBtn": "あと{seconds}秒…",
+  "ads.exportGateContinueBtn": "MP4書き出しを続行",
 };
 
 export default jaCore;

@@ -67,6 +67,8 @@ const esPrivacy: PrivacyLegalCopy = {
         "Google Identity Services: autentica tu cuenta de Google cuando decides iniciar sesión.",
       bulletNetwork:
         "Infraestructura de seguridad en la nube de la UE y global: los servidores principales de cuentas y aplicaciones están alojados en Francia (Unión Europea), protegidos y entregados a través de la red perimetral global de Cloudflare con cifrado TLS y AES-256-GCM.",
+      bulletAds:
+        "Socios de publicidad y patrocinio en entorno aislado: para mantener StreamKeeper gratuito sin suscripciones de pago, algunas páginas del espacio de trabajo pueden mostrar anuncios en banners aislados (sandbox). De forma predeterminada los anuncios se entregan en modo contextual sin cookies y sin acceso a tu sesión, y puedes cambiar tus preferencias en cualquier momento desde Cuenta → Privacidad y Mis Datos.",
       bulletPayment:
         "Socios de verificación de pagos (al mejorar de plan): reciben únicamente el código de pedido y el importe necesarios para confirmar la mejora.",
     },

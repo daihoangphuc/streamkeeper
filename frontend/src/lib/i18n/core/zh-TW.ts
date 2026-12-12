@@ -459,6 +459,55 @@ const zhTWCore: CoreDict = {
   "apiError.msgNetwork": "無法連線至伺服器，請檢查您的網路連線。",
   "apiError.msgParse": "從伺服器收到非預期的回應格式。",
   "apiError.hint401": "您的工作階段已逾期或未獲授權，請重新登入。",
+
+  // Free Active Check-in Renewal
+  "checkin.planBadgeDays": "免費 · {days}天",
+  "checkin.planBadgeFree": "免費 · 7天",
+  "checkin.planBadgeTooltip": "管理免費 7 天簽到續期",
+  "checkin.menuDaysLeft": "免費 · 剩餘 {days}天",
+  "checkin.menuRenew": "免費續期 (+{days}天)",
+  "checkin.renewBtn": "免費續期 (+{days}天)",
+  "checkin.renewNowShort": "免費續期",
+  "checkin.expiredBanner":
+    "您的 7 天免費使用期已暫停 — 一鍵免費續期 (+{days} 天) 即可立即恢復自動錄製與 MP4 匯出。",
+  "checkin.expiringBanner":
+    "免費使用期僅剩 {days} 天 — 立即簽到可免費延長 {renewDays} 天（無需綁卡）。",
+  "checkin.activeBannerExport":
+    "廣告支援的免費存取（剩餘 {days} 天）— 可監控最多 2 個頻道並匯出 MP4，到期前 3 天內隨時免費續期。",
+  "checkin.activeBannerView":
+    "廣告支援的免費存取（剩餘 {days} 天）— 可監控最多 2 個頻道並線上觀看，到期前 3 天內隨時免費續期。",
+  "checkin.expiredDialogNote": "您的免費存取已暫停，免費續期 (+{days}天) 後即可再次新增頻道。",
+  "checkin.dialogTitle": "免費續期存取 (+{days} 天)",
+  "checkin.dialogDescExpired": "立即簽到即可免費重新啟用自動錄製與 MP4 匯出，效期 {days} 天。",
+  "checkin.dialogDescActive": "將您的免費廣告支援存取自今日起續期至 {days} 天，無需信用卡。",
+  "checkin.bulletFreeForever": "100% 免費且由廣告支援 — 無需訂閱或任何付款資訊。",
+  "checkin.bulletAutoResume": "到期時暫停的頻道將在續期後自動恢復監控。",
+  "checkin.notEligibleYetDate": "您的免費存取仍剩餘 {days} 天，將於 {date} 開放免費續期。",
+  "checkin.notEligibleYet": "您的免費存取仍在有效期內，到期前 {window} 天內將開放免費續期。",
+  "checkin.renewingBtn": "續期中…",
+  "checkin.countdownBtn": "{seconds}秒後解鎖…",
+  "checkin.confirmBtn": "免費啟用 +{days} 天",
+  "checkin.renewedToast": "已免費續期 {days} 天",
+  "checkin.renewedResumedDesc": "已自動恢復 {count} 個暫停的頻道。",
+
+  // Advertising & Consent Preferences
+  "ads.sponsoredLabel": "贊助內容",
+  "ads.keepsServiceFree": "協助 StreamKeeper 維持 100% 免費",
+  "ads.frameTitle": "廣告",
+  "ads.consentTitle": "廣告偏好：",
+  "ads.consentDesc":
+    "StreamKeeper 透過不干擾體驗的廣告維持 100% 免費。您可選擇無 Cookie 的內容相關廣告，或允許標準廣告 Cookie。",
+  "ads.consentContextualBtn": "僅無 Cookie 廣告",
+  "ads.consentAcceptBtn": "接受廣告 Cookie",
+  "ads.preferencesLink": "廣告偏好",
+  "ads.preferencesTitle": "廣告偏好設定",
+  "ads.preferencesDesc":
+    "非侵入式廣告讓 StreamKeeper 無需付費訂閱即可免費運作。您可隨時切換無 Cookie 內容廣告與標準廣告 Cookie。",
+  "ads.preferencesCookieFreeOnly": "目前僅顯示無 Cookie 的內容相關廣告（零廣告追蹤 Cookie）。",
+  "ads.exportGateTitle": "正在準備您的免費 MP4 下載",
+  "ads.exportGateDesc": "短暫的贊助停留讓 MP4 匯出維持 100% 免費且無需訂閱。",
+  "ads.exportGateWaitBtn": "{seconds}秒後就緒…",
+  "ads.exportGateContinueBtn": "繼續匯出 MP4",
 };
 
 export default zhTWCore;

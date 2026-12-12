@@ -133,6 +133,14 @@ export interface SelfDeleteAccountOut {
   orphaned_recordings_queued: number;
 }
 
+export interface FreeCheckinRenewOut {
+  ok: boolean;
+  renewed_days: number;
+  resumed_targets: number;
+  plan_expires_at: string;
+  profile: UserProfile;
+}
+
 export const usersRepository = {
   async list(params?: {
     page?: number;
@@ -190,6 +198,10 @@ export const usersRepository = {
   async testS3Storage(payload?: UserS3StorageUpdateIn): Promise<UserS3StorageTestOut> {
     return (await api.post<UserS3StorageTestOut>("/api/v1/users/me/storage/s3/test", payload ?? {}))
       .data;
+  },
+
+  async renewFreeAccess(): Promise<FreeCheckinRenewOut> {
+    return (await api.post<FreeCheckinRenewOut>("/api/v1/users/me/renew-free", {})).data;
   },
 
   async recordMyConsent(payload: {

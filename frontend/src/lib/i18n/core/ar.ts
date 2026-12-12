@@ -473,6 +473,61 @@ const arCore: CoreDict = {
   "apiError.msgNetwork": "تعذّر الوصول إلى الخادم. يرجى التحقق من اتصالك بالإنترنت.",
   "apiError.msgParse": "تم استلام تنسيق استجابة غير متوقع من الخادم.",
   "apiError.hint401": "انتهت جلستك أو أنها غير مصرح بها. يرجى تسجيل الدخول مرة أخرى.",
+
+  // Free Active Check-in Renewal
+  "checkin.planBadgeDays": "مجاني · {days}ي",
+  "checkin.planBadgeFree": "مجاني · 7ي",
+  "checkin.planBadgeTooltip": "إدارة التجديد المجاني كل 7 أيام",
+  "checkin.menuDaysLeft": "مجاني · متبقي {days}ي",
+  "checkin.menuRenew": "تجديد مجاني (+{days}ي)",
+  "checkin.renewBtn": "تجديد مجاني (+{days}ي)",
+  "checkin.renewNowShort": "تجديد مجاني",
+  "checkin.expiredBanner":
+    "تم إيقاف وصولك المجاني لمدة 7 أيام مؤقتاً — جدّد مجاناً (+{days} أيام) بنقرة واحدة لاستئناف التسجيل التلقائي وتنزيل MP4.",
+  "checkin.expiringBanner":
+    "ينتهي الوصول المجاني خلال {days}ي — سجّل حضورك الآن لتمديد {renewDays} أيام إضافية مجاناً (دون بطاقة).",
+  "checkin.activeBannerExport":
+    "وصول مجاني مدعوم بالإعلانات (متبقي {days}ي) — راقب حتى قناتين مع تصدير MP4. جدّد مجاناً في آخر 3 أيام.",
+  "checkin.activeBannerView":
+    "وصول مجاني مدعوم بالإعلانات (متبقي {days}ي) — راقب حتى قناتين مع المشاهدة عبر الإنترنت. جدّد مجاناً في آخر 3 أيام.",
+  "checkin.expiredDialogNote":
+    "تم إيقاف وصولك المجاني مؤقتاً. جدّد مجاناً (+{days}ي) لإضافة القنوات مجدداً.",
+  "checkin.dialogTitle": "تجديد الوصول المجاني (+{days} أيام)",
+  "checkin.dialogDescExpired":
+    "سجّل حضورك لإعادة تفعيل التسجيل التلقائي وتصدير MP4 لمدة {days} أيام إضافية مجاناً بالكامل.",
+  "checkin.dialogDescActive":
+    "مدّد وصولك المجاني المدعوم بالإعلانات لمدة {days} أيام جديدة من اليوم — دون بطاقة ائتمان.",
+  "checkin.bulletFreeForever": "مجاني 100% ومدعوم بالإعلانات — لا يتطلب اشتراكاً أو بيانات دفع.",
+  "checkin.bulletAutoResume": "تُستأنف القنوات المتوقفة عند انتهاء المدة تلقائياً بعد التجديد.",
+  "checkin.notEligibleYetDate":
+    "لا يزال لديك {days}ي في وصولك المجاني. يُفتح التجديد المجاني في {date}.",
+  "checkin.notEligibleYet":
+    "وصولك المجاني لا يزال نشطاً. يُفتح التجديد المجاني خلال آخر {window} أيام قبل الانتهاء.",
+  "checkin.renewingBtn": "جارٍ التجديد…",
+  "checkin.countdownBtn": "يُفتح خلال {seconds}ث…",
+  "checkin.confirmBtn": "تفعيل +{days} أيام مجاناً",
+  "checkin.renewedToast": "تم تجديد الوصول المجاني لمدة {days} أيام",
+  "checkin.renewedResumedDesc": "تم استئناف {count} قناة متوقفة تلقائياً.",
+
+  // Advertising & Consent Preferences
+  "ads.sponsoredLabel": "إعلان برعاية",
+  "ads.keepsServiceFree": "يساعد في إبقاء StreamKeeper مجانياً 100%",
+  "ads.frameTitle": "إعلان",
+  "ads.consentTitle": "تفضيلات الإعلانات:",
+  "ads.consentDesc":
+    "يبقى StreamKeeper مجانياً 100% بفضل الإعلانات غير المزعجة. اختر إعلانات سياقية دون ملفات تعريف ارتباط أو اسمح بملفات تعريف الإعلانات القياسية.",
+  "ads.consentContextualBtn": "إعلانات دون كوكيز فقط",
+  "ads.consentAcceptBtn": "قبول كوكيز الإعلانات",
+  "ads.preferencesLink": "تفضيلات الإعلانات",
+  "ads.preferencesTitle": "تفضيلات الإعلانات",
+  "ads.preferencesDesc":
+    "تحافظ الإعلانات الهادئة على مجانية StreamKeeper دون اشتراكات مدفوعة. يمكنك التبديل بين الإعلانات السياقية دون كوكيز والإعلانات القياسية في أي وقت.",
+  "ads.preferencesCookieFreeOnly":
+    "يتم حالياً عرض إعلانات سياقية دون ملفات تعريف ارتباط فقط (صفر ملفات تتبع إعلانية).",
+  "ads.exportGateTitle": "جارٍ تجهيز تنزيل MP4 المجاني",
+  "ads.exportGateDesc": "وقفة رعاية قصيرة تحافظ على تصدير MP4 مجانياً 100% دون الحاجة لاشتراك.",
+  "ads.exportGateWaitBtn": "جاهز خلال {seconds}ث…",
+  "ads.exportGateContinueBtn": "المتابعة لتصدير MP4",
 };
 
 export default arCore;

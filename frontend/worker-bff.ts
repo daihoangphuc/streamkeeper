@@ -31,6 +31,16 @@ export interface BffEnv {
   MEDIA_SIGNING_SECRET?: string;
 }
 
+export interface BffPublicAdsSnapshot {
+  enabled: boolean;
+  hasCookieProviders: boolean;
+  aads?: { bannerId?: string; rectId?: string };
+  adsterra?: { hasBanner?: boolean; hasMobile?: boolean; hasRect?: boolean };
+  sponsor?: { url: string; title: string; desc: string; cta: string; badge?: string };
+  renewGateSeconds: number;
+  exportGateSeconds: number;
+}
+
 export type BffSessionMode = "api_key" | "google";
 
 export type BffSessionPayload = {
@@ -943,9 +953,16 @@ function getBillingMode(
   return undefined;
 }
 
-async function handleGetSession(request: Request, url: URL, env: BffEnv, origin: URL | null) {
+async function handleGetSession(
+  request: Request,
+  url: URL,
+  env: BffEnv,
+  origin: URL | null,
+  adsConfig?: BffPublicAdsSnapshot | null,
+) {
   const webAnalyticsToken = getWebAnalyticsToken(env);
   const billingMode = getBillingMode(env);
+  const adsField = adsConfig ? { ads: adsConfig } : {};
   if (!isBffConfigured(env) || !origin) {
     return jsonResponse(200, {
       enabled: false,
@@ -953,6 +970,7 @@ async function handleGetSession(request: Request, url: URL, env: BffEnv, origin:
       googleEnabled: false,
       ...(billingMode ? { billingMode } : {}),
       ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
+      ...adsField,
     });
   }
 
@@ -967,6 +985,7 @@ async function handleGetSession(request: Request, url: URL, env: BffEnv, origin:
       ...(billingMode ? { billingMode } : {}),
       ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
       ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
+      ...adsField,
       ...(session ? { mode: session.mode, email: session.email } : {}),
     },
     undefined,
@@ -1300,12 +1319,13 @@ export async function handleBffRequest(
   env: BffEnv,
   origin: URL | null,
   originGeoBypassToken?: string | null,
+  adsConfig?: BffPublicAdsSnapshot | null,
 ): Promise<Response> {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
 
   if (url.pathname === "/bff/session" && method === "GET") {
-    return handleGetSession(request, url, env, origin);
+    return handleGetSession(request, url, env, origin, adsConfig);
   }
   if (url.pathname === "/bff/login/key" && method === "POST") {
     const limited = checkEdgeAuthRateLimit(request, "bff_login_key", 15);

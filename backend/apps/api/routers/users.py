@@ -24,7 +24,11 @@ from apps.api.auth import (
 from apps.api.middleware import extract_client_ip
 from apps.api.oidc import record_audit_log, record_identity_revocation
 from apps.api.schemas import UtcDatetime
-from apps.api.target_service import detach_target, enforce_user_target_cap
+from apps.api.target_service import (
+    detach_target,
+    enforce_user_target_cap,
+    resume_user_paused_targets,
+)
 from packages.core.logging import get_logger
 from packages.core.plans import (
     ALLOWED_PLAN_TIERS,
@@ -93,12 +97,25 @@ class UserProfileOut(BaseModel):
     billing_enabled: bool = False
     billing_mode: str = "hidden"
     free_trial_enforced: bool = True
+    free_checkin_enabled: bool = False
+    can_renew_free: bool = False
+    free_checkin_days: int = 7
+    free_checkin_window_days: int = 3
+    next_free_checkin_at: UtcDatetime | None = None
     is_suspended: bool = False
     suspended_reason: str | None = None
     privacy_consent_at: UtcDatetime | None = None
     privacy_policy_version: str | None = None
-    current_privacy_policy_version: str = "2026-12-10"
+    current_privacy_policy_version: str = "2026-12-12"
     requires_privacy_consent: bool = False
+
+
+class FreeCheckinRenewOut(BaseModel):
+    ok: bool = True
+    renewed_days: int
+    resumed_targets: int = 0
+    plan_expires_at: UtcDatetime
+    profile: UserProfileOut
 
 
 class PrivacyConsentIn(BaseModel):
@@ -172,6 +189,11 @@ def _build_user_profile_out(
         billing_enabled=billing_enabled,
         billing_mode=effective_billing_mode,
         free_trial_enforced=bool(getattr(settings, "free_trial_enforced", True)),
+        free_checkin_enabled=entitlements.free_checkin_enabled,
+        can_renew_free=entitlements.can_renew_free,
+        free_checkin_days=entitlements.free_checkin_days,
+        free_checkin_window_days=entitlements.free_checkin_window_days,
+        next_free_checkin_at=entitlements.next_free_checkin_at,
         is_suspended=bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user),
         suspended_reason=getattr(user, "suspended_reason", None),
         privacy_consent_at=consent_at,
@@ -316,6 +338,98 @@ async def get_current_user_profile(
         or 0
     )
     return _build_user_profile_out(user, auth_type=auth_type, targets_used=targets_used)
+
+
+@router.post("/me/renew-free", response_model=FreeCheckinRenewOut)
+async def renew_my_free_access(
+    request: Request,
+    user: User = Depends(get_current_user_allow_suspended),
+    db: AsyncSession = Depends(get_session),
+) -> FreeCheckinRenewOut:
+    """Self-serve ad-supported free check-in renewal (+7 days, no stacking)."""
+    if bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is suspended and cannot be renewed.",
+        )
+
+    db_user = await db.get(User, user.id)
+    if db_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    settings = get_settings()
+    ent = resolve_user_entitlements(db_user, settings)
+    if is_admin_user(db_user) or ent.is_unlimited:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unlimited accounts do not require free renewal.",
+        )
+    if not ent.free_checkin_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Self-serve free renewal is not available for this account.",
+        )
+    if not ent.can_renew_free:
+        next_at = ent.next_free_checkin_at.isoformat() if ent.next_free_checkin_at else None
+        detail = (
+            f"Your free access is still active. Renewal opens within the final "
+            f"{ent.free_checkin_window_days} days before expiry"
+            + (f" ({next_at})." if next_at else ".")
+        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+    now = utc_now()
+    was_expired = ent.is_plan_expired or not ent.can_record
+    previous_exp = as_utc(db_user.plan_expires_at)
+    new_exp = now + timedelta(days=ent.free_checkin_days)
+
+    db_user.plan_tier = PLAN_FREE
+    db_user.plan_expires_at = new_exp
+    await db.flush()
+
+    updated_ent = resolve_user_entitlements(db_user, settings)
+    resumed_targets = (
+        await resume_user_paused_targets(db, db_user, updated_ent.max_targets)
+        if was_expired
+        else 0
+    )
+
+    await record_audit_log(
+        session=db,
+        user_id=db_user.id,
+        action="subscription.free_checkin_renewed",
+        resource_type="user",
+        resource_id=str(db_user.id),
+        ip_address=extract_client_ip(request),
+        payload_json={
+            "previous_expires_at": previous_exp.isoformat() if previous_exp else None,
+            "new_expires_at": new_exp.isoformat(),
+            "renewed_days": ent.free_checkin_days,
+            "was_expired": was_expired,
+            "resumed_targets": resumed_targets,
+        },
+    )
+    await db.commit()
+    await db.refresh(db_user)
+    invalidate_api_key_cache(db_user.id)
+
+    targets_used = int(
+        (
+            await db.execute(
+                select(func.count()).select_from(UserTarget).where(UserTarget.user_id == db_user.id)
+            )
+        ).scalar_one()
+        or 0
+    )
+    auth_type = getattr(request.state, "auth_type", "api_key")
+    profile = _build_user_profile_out(db_user, auth_type=auth_type, targets_used=targets_used)
+    return FreeCheckinRenewOut(
+        ok=True,
+        renewed_days=ent.free_checkin_days,
+        resumed_targets=resumed_targets,
+        plan_expires_at=new_exp,
+        profile=profile,
+    )
 
 
 @router.post("/me/consent", response_model=UserProfileOut)

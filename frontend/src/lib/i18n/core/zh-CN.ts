@@ -458,6 +458,55 @@ const zhCNCore: CoreDict = {
   "apiError.msgNetwork": "无法连接至服务器，请检查网络连接。",
   "apiError.msgParse": "收到服务器返回的异常格式数据。",
   "apiError.hint401": "您的会话已过期或未授权，请重新登录。",
+
+  // Free Active Check-in Renewal
+  "checkin.planBadgeDays": "免费 · {days}天",
+  "checkin.planBadgeFree": "免费 · 7天",
+  "checkin.planBadgeTooltip": "管理免费 7 天签到续期",
+  "checkin.menuDaysLeft": "免费 · 剩余 {days}天",
+  "checkin.menuRenew": "免费续期 (+{days}天)",
+  "checkin.renewBtn": "免费续期 (+{days}天)",
+  "checkin.renewNowShort": "免费续期",
+  "checkin.expiredBanner":
+    "您的 7 天免费使用期已暂停 — 一键免费续期 (+{days} 天) 即可立即恢复自动录制与 MP4 导出。",
+  "checkin.expiringBanner":
+    "免费使用期仅剩 {days} 天 — 立即签到可免费延长 {renewDays} 天（无需绑卡）。",
+  "checkin.activeBannerExport":
+    "广告支持的免费访问（剩余 {days} 天）— 可监控最多 2 个频道并导出 MP4，到期前 3 天内随时免费续期。",
+  "checkin.activeBannerView":
+    "广告支持的免费访问（剩余 {days} 天）— 可监控最多 2 个频道并在线回看，到期前 3 天内随时免费续期。",
+  "checkin.expiredDialogNote": "您的免费访问已暂停，免费续期 (+{days}天) 后即可再次添加频道。",
+  "checkin.dialogTitle": "免费续期访问 (+{days} 天)",
+  "checkin.dialogDescExpired": "立即签到即可免费重新启用自动录制与 MP4 导出，时长 {days} 天。",
+  "checkin.dialogDescActive": "将您的免费广告支持访问从今日起续期至 {days} 天，无需信用卡。",
+  "checkin.bulletFreeForever": "100% 免费且由广告支持 — 无需订阅或任何支付信息。",
+  "checkin.bulletAutoResume": "到期时自动暂停的频道将在续期后自动恢复监控。",
+  "checkin.notEligibleYetDate": "您的免费访问仍剩余 {days} 天，将于 {date} 开放免费续期。",
+  "checkin.notEligibleYet": "您的免费访问仍在有效期内，到期前 {window} 天内将开放免费续期。",
+  "checkin.renewingBtn": "正在续期…",
+  "checkin.countdownBtn": "{seconds}秒后解锁…",
+  "checkin.confirmBtn": "免费激活 +{days} 天",
+  "checkin.renewedToast": "已免费续期 {days} 天",
+  "checkin.renewedResumedDesc": "已自动恢复 {count} 个暂停的频道。",
+
+  // Advertising & Consent Preferences
+  "ads.sponsoredLabel": "赞助内容",
+  "ads.keepsServiceFree": "助力 StreamKeeper 保持 100% 免费",
+  "ads.frameTitle": "广告",
+  "ads.consentTitle": "广告偏好：",
+  "ads.consentDesc":
+    "StreamKeeper 通过无干扰广告保持 100% 免费。您可选择无 Cookie 的上下文广告，或允许标准广告 Cookie。",
+  "ads.consentContextualBtn": "仅无 Cookie 广告",
+  "ads.consentAcceptBtn": "接受广告 Cookie",
+  "ads.preferencesLink": "广告偏好",
+  "ads.preferencesTitle": "广告偏好设置",
+  "ads.preferencesDesc":
+    "非侵入式广告让 StreamKeeper 无需付费订阅即可免费使用。您可随时在无 Cookie 上下文广告与标准广告 Cookie 之间切换。",
+  "ads.preferencesCookieFreeOnly": "当前仅展示无 Cookie 的上下文广告（零广告跟踪 Cookie）。",
+  "ads.exportGateTitle": "正在准备您的免费 MP4 下载",
+  "ads.exportGateDesc": "短暂的赞助等待可让 MP4 导出保持 100% 免费且无需订阅。",
+  "ads.exportGateWaitBtn": "{seconds}秒后就绪…",
+  "ads.exportGateContinueBtn": "继续导出 MP4",
 };
 
 export default zhCNCore;

@@ -485,6 +485,64 @@ const ptCore: CoreDict = {
   "apiError.msgNetwork": "Não foi possível alcançar o servidor. Verifique sua conexão de internet.",
   "apiError.msgParse": "Formato de resposta inesperado recebido do servidor.",
   "apiError.hint401": "Sua sessão expirou ou não está autorizada. Faça login novamente.",
+
+  // Free Active Check-in Renewal
+  "checkin.planBadgeDays": "Grátis · {days}d",
+  "checkin.planBadgeFree": "Grátis · 7d",
+  "checkin.planBadgeTooltip": "Gerenciar renovação gratuita de 7 dias",
+  "checkin.menuDaysLeft": "Grátis · {days}d restantes",
+  "checkin.menuRenew": "Renovar grátis (+{days}d)",
+  "checkin.renewBtn": "Renovar grátis (+{days}d)",
+  "checkin.renewNowShort": "Renovar grátis",
+  "checkin.expiredBanner":
+    "Seu acesso gratuito de 7 dias foi pausado — renove gratuitamente (+{days} dias) em um clique para retomar a gravação automática e os downloads em MP4.",
+  "checkin.expiringBanner":
+    "O acesso gratuito termina em {days}d — faça check-in agora para estender por mais {renewDays} dias grátis (sem cartão).",
+  "checkin.activeBannerExport":
+    "Acesso gratuito mantido por anúncios ({days}d restantes) — monitore até 2 canais com exportação MP4 incluída. Renove nos últimos 3 dias.",
+  "checkin.activeBannerView":
+    "Acesso gratuito mantido por anúncios ({days}d restantes) — monitore até 2 canais com reprodução online. Renove nos últimos 3 dias.",
+  "checkin.expiredDialogNote":
+    "Seu acesso gratuito está pausado. Renove grátis (+{days}d) para adicionar canais novamente.",
+  "checkin.dialogTitle": "Renovar acesso gratuito (+{days} dias)",
+  "checkin.dialogDescExpired":
+    "Faça check-in para reativar a gravação automática e a exportação em MP4 por mais {days} dias — totalmente grátis.",
+  "checkin.dialogDescActive":
+    "Estenda seu acesso gratuito apoiado por anúncios para {days} novos dias a partir de hoje — sem cartão de crédito.",
+  "checkin.bulletFreeForever":
+    "100% gratuito e mantido por anúncios — sem assinatura nem dados de pagamento.",
+  "checkin.bulletAutoResume":
+    "Os canais pausados ao expirar são retomados automaticamente após a renovação.",
+  "checkin.notEligibleYetDate":
+    "Seu acesso gratuito ainda tem {days}d restantes. A renovação libera em {date}.",
+  "checkin.notEligibleYet":
+    "Seu acesso gratuito ainda está ativo. A renovação abre nos últimos {window} dias antes do vencimento.",
+  "checkin.renewingBtn": "Renovando…",
+  "checkin.countdownBtn": "Liberando em {seconds}s…",
+  "checkin.confirmBtn": "Ativar +{days} dias grátis",
+  "checkin.renewedToast": "Acesso gratuito renovado por {days} dias",
+  "checkin.renewedResumedDesc": "{count} canal(is) pausado(s) retomado(s) automaticamente.",
+
+  // Advertising & Consent Preferences
+  "ads.sponsoredLabel": "Patrocinado",
+  "ads.keepsServiceFree": "Ajuda a manter o StreamKeeper 100% gratuito",
+  "ads.frameTitle": "Anúncio",
+  "ads.consentTitle": "Preferências de anúncios:",
+  "ads.consentDesc":
+    "O StreamKeeper permanece 100% gratuito com anúncios não intrusivos. Escolha anúncios contextuais sem cookies ou permita cookies de anúncios padrão.",
+  "ads.consentContextualBtn": "Apenas anúncios sem cookies",
+  "ads.consentAcceptBtn": "Aceitar cookies de anúncios",
+  "ads.preferencesLink": "Preferências de anúncios",
+  "ads.preferencesTitle": "Preferências de publicidade",
+  "ads.preferencesDesc":
+    "Anúncios discretos mantêm o StreamKeeper gratuito sem assinaturas pagas. Alterne entre anúncios contextuais sem cookies e cookies padrão quando quiser.",
+  "ads.preferencesCookieFreeOnly":
+    "Exibindo apenas anúncios contextuais sem cookies (zero cookies de rastreamento).",
+  "ads.exportGateTitle": "Preparando seu download MP4 gratuito",
+  "ads.exportGateDesc":
+    "Uma breve pausa patrocinada mantém as exportações em MP4 100% gratuitas e sem assinatura.",
+  "ads.exportGateWaitBtn": "Pronto em {seconds}s…",
+  "ads.exportGateContinueBtn": "Continuar exportação MP4",
 };
 
 export default ptCore;

@@ -659,5 +659,33 @@ await test("design system, a11y and modularity regressions", async () => {
     "frontend/wrangler.jsonc must run Worker first on HTML page routes so Edge geo-blocking applies before SPA assets",
   );
 
+  // Ad-supported free check-in & CSP sandbox isolation contracts
+  const adSlotSrc = fs.readFileSync(path.resolve(srcDir, "components/ads/ad-slot.tsx"), "utf8");
+  assert.match(
+    adSlotSrc,
+    /sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"/,
+    "AdSlot iframe must run in an opaque sandbox without allow-same-origin or allow-top-navigation",
+  );
+  assert.doesNotMatch(
+    adSlotSrc,
+    /sandbox="[^"]*(?:allow-same-origin|allow-top-navigation)/,
+    "AdSlot iframe must never grant allow-same-origin or allow-top-navigation to ad creatives",
+  );
+  assert.match(
+    adSlotSrc,
+    /referrerPolicy="no-referrer"/,
+    "AdSlot iframe must strip Referer header for privacy",
+  );
+  assert.match(
+    publicShellSrc,
+    /LazyFreeRenewalDialog[\s\S]*LazyAdConsentBanner/,
+    "PublicPageShell must wire lazy FreeRenewalDialog and AdConsentBanner",
+  );
+  assert.doesNotMatch(
+    headersSrc,
+    /frame-src[^;]*\bhttps:\s*[;$]/,
+    "public/_headers main SPA CSP must never allow wildcard frame-src https:",
+  );
+
   console.log("design system, a11y & modularity regressions: OK");
 });

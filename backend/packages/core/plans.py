@@ -22,6 +22,8 @@ SELLABLE_PLAN_TIERS = (PLAN_FREE, PLAN_PRO, PLAN_STUDIO)
 PAID_PLAN_TIERS = frozenset({PLAN_PRO, PLAN_STUDIO})
 
 FREE_TRIAL_DAYS = 7
+FREE_CHECKIN_DAYS = 7
+FREE_CHECKIN_WINDOW_DAYS = 3
 FREE_MAX_TARGETS = 2
 PRO_MAX_TARGETS = 10
 STUDIO_MAX_TARGETS = 35
@@ -99,6 +101,11 @@ class UserEntitlements:
     is_unlimited: bool = False
     can_record: bool = True
     trial_days_remaining: int | None = None
+    free_checkin_enabled: bool = False
+    can_renew_free: bool = False
+    free_checkin_days: int = FREE_CHECKIN_DAYS
+    free_checkin_window_days: int = FREE_CHECKIN_WINDOW_DAYS
+    next_free_checkin_at: datetime | None = None
 
     @property
     def is_paid_active(self) -> bool:
@@ -170,6 +177,43 @@ def resolve_free_can_export_mp4(
     return not is_billing_enabled_for_user(user, cfg)
 
 
+def resolve_free_checkin_state(
+    user: User | Any,
+    *,
+    configured_tier: str,
+    exp: datetime | None,
+    now: datetime,
+    is_expired: bool,
+    privileged: bool,
+    settings: Settings,
+) -> tuple[bool, bool, int, int, datetime | None]:
+    """Resolve self-serve ad-supported Free check-in renewal availability.
+
+    Active exclusively when ``FREE_CHECKIN_ENABLED=true``, ``FREE_TRIAL_ENFORCED=true``,
+    paid billing is hidden for the user, and the user is a non-privileged Free account.
+    """
+    checkin_days = max(1, int(getattr(settings, "free_checkin_days", FREE_CHECKIN_DAYS) or FREE_CHECKIN_DAYS))
+    raw_window = getattr(settings, "free_checkin_window_days", FREE_CHECKIN_WINDOW_DAYS)
+    window_days = max(0, min(checkin_days, int(raw_window if raw_window is not None else FREE_CHECKIN_WINDOW_DAYS)))
+    feature_active = bool(
+        getattr(settings, "free_checkin_enabled", True)
+        and getattr(settings, "free_trial_enforced", True)
+        and not privileged
+        and configured_tier == PLAN_FREE
+        and not is_billing_enabled_for_user(user, settings)
+    )
+    if not feature_active:
+        return False, False, checkin_days, window_days, None
+
+    if is_expired or exp is None:
+        return True, True, checkin_days, window_days, None
+
+    unlock_at = exp - timedelta(days=window_days)
+    if now >= unlock_at:
+        return True, True, checkin_days, window_days, None
+    return True, False, checkin_days, window_days, unlock_at
+
+
 def resolve_user_entitlements(
     user: User | Any,
     settings: Settings | None = None,
@@ -213,6 +257,21 @@ def resolve_user_entitlements(
                 trial_days_remaining=None,
             )
         is_expired = bool(trial_enforced and exp is not None and exp <= now)
+        (
+            checkin_enabled,
+            can_renew_free,
+            checkin_days,
+            checkin_window_days,
+            next_checkin_at,
+        ) = resolve_free_checkin_state(
+            user,
+            configured_tier=PLAN_FREE,
+            exp=exp,
+            now=now,
+            is_expired=is_expired,
+            privileged=False,
+            settings=cfg,
+        )
         if is_expired:
             return UserEntitlements(
                 plan_tier=PLAN_EXPIRED,
@@ -225,6 +284,11 @@ def resolve_user_entitlements(
                 is_unlimited=False,
                 can_record=False,
                 trial_days_remaining=0,
+                free_checkin_enabled=checkin_enabled,
+                can_renew_free=can_renew_free,
+                free_checkin_days=checkin_days,
+                free_checkin_window_days=checkin_window_days,
+                next_free_checkin_at=next_checkin_at,
             )
         max_targets = max(0, int(override)) if override is not None else free_limit
         return UserEntitlements(
@@ -238,6 +302,11 @@ def resolve_user_entitlements(
             is_unlimited=False,
             can_record=True,
             trial_days_remaining=_remaining_days_ceil(exp, now) if trial_enforced else None,
+            free_checkin_enabled=checkin_enabled,
+            can_renew_free=can_renew_free,
+            free_checkin_days=checkin_days,
+            free_checkin_window_days=checkin_window_days,
+            next_free_checkin_at=next_checkin_at,
         )
 
     configured = raw_tier if raw_tier in ALLOWED_PLAN_TIERS else PLAN_FREE
@@ -248,6 +317,21 @@ def resolve_user_entitlements(
         and configured != PLAN_UNLIMITED
         and not privileged
         and (configured != PLAN_FREE or trial_enforced)
+    )
+    (
+        checkin_enabled,
+        can_renew_free,
+        checkin_days,
+        checkin_window_days,
+        next_checkin_at,
+    ) = resolve_free_checkin_state(
+        user,
+        configured_tier=configured,
+        exp=exp,
+        now=now,
+        is_expired=is_expired,
+        privileged=privileged,
+        settings=cfg,
     )
     if is_expired:
         return UserEntitlements(
@@ -261,6 +345,11 @@ def resolve_user_entitlements(
             is_unlimited=False,
             can_record=False,
             trial_days_remaining=0 if is_trial else None,
+            free_checkin_enabled=checkin_enabled,
+            can_renew_free=can_renew_free,
+            free_checkin_days=checkin_days,
+            free_checkin_window_days=checkin_window_days,
+            next_free_checkin_at=next_checkin_at,
         )
 
     effective = configured
@@ -295,4 +384,9 @@ def resolve_user_entitlements(
         is_unlimited=is_unlimited,
         can_record=True,
         trial_days_remaining=_remaining_days_ceil(exp, now) if is_trial else None,
+        free_checkin_enabled=checkin_enabled,
+        can_renew_free=can_renew_free,
+        free_checkin_days=checkin_days,
+        free_checkin_window_days=checkin_window_days,
+        next_free_checkin_at=next_checkin_at,
     )

@@ -58,6 +58,8 @@ const zhCNPrivacy: PrivacyLegalCopy = {
       bulletGoogle: "Google Identity Services：在您选择登录时验证您的 Google 账户身份。",
       bulletNetwork:
         "欧盟及全球云安全基础设施：主要账户与应用服务器托管于法国（欧盟），并通过 Cloudflare 的全球边缘网络进行保护与分发，采用 TLS 和 AES-256-GCM 加密。",
+      bulletAds:
+        "沙盒化广告与赞助合作伙伴：为在无付费订阅的情况下保持 StreamKeeper 免费，部分工作区页面可能展示独立沙盒隔离的横幅广告。广告默认采用无 Cookie 的上下文投放且无法访问您的账户会话，您可随时在「账户 → 隐私与我的数据」中更改广告 Cookie 偏好。",
       bulletPayment: "支付核验合作伙伴（仅在升级时）：仅接收确认升级所需的订单号和交易金额。",
     },
     retention: {

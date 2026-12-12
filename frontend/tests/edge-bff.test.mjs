@@ -50,6 +50,20 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
   const geoProbeFile = path.resolve(probeDir, "__worker_geo_probe.mjs");
   fs.writeFileSync(geoProbeFile, geoJs);
 
+  const adsSrcPath = path.resolve(root, "worker-ads.ts");
+  const adsJs = ts.transpileModule(fs.readFileSync(adsSrcPath, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const adsProbeFile = path.resolve(probeDir, "__worker_ads_probe.mjs");
+  fs.writeFileSync(adsProbeFile, adsJs);
+
+  const adsClientSrcPath = path.resolve(root, "src/lib/ads-config.ts");
+  const adsClientJs = ts.transpileModule(fs.readFileSync(adsClientSrcPath, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const adsClientProbeFile = path.resolve(probeDir, "__ads_config_probe.mjs");
+  fs.writeFileSync(adsClientProbeFile, adsClientJs);
+
   function getSetCookies(res) {
     if (typeof res.headers.getSetCookie === "function") {
       return res.headers.getSetCookie();
@@ -1097,6 +1111,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     {
       const workerSrc = fs
         .readFileSync(path.resolve(root, "worker.ts"), "utf8")
+        .replace("./worker-ads", "./__worker_ads_probe.mjs")
         .replace("./worker-bff", "./__worker_bff_probe.mjs")
         .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
         .replace("./worker-geo", "./__worker_geo_probe.mjs")
@@ -1890,6 +1905,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const geoMod = await import(pathToFileURL(geoProbeFile).href);
       const geoWorkerSrc = fs
         .readFileSync(path.resolve(root, "worker.ts"), "utf8")
+        .replace("./worker-ads", "./__worker_ads_probe.mjs")
         .replace("./worker-bff", "./__worker_bff_probe.mjs")
         .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
         .replace("./worker-geo", "./__worker_geo_probe.mjs")
@@ -2182,6 +2198,186 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         fs.rmSync(geoWorkerFile, { force: true, maxRetries: 5, retryDelay: 50 });
       }
     }
+
+    // 16) Edge Ads: isolated /bff/ad-frame nonce CSP, /ads.txt, session exposure & GDPR render waterfall
+    {
+      const adsMod = await import(pathToFileURL(adsProbeFile).href);
+      const adsClientMod = await import(pathToFileURL(adsClientProbeFile).href);
+
+      // Unconfigured or explicitly disabled -> null (zero runtime overhead, unchanged /bff/session)
+      assert.equal(adsMod.getPublicAdsConfig({}), null);
+      assert.equal(
+        adsMod.getPublicAdsConfig({ ADS_ENABLED: "false", ADS_AADS_BANNER_ID: "2345678" }),
+        null,
+      );
+
+      const adEnv = {
+        ADS_ENABLED: "true",
+        ADS_AADS_BANNER_ID: "2345678",
+        ADS_AADS_RECT_ID: "2345679",
+        ADS_ADSTERRA_HOST: "www.highperformanceformat.com",
+        ADS_ADSTERRA_BANNER_KEY: "0123456789abcdef0123456789abcdef",
+        ADS_ADSTERRA_MOBILE_KEY: "fedcba9876543210fedcba9876543210",
+        ADS_ADSTERRA_RECT_KEY: "abcdef0123456789abcdef0123456789",
+        ADS_SPONSOR_URL: "https://partner.example.com/?ref=sk",
+        ADS_SPONSOR_TITLE: "EU Cloud Archive",
+        ADS_SPONSOR_DESC: "Fast cloud backup",
+        ADS_SPONSOR_CTA: "Try free",
+        ADS_RENEW_GATE_SECONDS: "6",
+        ADS_EXPORT_GATE_SECONDS: "4",
+        ADS_TXT: "example.com, pub-123, DIRECT\\nother.com, pub-456, RESELLER",
+      };
+
+      const pubAds = adsMod.getPublicAdsConfig(adEnv);
+      assert.ok(pubAds && pubAds.enabled === true);
+      assert.equal(pubAds.hasCookieProviders, true);
+      assert.deepEqual(pubAds.aads, { bannerId: "2345678", rectId: "2345679" });
+      assert.deepEqual(pubAds.adsterra, { hasBanner: true, hasMobile: true, hasRect: true });
+      assert.equal(pubAds.renewGateSeconds, 6);
+      assert.equal(pubAds.exportGateSeconds, 4);
+      // Raw Adsterra zone keys stay server-side (never leaked in /bff/session JSON)
+      assert.equal(JSON.stringify(pubAds).includes(adEnv.ADS_ADSTERRA_BANNER_KEY), false);
+
+      // Invalid / unsafe hostnames fall back to default Adsterra host; non-HTTPS sponsor URLs rejected
+      assert.equal(adsMod.sanitizeAdsterraHost("localhost"), "www.highperformanceformat.com");
+      assert.equal(adsMod.sanitizeAdsterraHost("127.0.0.1"), "www.highperformanceformat.com");
+      assert.equal(
+        adsMod.sanitizeAdsterraHost("evil.com/path?x=1"),
+        "www.highperformanceformat.com",
+      );
+      assert.equal(
+        adsMod.getPublicAdsConfig({
+          ADS_SPONSOR_URL: "javascript:alert(1)",
+          ADS_SPONSOR_TITLE: "Bad",
+        }),
+        null,
+      );
+
+      // /bff/session includes `ads` when passed from worker.ts
+      const sessWithAds = await bff.handleBffRequest(
+        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        BASE_ENV,
+        ORIGIN,
+        null,
+        pubAds,
+      );
+      assert.equal(sessWithAds.status, 200);
+      const sessWithAdsBody = await sessWithAds.json();
+      assert.deepEqual(sessWithAdsBody.ads, pubAds);
+
+      // /bff/ad-frame enforces per-request CSP nonce, SAMEORIGIN framing, and ignores query key spoofing
+      const frameUrl = new URL(
+        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner&key=deadbeefdeadbeef",
+      );
+      const frameRes = adsMod.handleAdFrameRequest(new Request(frameUrl), frameUrl, adEnv);
+      assert.equal(frameRes.status, 200);
+      assert.equal(frameRes.headers.get("x-frame-options"), "SAMEORIGIN");
+      assert.equal(frameRes.headers.get("referrer-policy"), "no-referrer");
+      assert.equal(frameRes.headers.get("cache-control"), "no-store");
+      const frameCsp = frameRes.headers.get("content-security-policy") ?? "";
+      assert.match(frameCsp, /script-src 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
+      assert.match(frameCsp, /frame-ancestors 'self'/);
+      assert.match(frameCsp, /object-src 'none'/);
+      assert.match(frameCsp, /base-uri 'none'/);
+      const frameHtml = await frameRes.text();
+      assert.ok(frameHtml.includes(adEnv.ADS_ADSTERRA_BANNER_KEY));
+      assert.equal(frameHtml.includes("deadbeefdeadbeef"), false);
+
+      // Unknown provider/format rejected with 404
+      const badFrameUrl = new URL(
+        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=unknown&format=banner",
+      );
+      assert.equal(
+        adsMod.handleAdFrameRequest(new Request(badFrameUrl), badFrameUrl, adEnv).status,
+        404,
+      );
+
+      // Dynamic /ads.txt normalizes escaped newlines
+      const adsTxtRes = adsMod.handleAdsTxtRequest(
+        new Request("https://streamkeeper.dpdns.org/ads.txt"),
+        adEnv,
+      );
+      assert.ok(adsTxtRes);
+      assert.equal(adsTxtRes.status, 200);
+      assert.equal(
+        await adsTxtRes.text(),
+        "example.com, pub-123, DIRECT\nother.com, pub-456, RESELLER\n",
+      );
+      assert.equal(
+        adsMod.handleAdsTxtRequest(new Request("https://streamkeeper.dpdns.org/ads.txt"), {}),
+        null,
+      );
+
+      // Client render waterfall: EU unset/contextual NEVER selects cookie-based Adsterra; "all" upgrades
+      const parsedAds = adsClientMod.parsePublicAdsConfig(pubAds);
+      assert.ok(parsedAds);
+      const unsetPlan = adsClientMod.resolveAdRenderPlan("player_below", parsedAds, "unset", false);
+      assert.equal(unsetPlan.kind, "iframe");
+      assert.equal(unsetPlan.provider, "aads");
+      assert.equal(unsetPlan.cookieBased, false);
+      assert.equal(unsetPlan.src, "https://ad.a-ads.com/2345678?size=728x90");
+
+      const ctxRectPlan = adsClientMod.resolveAdRenderPlan(
+        "action_gate",
+        parsedAds,
+        "contextual",
+        false,
+      );
+      assert.equal(ctxRectPlan.kind, "iframe");
+      assert.equal(ctxRectPlan.provider, "aads");
+      assert.equal(ctxRectPlan.src, "https://ad.a-ads.com/2345679?size=300x250");
+
+      const consentedDesktop = adsClientMod.resolveAdRenderPlan(
+        "player_below",
+        parsedAds,
+        "all",
+        false,
+      );
+      assert.equal(consentedDesktop.kind, "iframe");
+      assert.equal(consentedDesktop.provider, "adsterra");
+      assert.equal(consentedDesktop.src, "/bff/ad-frame?provider=adsterra&format=banner");
+      assert.equal(consentedDesktop.width, 728);
+      assert.equal(consentedDesktop.height, 90);
+
+      const consentedMobile = adsClientMod.resolveAdRenderPlan(
+        "player_below",
+        parsedAds,
+        "all",
+        true,
+      );
+      assert.equal(consentedMobile.kind, "iframe");
+      assert.equal(consentedMobile.provider, "adsterra");
+      assert.equal(consentedMobile.src, "/bff/ad-frame?provider=adsterra&format=mobile");
+
+      const consentedGate = adsClientMod.resolveAdRenderPlan(
+        "action_gate",
+        parsedAds,
+        "all",
+        false,
+      );
+      assert.equal(consentedGate.kind, "iframe");
+      assert.equal(consentedGate.provider, "adsterra");
+      assert.equal(consentedGate.src, "/bff/ad-frame?provider=adsterra&format=rect");
+      assert.equal(consentedGate.width, 300);
+      assert.equal(consentedGate.height, 250);
+
+      // Sponsor-only fallback works cookie-free when no third-party network is configured
+      const sponsorOnly = adsClientMod.parsePublicAdsConfig({
+        enabled: true,
+        hasCookieProviders: false,
+        sponsor: pubAds.sponsor,
+        renewGateSeconds: 5,
+        exportGateSeconds: 5,
+      });
+      const sponsorPlan = adsClientMod.resolveAdRenderPlan(
+        "player_below",
+        sponsorOnly,
+        "unset",
+        false,
+      );
+      assert.equal(sponsorPlan.kind, "sponsor");
+      assert.equal(sponsorPlan.sponsor.url, "https://partner.example.com/?ref=sk");
+    }
   } finally {
     globalThis.fetch = origFetch;
     const rmOpts = { force: true, maxRetries: 5, retryDelay: 50 };
@@ -2190,6 +2386,8 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     fs.rmSync(uptimeProbeFile, rmOpts);
     fs.rmSync(r2ProbeFile, rmOpts);
     fs.rmSync(geoProbeFile, rmOpts);
+    fs.rmSync(adsProbeFile, rmOpts);
+    fs.rmSync(adsClientProbeFile, rmOpts);
   }
 
   console.log("edge BFF session, chunking, PKCE, CSRF & proxy regressions: OK");

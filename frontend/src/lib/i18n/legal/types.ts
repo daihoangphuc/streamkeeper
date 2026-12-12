@@ -46,6 +46,7 @@ export interface PrivacyLegalCopy {
       intro: string;
       bulletGoogle: string;
       bulletNetwork: string;
+      bulletAds: string;
       bulletPayment: string;
     };
     retention: {

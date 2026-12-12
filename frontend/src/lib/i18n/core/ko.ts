@@ -475,6 +475,60 @@ const koCore: CoreDict = {
   "apiError.msgNetwork": "서버에 연결할 수 없습니다. 인터넷 연결을 확인해 주세요.",
   "apiError.msgParse": "서버로부터 예기치 않은 형식의 응답을 받았습니다.",
   "apiError.hint401": "세션이 만료되었거나 권한이 없습니다. 다시 로그인해 주세요.",
+
+  // Free Active Check-in Renewal
+  "checkin.planBadgeDays": "무료 · {days}일",
+  "checkin.planBadgeFree": "무료 · 7일",
+  "checkin.planBadgeTooltip": "무료 7일 체크인 연장 관리",
+  "checkin.menuDaysLeft": "무료 · {days}일 남음",
+  "checkin.menuRenew": "무료 연장 (+{days}일)",
+  "checkin.renewBtn": "무료 연장 (+{days}일)",
+  "checkin.renewNowShort": "무료 연장",
+  "checkin.expiredBanner":
+    "7일 무료 이용이 일시 중지되었습니다 — 한 번의 클릭으로 무료 연장(+{days}일)하여 자동 녹화와 MP4 다운로드를 재개하세요.",
+  "checkin.expiringBanner":
+    "무료 이용이 {days}일 남았습니다 — 지금 체크인하고 카드 없이 {renewDays}일 더 무료로 연장하세요.",
+  "checkin.activeBannerExport":
+    "광고 지원 무료 이용 ({days}일 남음) — 최대 2개 채널 모니터링 및 MP4 내보내기 포함. 만료 3일 전부터 언제든 무료 연장 가능.",
+  "checkin.activeBannerView":
+    "광고 지원 무료 이용 ({days}일 남음) — 최대 2개 채널 모니터링 및 온라인 재생 지원. 만료 3일 전부터 언제든 무료 연장 가능.",
+  "checkin.expiredDialogNote":
+    "무료 이용이 일시 중지되었습니다. 채널을 다시 추가하려면 무료 연장(+{days}일)하세요.",
+  "checkin.dialogTitle": "무료 이용 연장 (+{days}일)",
+  "checkin.dialogDescExpired":
+    "체크인하여 자동 녹화와 MP4 내보내기를 {days}일 동안 완전히 무료로 다시 활성화하세요.",
+  "checkin.dialogDescActive": "신용카드 없이 오늘부터 {days}일간 광고 지원 무료 이용을 연장합니다.",
+  "checkin.bulletFreeForever": "100% 무료 및 광고 지원 — 유료 구독이나 결제 정보가 필요 없습니다.",
+  "checkin.bulletAutoResume": "만료 시 일시 중지된 채널은 연장 후 자동으로 다시 시작됩니다.",
+  "checkin.notEligibleYetDate":
+    "무료 이용 기간이 아직 {days}일 남았습니다. 무료 연장은 {date}에 열립니다.",
+  "checkin.notEligibleYet":
+    "무료 이용이 아직 활성 상태입니다. 만료 전 마지막 {window}일 이내에 무료 연장이 열립니다.",
+  "checkin.renewingBtn": "연장 중…",
+  "checkin.countdownBtn": "{seconds}초 후 잠금 해제…",
+  "checkin.confirmBtn": "무료로 +{days}일 활성화",
+  "checkin.renewedToast": "무료 이용이 {days}일 연장되었습니다",
+  "checkin.renewedResumedDesc": "일시 중지된 채널 {count}개가 자동으로 재개되었습니다.",
+
+  // Advertising & Consent Preferences
+  "ads.sponsoredLabel": "스폰서",
+  "ads.keepsServiceFree": "StreamKeeper를 100% 무료로 유지하는 데 도움이 됩니다",
+  "ads.frameTitle": "광고",
+  "ads.consentTitle": "광고 설정:",
+  "ads.consentDesc":
+    "StreamKeeper는 방해되지 않는 광고를 통해 100% 무료로 운영됩니다. 쿠키 없는 문맥 광고 또는 일반 광고 쿠키를 선택할 수 있습니다.",
+  "ads.consentContextualBtn": "쿠키 없는 광고만",
+  "ads.consentAcceptBtn": "광고 쿠키 허용",
+  "ads.preferencesLink": "광고 설정",
+  "ads.preferencesTitle": "광고 환경설정",
+  "ads.preferencesDesc":
+    "비침습적 광고로 유료 구독 없이 무료로 제공됩니다. 언제든지 쿠키 없는 문맥 광고와 일반 광고 쿠키를 전환할 수 있습니다.",
+  "ads.preferencesCookieFreeOnly":
+    "현재 쿠키 없는 문맥 광고만 표시하고 있습니다 (광고 추적 쿠키 없음).",
+  "ads.exportGateTitle": "무료 MP4 다운로드 준비 중",
+  "ads.exportGateDesc": "짧은 스폰서 대기를 통해 구독 없이 MP4 내보내기를 100% 무료로 제공합니다.",
+  "ads.exportGateWaitBtn": "{seconds}초 후 준비…",
+  "ads.exportGateContinueBtn": "MP4 내보내기 계속",
 };
 
 export default koCore;
