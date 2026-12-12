@@ -7,6 +7,7 @@ const MB: u64 = 1024 * 1024;
 
 pub struct EdgeLimiter {
     api_rate: Rate,
+    seek_hint_rate: Rate,
     sse_inflight: Inflight,
     rate_limit_per_min: isize,
     sse_max_inflight_per_ip: isize,
@@ -61,14 +62,57 @@ pub fn is_node_dataplane_path(norm: &str) -> bool {
     )
 }
 
+pub fn is_seek_hint_path(norm: &str) -> bool {
+    let Some(rest) = norm.strip_prefix("/api/v1/recordings/") else {
+        return false;
+    };
+    let Some(rec_id) = rest.strip_suffix("/seek-hint") else {
+        return false;
+    };
+    !rec_id.is_empty() && !rec_id.contains('/')
+}
+
 impl EdgeLimiter {
     pub fn new(rate_limit_per_min: isize, sse_max_inflight_per_ip: isize) -> Self {
         Self {
             api_rate: Rate::new(Duration::from_secs(60)),
+            seek_hint_rate: Rate::new(Duration::from_secs(60)),
             sse_inflight: Inflight::new(),
             rate_limit_per_min,
             sse_max_inflight_per_ip,
         }
+    }
+
+    fn check_and_observe(
+        rate: &Rate,
+        token_key: Option<&[u8; 33]>,
+        token_limit: isize,
+        ip_key: &(&str, &str),
+        ip_limit: isize,
+    ) -> Result<(), isize> {
+        // Peek with delta=0 before incrementing so rejected 429 requests do not
+        // inflate the estimator and extend lockout windows.
+        if let Some(tk) = token_key {
+            let cur = rate.observe(tk, 0);
+            if cur < 0 || cur >= token_limit {
+                return Err(token_limit);
+            }
+        }
+        let cur_ip = rate.observe(ip_key, 0);
+        if cur_ip < 0 || cur_ip >= ip_limit {
+            return Err(ip_limit);
+        }
+        if let Some(tk) = token_key {
+            let count = rate.observe(tk, 1);
+            if count < 0 || count > token_limit {
+                return Err(token_limit);
+            }
+        }
+        let ip_count = rate.observe(ip_key, 1);
+        if ip_count < 0 || ip_count > ip_limit {
+            return Err(ip_limit);
+        }
+        Ok(())
     }
 
     pub fn should_rate_limit(path: &str) -> bool {
@@ -129,11 +173,26 @@ impl EdgeLimiter {
         // Only Bearer credentials participate in general API token bucketing; never let
         // arbitrary X-Node-Auth headers amplify per-IP limits on regular API endpoints.
         let token_key = client_token_key(auth_header);
-        if let Some(ref tk) = token_key {
-            let count = self.api_rate.observe(tk, 1);
-            if count < 0 || count > self.rate_limit_per_min {
-                return Err(self.rate_limit_per_min);
-            }
+        if is_seek_hint_path(&norm) {
+            // Isolate best-effort HLS cache-warming hints from general API traffic so
+            // heavy scrubbing on multi-hour recordings can never starve /playback or SSE tickets.
+            let seek_limit = self
+                .rate_limit_per_min
+                .saturating_mul(2)
+                .min(360)
+                .max(self.rate_limit_per_min);
+            let ip_limit = if token_key.is_some() {
+                seek_limit.max(seek_limit.saturating_mul(5).min(1200))
+            } else {
+                seek_limit
+            };
+            return Self::check_and_observe(
+                &self.seek_hint_rate,
+                token_key.as_ref(),
+                seek_limit,
+                &("seek_ip", client_ip),
+                ip_limit,
+            );
         }
 
         let ip_limit = if token_key.is_some() {
@@ -142,11 +201,13 @@ impl EdgeLimiter {
         } else {
             self.rate_limit_per_min
         };
-        let ip_count = self.api_rate.observe(&("ip", client_ip), 1);
-        if ip_count < 0 || ip_count > ip_limit {
-            return Err(ip_limit);
-        }
-        Ok(())
+        Self::check_and_observe(
+            &self.api_rate,
+            token_key.as_ref(),
+            self.rate_limit_per_min,
+            &("ip", client_ip),
+            ip_limit,
+        )
     }
 
     pub fn acquire_sse_guard(&self, path: &str, client_ip: &str) -> Result<Option<Guard>, isize> {
@@ -314,5 +375,36 @@ mod tests {
                 "198.51.100.20"
             )
             .is_ok());
+    }
+
+    #[test]
+    fn test_seek_hint_uses_isolated_bucket_and_rejected_429_does_not_inflate_general() {
+        assert!(is_seek_hint_path(
+            "/api/v1/recordings/01a26800-4d0c-7f23-82d1-8f2d34eac7f8/seek-hint"
+        ));
+        assert!(!is_seek_hint_path("/api/v1/recordings/seek-hint"));
+        assert!(!is_seek_hint_path("/api/v1/recordings/a/b/seek-hint"));
+
+        let limiter = EdgeLimiter::new(2, 4);
+        let auth = Some("Bearer sk_test_seek_token_123");
+        let ip = "198.51.100.55";
+        let hint_path = "/api/v1/recordings/01a26800-4d0c-7f23-82d1-8f2d34eac7f8/seek-hint";
+
+        // seek-hint gets 2x general limit (4) in its own bucket
+        for _ in 0..4 {
+            assert!(limiter.check_api_rate(hint_path, auth, None, ip).is_ok());
+        }
+        assert!(limiter.check_api_rate(hint_path, auth, None, ip).is_err());
+
+        // Exhausting seek-hint must never consume the general API bucket
+        assert!(limiter
+            .check_api_rate("/api/v1/events/ticket", auth, None, ip)
+            .is_ok());
+        assert!(limiter
+            .check_api_rate("/api/v1/users/me", auth, None, ip)
+            .is_ok());
+        assert!(limiter
+            .check_api_rate("/api/v1/users/me", auth, None, ip)
+            .is_err());
     }
 }

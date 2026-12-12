@@ -61,6 +61,7 @@ _PREFETCH_TASKS: set[asyncio.Task] = set()
 _PREFETCH_TASKS_BY_PREFIX: dict[str, set[asyncio.Task]] = {}
 _PLAYBACK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
+_AHEAD_WARM_TASKS: dict[str, tuple[int, asyncio.Task]] = {}
 _DB_PERSIST_TASKS: set[asyncio.Task] = set()
 _DB_PERSIST_TASKS_MAX = 32
 _PREFETCH_RE = re.compile(r"^seg_(\d{5,8})(?:_(?:part|p)(\d+))?\.(?:ts|m4s)$", re.IGNORECASE)
@@ -147,12 +148,65 @@ def _cancel_stale_background_tasks(
             task = _SEEK_WARM_TASKS.pop(task_key, None)
             if task is not None and task is not current and not task.done():
                 task.cancel()
+    for pfx in list(_AHEAD_WARM_TASKS.keys()):
+        if pfx != active_prefix or cancel_same_prefix_prefetch:
+            entry = _AHEAD_WARM_TASKS.pop(pfx, None)
+            if entry is not None:
+                _ahead_idx, ahead_task = entry
+                if ahead_task is not current and not ahead_task.done():
+                    ahead_task.cancel()
     for pfx in list(_PREFETCH_TASKS_BY_PREFIX.keys()):
         if pfx != active_prefix or cancel_same_prefix_prefetch:
             tasks = list(_PREFETCH_TASKS_BY_PREFIX.pop(pfx, ()))
             for task in tasks:
                 if task is not current and not task.done():
                     task.cancel()
+
+
+def _parse_seek_task_index(prefix: str, task_key: str) -> int | None:
+    marker = f"{prefix}:seek:"
+    if not task_key.startswith(marker):
+        return None
+    rest = task_key[len(marker):]
+    seg_part = rest.split(":", 1)[0]
+    if not seg_part.isdigit():
+        return None
+    return int(seg_part)
+
+
+def _cancel_distant_same_prefix_tasks(prefix: str, current_seg: int) -> None:
+    """Cancel abandoned seek/ahead/prefetch jobs for the same video after a deep jump.
+
+    Even if a client's POST /seek-hint was skipped, delayed, or rate-limited, fetching a
+    segment far from older warm targets immediately frees Telegram bandwidth and unblocks
+    `_wait_for_active_seeks` for the new playback position.
+    """
+    current = asyncio.current_task()
+    cancelled_distant = False
+    for task_key in list(_SEEK_WARM_TASKS.keys()):
+        idx = _parse_seek_task_index(prefix, task_key)
+        if idx is None:
+            continue
+        if current_seg < idx - 1 or current_seg > idx + 5:
+            stale_task = _SEEK_WARM_TASKS.pop(task_key, None)
+            if stale_task is not None and stale_task is not current and not stale_task.done():
+                stale_task.cancel()
+                cancelled_distant = True
+
+    ahead_entry = _AHEAD_WARM_TASKS.get(prefix)
+    if ahead_entry is not None:
+        ahead_idx, ahead_task = ahead_entry
+        if current_seg < ahead_idx - 1 or current_seg > ahead_idx + 6:
+            _AHEAD_WARM_TASKS.pop(prefix, None)
+            if ahead_task is not current and not ahead_task.done():
+                ahead_task.cancel()
+                cancelled_distant = True
+
+    if cancelled_distant:
+        tasks = list(_PREFETCH_TASKS_BY_PREFIX.pop(prefix, ()))
+        for task in tasks:
+            if task is not current and not task.done():
+                task.cancel()
 
 
 def _is_public_telegram_api(api_base: str) -> bool:
@@ -1356,6 +1410,18 @@ async def warm_ahead_cache(
     start_idx = max(0, int(target_segment))
     end_idx = start_idx + window
 
+    existing_entry = _AHEAD_WARM_TASKS.get(prefix)
+    if existing_entry is not None:
+        active_start, active_task = existing_entry
+        if not active_task.done():
+            if active_start <= start_idx <= active_start + 2:
+                return
+            if start_idx < active_start or start_idx > active_start + 4:
+                _AHEAD_WARM_TASKS.pop(prefix, None)
+                active_task.cancel()
+        else:
+            _AHEAD_WARM_TASKS.pop(prefix, None)
+
     async def _runner() -> None:
         try:
             async with session_scope() as session:
@@ -1414,8 +1480,13 @@ async def warm_ahead_cache(
             raise
         except Exception as exc:  # noqa: BLE001
             log.debug("playback.ahead_warm_failed", prefix=prefix, error=_mask_string(str(exc)))
+        finally:
+            cur = _AHEAD_WARM_TASKS.get(prefix)
+            if cur is not None and cur[1] is asyncio.current_task():
+                _AHEAD_WARM_TASKS.pop(prefix, None)
 
     task = asyncio.create_task(_runner())
+    _AHEAD_WARM_TASKS[prefix] = (start_idx, task)
     _track_prefetch_task(prefix, task)
 
 
@@ -2138,12 +2209,14 @@ async def serve_media_telegram(
     if is_hls_seg:
         _cancel_stale_background_tasks(prefix)
         seg_pos = _parse_segment_index(key)
-        if seg_pos is not None and seg_pos[0] > 5:
-            # Viewer jumped past the opening warm window; cancel opening seg_0..5
-            # warming immediately so it stops competing with deep-seek traffic.
-            opening_task = _PLAYBACK_WARM_TASKS.pop(prefix, None)
-            if opening_task and not opening_task.done():
-                opening_task.cancel()
+        if seg_pos is not None:
+            _cancel_distant_same_prefix_tasks(prefix, seg_pos[0])
+            if seg_pos[0] > 5:
+                # Viewer jumped past the opening warm window; cancel opening seg_0..5
+                # warming immediately so it stops competing with deep-seek traffic.
+                opening_task = _PLAYBACK_WARM_TASKS.pop(prefix, None)
+                if opening_task and not opening_task.done():
+                    opening_task.cancel()
 
     cache_path = store.cache_path_for(key)
 

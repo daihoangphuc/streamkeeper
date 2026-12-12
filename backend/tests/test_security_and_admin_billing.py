@@ -634,6 +634,38 @@ async def test_tiered_rate_limiter_billing_auth_and_exemptions(monkeypatch):
             )
             assert r_hz.status_code == 200
 
+        # 5. seek-hint uses an isolated bucket so scrubbing never starves general API routes
+        monkeypatch.setattr(settings, "rate_limit_api_requests_per_minute", 2)
+        reset_rate_limit_state()
+        seek_rec_id = uuid4()
+        for _ in range(4):
+            r_hint = await client.post(
+                f"/api/v1/recordings/{seek_rec_id}/seek-hint?time_seconds=120",
+                headers={
+                    "Authorization": f"Bearer {member_key}",
+                    "X-Forwarded-For": "198.51.100.40",
+                },
+            )
+            assert r_hint.status_code == 404  # unknown recording, NOT 429 (limit=4 when general=2)
+            assert r_hint.headers.get("x-ratelimit-limit") == "4"
+        r_hint_429 = await client.post(
+            f"/api/v1/recordings/{seek_rec_id}/seek-hint?time_seconds=180",
+            headers={
+                "Authorization": f"Bearer {member_key}",
+                "X-Forwarded-For": "198.51.100.40",
+            },
+        )
+        assert r_hint_429.status_code == 429
+        # General API endpoints for the SAME user + IP remain completely unaffected!
+        r_me = await client.get(
+            "/api/v1/users/me",
+            headers={
+                "Authorization": f"Bearer {member_key}",
+                "X-Forwarded-For": "198.51.100.40",
+            },
+        )
+        assert r_me.status_code == 200
+
 
 @pytest.mark.asyncio
 async def test_suspended_user_delayed_order_paid_does_not_upgrade_and_writes_audit_log(monkeypatch):

@@ -6,7 +6,7 @@ import {
   parseStoryboardVtt,
   type StoryData,
 } from "@/components/video-storyboard";
-import { api, apiUrl, describeApiError } from "@/lib/api-client";
+import { api, ApiError, apiUrl, describeApiError } from "@/lib/api-client";
 import { translate } from "@/lib/i18n";
 import {
   type BufferCodecsLike,
@@ -22,7 +22,9 @@ import {
   trackModeAtTime,
 } from "@/lib/hls-track-mode";
 import {
+  bufferedAheadSeconds,
   clearWatchProgress,
+  computeSeekHintBackoffUntil,
   findBufferedGapJumpTarget,
   getResumeSeconds,
   getWatchProgress,
@@ -32,6 +34,7 @@ import {
   saveWatchProgress,
   shouldDispatchHoverWarm,
   shouldDispatchPlayheadAheadWarm,
+  shouldDispatchSeekWarm,
 } from "@/lib/player-prefs";
 import { recordingsRepository } from "@/lib/repositories/recordings";
 
@@ -156,6 +159,7 @@ export function useHlsPlayer({
   const audioRangesRef = useRef<TimeRange[]>([]);
   const hasTrackMapRef = useRef(false);
   const seekToSecondsRef = useRef<(targetSec: number) => void>(() => {});
+  const seekByDebouncedRef = useRef<(targetSec: number) => void>(() => {});
   const onDurationResolvedRef = useRef(onDurationResolved);
   const loadedRecordingIdRef = useRef<string | null>(null);
   const hasLoadedSourceRef = useRef(false);
@@ -358,7 +362,15 @@ export function useHlsPlayer({
     let throttleTimer: number | null = null;
     let hoverHintTimer: number | null = null;
     let aheadWarmTimer: number | null = null;
+    let seekCoalesceTimer: number | null = null;
+    let seekFrameFallbackTimer: number | null = null;
     let pendingAheadFrontierSec = 0;
+    let pendingSeekHintSec = 0;
+    let seekHintBackoffUntil = 0;
+    let lastExplicitSeekTarget = -1;
+    let lastExplicitSeekAt = 0;
+    let lastPlayingTime = 0;
+    let internalNudgeUntil = 0;
 
     const applyMediaPrefs = () => {
       video.volume = volumeRef.current;
@@ -422,13 +434,22 @@ export function useHlsPlayer({
       return out;
     };
 
-    let lastHintSentAt = 0;
-    let lastHintBucket = -1;
+    const seekHintState = { lastBucket: -1, lastSentAt: 0 };
     let seekHintAbort: AbortController | null = null;
     const hoverHintState = { lastBucket: -1, lastSentAt: 0 };
     const aheadHintState = { lastBucket: -1, lastSentAt: 0 };
+    const recordSeekHintError = (err: unknown) => {
+      if (err instanceof ApiError && err.status === 429) {
+        const until = computeSeekHintBackoffUntil(performance.now(), err.retryAfterSeconds);
+        if (until > seekHintBackoffUntil) {
+          seekHintBackoffUntil = until;
+        }
+      }
+    };
     const dispatchAheadWarm = (frontierSec: number) => {
       if (!isHls || destroyed || !Number.isFinite(frontierSec) || frontierSec <= 0) return;
+      const nowMs = performance.now();
+      if (nowMs < seekHintBackoffUntil) return;
       if (
         Number.isFinite(video.duration) &&
         video.duration > 0 &&
@@ -438,12 +459,12 @@ export function useHlsPlayer({
       }
       const ranges = readBufferedRanges();
       if (isTimeInBufferedRanges(ranges, frontierSec, 1.0)) return;
-      const nowMs = performance.now();
       const gate = shouldDispatchPlayheadAheadWarm(
         aheadHintState,
         frontierSec,
         video.duration,
         nowMs,
+        { bucketSec: 20, minIntervalMs: 6_000, sameBucketCooldownMs: 30_000 },
       );
       if (gate.shouldSend) {
         if (aheadWarmTimer !== null) {
@@ -457,13 +478,13 @@ export function useHlsPlayer({
           .post(
             `/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${frontierSec.toFixed(2)}&ahead=true`,
           )
-          .catch(() => {});
+          .catch(recordSeekHintError);
         return;
       }
       if (aheadHintState.lastBucket >= 0 && gate.bucket !== aheadHintState.lastBucket) {
         pendingAheadFrontierSec = Math.max(pendingAheadFrontierSec, frontierSec);
         if (aheadWarmTimer === null) {
-          const delayMs = Math.max(250, 4_050 - (nowMs - aheadHintState.lastSentAt));
+          const delayMs = Math.max(250, 6_050 - (nowMs - aheadHintState.lastSentAt));
           aheadWarmTimer = window.setTimeout(() => {
             aheadWarmTimer = null;
             const target = pendingAheadFrontierSec;
@@ -477,10 +498,15 @@ export function useHlsPlayer({
     };
     const dispatchSeekHint = (timeSec: number, hover = false) => {
       if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
-      if (isTimeInBufferedRanges(readBufferedRanges(), timeSec)) return;
       const nowMs = performance.now();
+      if (nowMs < seekHintBackoffUntil) return;
+      if (isTimeInBufferedRanges(readBufferedRanges(), timeSec)) return;
       if (hover) {
-        const gate = shouldDispatchHoverWarm(hoverHintState, timeSec, nowMs);
+        const gate = shouldDispatchHoverWarm(hoverHintState, timeSec, nowMs, {
+          bucketSec: 15,
+          minIntervalMs: 1_800,
+          sameBucketCooldownMs: 20_000,
+        });
         if (!gate.shouldSend) return;
         hoverHintState.lastBucket = gate.bucket;
         hoverHintState.lastSentAt = nowMs;
@@ -488,13 +514,33 @@ export function useHlsPlayer({
           .post(
             `/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${timeSec.toFixed(2)}&hover=true`,
           )
-          .catch(() => {});
+          .catch(recordSeekHintError);
         return;
       }
-      const bucket = Math.round(timeSec / 2);
-      if (bucket === lastHintBucket && nowMs - lastHintSentAt < 500) return;
-      lastHintBucket = bucket;
-      lastHintSentAt = nowMs;
+      const gate = shouldDispatchSeekWarm(seekHintState, timeSec, nowMs);
+      if (!gate.shouldSend) {
+        if (gate.deferMs > 0) {
+          pendingSeekHintSec = timeSec;
+          if (seekCoalesceTimer === null) {
+            seekCoalesceTimer = window.setTimeout(() => {
+              seekCoalesceTimer = null;
+              const deferredTarget = pendingSeekHintSec;
+              pendingSeekHintSec = 0;
+              if (!destroyed && deferredTarget > 0) {
+                dispatchSeekHint(deferredTarget, false);
+              }
+            }, gate.deferMs);
+          }
+        }
+        return;
+      }
+      if (seekCoalesceTimer !== null) {
+        window.clearTimeout(seekCoalesceTimer);
+        seekCoalesceTimer = null;
+      }
+      pendingSeekHintSec = 0;
+      seekHintState.lastBucket = gate.bucket;
+      seekHintState.lastSentAt = nowMs;
       if (seekHintAbort) {
         seekHintAbort.abort();
       }
@@ -506,7 +552,7 @@ export function useHlsPlayer({
           undefined,
           { signal: controller.signal },
         )
-        .catch(() => {});
+        .catch(recordSeekHintError);
     };
 
     cancelHoverSeekHintRef.current = () => {
@@ -518,6 +564,10 @@ export function useHlsPlayer({
 
     scheduleHoverSeekHintRef.current = (timeSec: number) => {
       if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
+      if (performance.now() < seekHintBackoffUntil) {
+        cancelHoverSeekHintRef.current();
+        return;
+      }
       if (isTimeInBufferedRanges(readBufferedRanges(), timeSec)) {
         cancelHoverSeekHintRef.current();
         return;
@@ -529,11 +579,12 @@ export function useHlsPlayer({
         if (!destroyed && !isScrubbingRef.current) {
           dispatchSeekHint(target, true);
         }
-      }, 220);
+      }, 280);
     };
 
     sendSeekHintRef.current = (timeSec: number, immediate = false) => {
       if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
+      if (performance.now() < seekHintBackoffUntil) return;
       if (immediate) {
         if (seekHintTimer !== null) {
           window.clearTimeout(seekHintTimer);
@@ -546,8 +597,8 @@ export function useHlsPlayer({
         dispatchSeekHint(timeSec);
         return;
       }
-      // Trailing settle debounce while dragging: only pre-warm if the user pauses
-      // on a scrub timestamp instead of spamming intermediate segments along the drag.
+      // Trailing settle debounce while dragging or tapping keyboard arrows:
+      // coalesce rapid jumps into one seek-hint at the final landing position.
       if (throttleTimer !== null) {
         window.clearTimeout(throttleTimer);
       }
@@ -555,15 +606,17 @@ export function useHlsPlayer({
       throttleTimer = window.setTimeout(() => {
         throttleTimer = null;
         if (!destroyed) dispatchSeekHint(target);
-      }, 250);
+      }, 220);
     };
 
-    seekToSecondsRef.current = (rawTargetSec: number) => {
+    const seekToSecondsWithOpts = (rawTargetSec: number, debounceHint = false) => {
       if (destroyed) return;
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
       const clamped = Math.max(0, Math.min(dur, rawTargetSec));
       const floorSec = Math.floor(clamped);
       currentTimeRef.current = floorSec;
+      lastExplicitSeekTarget = clamped;
+      lastExplicitSeekAt = performance.now();
       if (timeDisplayRef.current) {
         timeDisplayRef.current.textContent = formatPlayerTime(floorSec);
       }
@@ -575,14 +628,18 @@ export function useHlsPlayer({
       if (isHls && hasTrackMapRef.current && sessionTrackMode !== "unknown") {
         const desiredMode = trackModeAtTime(audioRangesRef.current, clamped);
         if (desiredMode !== sessionTrackMode && switchTrackMode) {
-          sendSeekHintRef.current(clamped, true);
+          sendSeekHintRef.current(clamped, !debounceHint);
           switchTrackMode(desiredMode, clamped);
           return;
         }
       }
-      sendSeekHintRef.current(clamped, true);
+      sendSeekHintRef.current(clamped, !debounceHint);
       video.currentTime = clamped;
     };
+
+    seekToSecondsRef.current = (rawTargetSec: number) => seekToSecondsWithOpts(rawTargetSec, false);
+    seekByDebouncedRef.current = (rawTargetSec: number) =>
+      seekToSecondsWithOpts(rawTargetSec, true);
 
     const onWaiting = () => {
       if (isSwitchingTrackMode) return;
@@ -629,9 +686,13 @@ export function useHlsPlayer({
     };
     const onSeeked = () => {
       if (isSwitchingTrackMode) return;
+      if (seekFrameFallbackTimer !== null) {
+        window.clearTimeout(seekFrameFallbackTimer);
+        seekFrameFallbackTimer = null;
+      }
       if (seekStartedAt === null) {
-        if (sessionTrackMode === "audio") {
-          seekAwaitingFrame = false;
+        seekAwaitingFrame = false;
+        if (sessionTrackMode === "audio" || video.readyState >= 2) {
           setIsBuffering(false);
         }
         return;
@@ -641,8 +702,14 @@ export function useHlsPlayer({
       const targetSeconds = seekTargetSeconds;
       const generation = seekGeneration;
       seekStartedAt = null;
+      let reported = false;
       const reportSeek = () => {
-        if (generation !== seekGeneration) return;
+        if (reported || generation !== seekGeneration) return;
+        reported = true;
+        if (seekFrameFallbackTimer !== null) {
+          window.clearTimeout(seekFrameFallbackTimer);
+          seekFrameFallbackTimer = null;
+        }
         seekAwaitingFrame = false;
         setIsBuffering(false);
         console.info("[streamkeeper.playback] seek-frame", {
@@ -652,11 +719,15 @@ export function useHlsPlayer({
         });
       };
       if (
+        !video.paused &&
         sessionTrackMode !== "audio" &&
         video.videoWidth > 0 &&
         typeof video.requestVideoFrameCallback === "function"
       ) {
         video.requestVideoFrameCallback(reportSeek);
+        // Safety fallback: if the browser does not paint a new frame (duplicate frame or
+        // stalled decoder), never leave seekAwaitingFrame/isBuffering stuck forever.
+        seekFrameFallbackTimer = window.setTimeout(reportSeek, 250);
       } else {
         window.requestAnimationFrame(reportSeek);
       }
@@ -740,7 +811,6 @@ export function useHlsPlayer({
       updateBufferBar();
       persistWatchProgress(false);
       if (
-        isHls &&
         !video.paused &&
         !video.ended &&
         !video.seeking &&
@@ -748,13 +818,20 @@ export function useHlsPlayer({
         Number.isFinite(video.currentTime)
       ) {
         const now = video.currentTime;
-        const ranges = readBufferedRanges();
-        for (const r of ranges) {
-          if (r.start - 0.5 <= now && now <= r.end + 0.5) {
-            if (r.end - now < 35) {
-              dispatchAheadWarm(r.end + 1.0);
+        if (Math.abs(now - lastPlayingTime) >= 0.08) {
+          lastPlayingTime = now;
+          seekAwaitingFrame = false;
+          setIsBuffering(false);
+        }
+        if (isHls) {
+          const ranges = readBufferedRanges();
+          for (const r of ranges) {
+            if (r.start - 0.5 <= now && now <= r.end + 0.5) {
+              if (r.end - now < 35) {
+                dispatchAheadWarm(r.end + 1.0);
+              }
+              break;
             }
-            break;
           }
         }
       }
@@ -808,24 +885,37 @@ export function useHlsPlayer({
     const onSeeking = () => {
       if (isSwitchingTrackMode) return;
       setIsEnded(false);
+      const nowMs = performance.now();
+      const target = video.currentTime;
+      const isRecentExplicit =
+        nowMs - lastExplicitSeekAt < 450 && Math.abs(target - lastExplicitSeekTarget) <= 1.5;
+      const isInternalTinyNudge =
+        nowMs < internalNudgeUntil ||
+        (!isRecentExplicit &&
+          !isScrubbingRef.current &&
+          Math.abs(target - lastPlayingTime) < 1.5 &&
+          video.readyState >= 2);
+      if (isInternalTinyNudge) {
+        return;
+      }
       setIsBuffering(true);
       seekGeneration += 1;
       seekAwaitingFrame = true;
-      seekStartedAt = performance.now();
-      seekTargetSeconds = video.currentTime;
+      seekStartedAt = nowMs;
+      seekTargetSeconds = target;
       if (
         pendingModeBoundary &&
-        !fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, video.currentTime)
+        !fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, target)
       ) {
         pendingModeBoundary = null;
       }
-      if (isHls && video.currentTime > 0) {
+      // Avoid duplicate seek-hint when seekToSecondsWithOpts already queued/sent it.
+      if (isHls && target > 0 && !isRecentExplicit) {
         if (seekHintTimer) window.clearTimeout(seekHintTimer);
-        const target = video.currentTime;
         seekHintTimer = window.setTimeout(() => {
           seekHintTimer = null;
           dispatchSeekHint(target);
-        }, 120);
+        }, 140);
       }
     };
 
@@ -877,8 +967,15 @@ export function useHlsPlayer({
             return;
           }
           let fragLoadingSince = 0;
-          const mountHls = (mountStartPos: number, resumeAfterMount: boolean) => {
+          let fragLoadingStart: number | null = null;
+          let fragLoadingEnd: number | null = null;
+          const clearFragLoadingState = () => {
             fragLoadingSince = 0;
+            fragLoadingStart = null;
+            fragLoadingEnd = null;
+          };
+          const mountHls = (mountStartPos: number, resumeAfterMount: boolean) => {
+            clearFragLoadingState();
             pendingResumeAfterSwitch = resumeAfterMount;
             const instance = new Hls({
               manifestLoadPolicy: {
@@ -899,7 +996,9 @@ export function useHlsPlayer({
               },
               fragLoadPolicy: {
                 default: {
-                  maxTimeToFirstByteMs: 15_000,
+                  // Match backend origin download timeout (25s) so cold 15-18 MB 20s segments
+                  // finish on the first request instead of aborting at 15s and restarting at 0%.
+                  maxTimeToFirstByteMs: 25_000,
                   maxLoadTimeMs: 60_000,
                   timeoutRetry: { maxNumRetry: 2, retryDelayMs: 400, maxRetryDelayMs: 1_500 },
                   errorRetry: { maxNumRetry: 3, retryDelayMs: 400, maxRetryDelayMs: 2_000 },
@@ -1048,9 +1147,33 @@ export function useHlsPlayer({
                 }
               },
             );
-            instance.on(Hls.Events.FRAG_LOADING, () => {
+            instance.on(
+              Hls.Events.FRAG_LOADING,
+              (
+                _evt: unknown,
+                data: { frag?: { start?: number; end?: number; duration?: number } },
+              ) => {
+                if (instance !== hls) return;
+                fragLoadingSince = performance.now();
+                const frag = data?.frag;
+                if (frag && Number.isFinite(frag.start)) {
+                  fragLoadingStart = frag.start!;
+                  fragLoadingEnd = Number.isFinite(frag.end)
+                    ? frag.end!
+                    : frag.start! + (Number.isFinite(frag.duration) ? frag.duration! : 20);
+                } else {
+                  fragLoadingStart = null;
+                  fragLoadingEnd = null;
+                }
+              },
+            );
+            instance.on(Hls.Events.FRAG_LOAD_EMERGENCY_ABORTED, () => {
               if (instance !== hls) return;
-              fragLoadingSince = performance.now();
+              clearFragLoadingState();
+            });
+            instance.on(Hls.Events.BUFFER_APPENDED, () => {
+              if (instance !== hls) return;
+              clearFragLoadingState();
             });
             instance.on(
               Hls.Events.FRAG_LOADED,
@@ -1058,7 +1181,7 @@ export function useHlsPlayer({
                 _evt: unknown,
                 data: { frag?: { start?: number; end?: number; duration?: number } },
               ) => {
-                fragLoadingSince = 0;
+                clearFragLoadingState();
                 netErrors = 0;
                 mediaErrors = 0;
                 if (instance !== hls) return;
@@ -1079,7 +1202,7 @@ export function useHlsPlayer({
             );
             instance.on(Hls.Events.ERROR, (_evt: unknown, data: HlsErrorPayload) => {
               if (instance !== hls) return;
-              fragLoadingSince = 0;
+              clearFragLoadingState();
               if (data.type === Hls.ErrorTypes.MEDIA_ERROR && data.frag) {
                 const fragMode = detectFragTrackMode(data.frag.elementaryStreams);
                 if (
@@ -1101,9 +1224,11 @@ export function useHlsPlayer({
                 const jumpTarget = findBufferedGapJumpTarget(
                   readBufferedRanges(),
                   video.currentTime,
+                  { maxGapSec: 2.5 },
                 );
                 if (jumpTarget !== null && Number.isFinite(jumpTarget)) {
                   try {
+                    internalNudgeUntil = performance.now() + 800;
                     video.currentTime = jumpTarget;
                   } catch {
                     /* ignore seek race during buffer update */
@@ -1275,46 +1400,164 @@ export function useHlsPlayer({
           }
 
           let stallSince = 0;
+          let lastWatchdogTime = -1;
+          let stallRecoveryStage = 0;
+          let lastRecoveryAt = 0;
+          let softRemountCount = 0;
+          let lastSoftRemountTime = -1;
           watchdogTimer = window.setInterval(() => {
             if (
               destroyed ||
               isSwitchingTrackMode ||
               video.paused ||
               video.ended ||
-              video.readyState >= 2
+              isScrubbingRef.current
             ) {
               stallSince = 0;
+              stallRecoveryStage = 0;
+              lastWatchdogTime = Number.isFinite(video.currentTime) ? video.currentTime : -1;
               return;
             }
+            const ct = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+            // Track actual playhead advancement rather than video.readyState >= 2:
+            // Chromium often freezes mid-video with readyState === HAVE_CURRENT_DATA (2)
+            // at PTS/DTS gaps on >1h recordings while spinning the loading overlay forever.
+            if (lastWatchdogTime >= 0 && Math.abs(ct - lastWatchdogTime) >= 0.05) {
+              lastWatchdogTime = ct;
+              stallSince = 0;
+              stallRecoveryStage = 0;
+              return;
+            }
+            lastWatchdogTime = ct;
+
             if (
               pendingModeBoundary &&
-              fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, video.currentTime)
+              fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, ct)
             ) {
               stallSince = 0;
-              switchTrackMode?.(pendingModeBoundary.targetMode, video.currentTime);
+              stallRecoveryStage = 0;
+              switchTrackMode?.(pendingModeBoundary.targetMode, ct);
               return;
             }
+
             const now = performance.now();
-            // Do not abort an active cold-origin fragment transfer mid-flight;
-            // fragLoadPolicy enforces its own 15s TTFB / retry budget.
-            if (fragLoadingSince > 0 && now - fragLoadingSince < 16_000) {
+            const ranges = readBufferedRanges();
+            const aheadSec = bufferedAheadSeconds(ranges, ct);
+            const loadingNearPlayhead =
+              fragLoadingSince > 0 &&
+              now - fragLoadingSince < 26_000 &&
+              (fragLoadingStart === null ||
+                fragCoversTime(fragLoadingStart, fragLoadingEnd ?? fragLoadingStart + 25, ct, 4.0));
+
+            // Only wait on an active fragment download when the playhead itself lacks
+            // buffered runway AND that download is actually fetching near currentTime.
+            // A prefetch 30s ahead must never mask a decoder stall at currentTime.
+            if (aheadSec < 0.5 && loadingNearPlayhead) {
               stallSince = 0;
               return;
             }
+
             if (!stallSince) stallSince = now;
-            if (now - stallSince >= 4_000) {
-              stallSince = 0;
-              const jumpTarget = findBufferedGapJumpTarget(readBufferedRanges(), video.currentTime);
+            const stalledMs = now - stallSince;
+            const sinceRecovery = now - lastRecoveryAt;
+            const dur =
+              Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
+
+            // Stage 1 (>= 3.5s frozen): jump across a buffered hole (up to 8s), nudge out of
+            // an in-buffer MSE stall, or warm + reload an unbuffered cold segment.
+            if (stalledMs >= 3_500 && stallRecoveryStage === 0) {
+              stallRecoveryStage = 1;
+              lastRecoveryAt = now;
+              const jumpTarget = findBufferedGapJumpTarget(ranges, ct, { maxGapSec: 8.0 });
               if (jumpTarget !== null && Number.isFinite(jumpTarget)) {
                 try {
+                  internalNudgeUntil = now + 800;
                   video.currentTime = jumpTarget;
                   return;
                 } catch {
-                  /* fall through to startLoad */
+                  /* fall through */
+                }
+              }
+              if (aheadSec < 0.5) {
+                dispatchSeekHint(ct, false);
+                if (!loadingNearPlayhead) {
+                  try {
+                    hls?.startLoad(ct);
+                  } catch {
+                    /* ignore if destroyed */
+                  }
+                }
+              } else if (ct + 0.15 < dur - 0.1) {
+                try {
+                  internalNudgeUntil = now + 800;
+                  video.currentTime = ct + 0.15;
+                  void video.play().catch(() => {});
+                } catch {
+                  /* ignore nudge failure */
+                }
+              }
+              return;
+            }
+
+            // Stage 2 (>= 7.5s frozen at same spot): jump a wider hole or reset wedged MSE decoder.
+            if (stalledMs >= 7_500 && stallRecoveryStage === 1 && sinceRecovery >= 3_500) {
+              stallRecoveryStage = 2;
+              lastRecoveryAt = now;
+              const wideJump = findBufferedGapJumpTarget(ranges, ct, { maxGapSec: 15.0 });
+              if (wideJump !== null && Number.isFinite(wideJump)) {
+                try {
+                  internalNudgeUntil = now + 800;
+                  video.currentTime = wideJump;
+                  return;
+                } catch {
+                  /* fall through */
                 }
               }
               try {
-                hls?.startLoad(video.currentTime);
+                hls?.recoverMediaError();
+                void video.play().catch(() => {});
+              } catch {
+                /* ignore */
+              }
+              return;
+            }
+
+            // Stage 3 (>= 13s frozen at same spot): soft-remount HLS past the wedged boundary.
+            if (stalledMs >= 13_000 && stallRecoveryStage === 2 && sinceRecovery >= 4_500) {
+              stallRecoveryStage = 3;
+              lastRecoveryAt = now;
+              const nextTarget =
+                findBufferedGapJumpTarget(ranges, ct, { maxGapSec: 25.0 }) ??
+                (ct + 0.35 < dur - 0.1 ? ct + 0.35 : ct);
+              if (softRemountCount < 2 && Math.abs(ct - lastSoftRemountTime) > 1.0) {
+                softRemountCount += 1;
+                lastSoftRemountTime = ct;
+                stallSince = 0;
+                stallRecoveryStage = 0;
+                const prev = hls;
+                hls = null;
+                if (prev) {
+                  try {
+                    prev.destroy();
+                  } catch {
+                    /* ignore */
+                  }
+                }
+                pendingResumeAfterSwitch = true;
+                recoveryPositionRef.current = nextTarget;
+                resumeAfterRecoveryRef.current = true;
+                video.pause();
+                video.removeAttribute("src");
+                video.load();
+                applyMediaPrefs();
+                if (!destroyed) {
+                  mountHls(nextTarget, true);
+                  dispatchSeekHint(nextTarget, false);
+                }
+                return;
+              }
+              try {
+                hls?.startLoad(nextTarget);
               } catch {
                 /* ignore if destroyed */
               }
@@ -1339,12 +1582,15 @@ export function useHlsPlayer({
       scheduleHoverSeekHintRef.current = () => {};
       cancelHoverSeekHintRef.current = () => {};
       seekToSecondsRef.current = () => {};
+      seekByDebouncedRef.current = () => {};
       if (fatalRetryTimer) window.clearTimeout(fatalRetryTimer);
       if (watchdogTimer !== null) window.clearInterval(watchdogTimer);
       if (seekHintTimer) window.clearTimeout(seekHintTimer);
       if (throttleTimer) window.clearTimeout(throttleTimer);
       if (hoverHintTimer !== null) window.clearTimeout(hoverHintTimer);
       if (aheadWarmTimer !== null) window.clearTimeout(aheadWarmTimer);
+      if (seekCoalesceTimer !== null) window.clearTimeout(seekCoalesceTimer);
+      if (seekFrameFallbackTimer !== null) window.clearTimeout(seekFrameFallbackTimer);
       if (seekHintAbort) {
         seekHintAbort.abort();
         seekHintAbort = null;
@@ -1414,7 +1660,7 @@ export function useHlsPlayer({
       if (!video) return;
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
       const next = Math.max(0, Math.min(dur, video.currentTime + deltaSec));
-      seekToSecondsRef.current(next);
+      seekByDebouncedRef.current(next);
       revealControls();
       showSeekFeedback(`${deltaSec > 0 ? "+" : ""}${deltaSec}s`);
     },

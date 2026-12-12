@@ -2087,8 +2087,85 @@ async def test_warm_ahead_cache_does_not_cancel_opening_playback_warm(tmp_path):
         assert os.path.exists(storage.cache_path_for(f"{prefix}/seg_00007.ts"))
     finally:
         module._PLAYBACK_WARM_TASKS.pop(prefix, None)
+        module._AHEAD_WARM_TASKS.pop(prefix, None)
         opening_task.cancel()
         await asyncio.gather(opening_task, return_exceptions=True)
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_warm_ahead_deduplicates_and_deep_segment_serve_cancels_distant_warm_tasks(tmp_path):
+    """Overlapping warm_ahead_cache calls deduplicate; fetching a far segment cancels stale seeks."""
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    prefix = "sess-deep-cancel-stale"
+    payload = b"S" * 188
+
+    await _seed_object(
+        storage_key=f"{prefix}/seg_00135.ts",
+        file_id="fid_135",
+        state="uploaded",
+        size_bytes=len(payload),
+        content_type="video/mp2t",
+        file_path_cache="/nonexistent/documents/seg_135.ts",
+        file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+
+    async def fake_stream(_file_path: str, chunk_size: int = 65536):
+        yield payload
+
+    storage.client.stream_file = fake_stream
+
+    old_seek_cancelled = asyncio.Event()
+    old_ahead_cancelled = asyncio.Event()
+    nearby_seek_cancelled = asyncio.Event()
+
+    async def hold(flag: asyncio.Event):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            flag.set()
+            raise
+
+    old_seek = asyncio.create_task(hold(old_seek_cancelled))
+    nearby_seek = asyncio.create_task(hold(nearby_seek_cancelled))
+    old_ahead = asyncio.create_task(hold(old_ahead_cancelled))
+    await asyncio.sleep(0)
+
+    module._SEEK_WARM_TASKS[f"{prefix}:seek:10"] = old_seek
+    module._SEEK_WARM_TASKS[f"{prefix}:seek:134"] = nearby_seek
+    module._AHEAD_WARM_TASKS[prefix] = (12, old_ahead)
+
+    try:
+        # Overlapping warm_ahead_cache call near active_start=12 must deduplicate (no new task)
+        await module.warm_ahead_cache(storage, f"{prefix}/index.m3u8", settings, 13, window=2)
+        assert module._AHEAD_WARM_TASKS[prefix][1] is old_ahead
+        assert not old_ahead.done()
+
+        # Serving seg_00135 directly cancels distant seek:10 & ahead:12, keeping nearby seek:134
+        resp = await serve_media_telegram(storage, f"{prefix}/seg_00135.ts", "999", "sig", dl=0, p=1)
+        assert isinstance(resp, FileResponse)
+        await asyncio.gather(old_seek, old_ahead, return_exceptions=True)
+
+        assert old_seek_cancelled.is_set()
+        assert old_ahead_cancelled.is_set()
+        assert not nearby_seek_cancelled.is_set()
+        assert not nearby_seek.done()
+    finally:
+        for t in (old_seek, nearby_seek, old_ahead):
+            t.cancel()
+        await asyncio.gather(old_seek, nearby_seek, old_ahead, return_exceptions=True)
+        module._SEEK_WARM_TASKS.pop(f"{prefix}:seek:10", None)
+        module._SEEK_WARM_TASKS.pop(f"{prefix}:seek:134", None)
+        module._AHEAD_WARM_TASKS.pop(prefix, None)
         await storage.client.close()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)

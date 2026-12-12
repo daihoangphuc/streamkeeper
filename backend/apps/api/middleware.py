@@ -55,6 +55,7 @@ _STRICT_CSP = (
     "form-action 'self'"
 )
 _MULTI_SLASH_RE = re.compile(r"/{2,}")
+_SEEK_HINT_PATH_RE = re.compile(r"^/api/v1/recordings/[^/]+/seek-hint$")
 
 
 def _normalize_api_path(path: str) -> str:
@@ -331,6 +332,11 @@ class RateLimitMiddleware:
             wh_limit = max(300, base_wh * 6) if is_trusted_relay else base_wh
             return ("billing_webhook", wh_limit, wh_limit)
 
+        if method == "POST" and _SEEK_HINT_PATH_RE.fullmatch(path):
+            seek_client = max(general_limit, min(general_limit * 2, 360))
+            seek_ip = max(ip_general, min(ip_general * 2, 1200))
+            return ("seek_hint", seek_client, seek_ip)
+
         if method == "POST" and (
             path == "/api/v1/billing/orders"
             or path == "/api/v1/billing/portal"
@@ -479,9 +485,14 @@ class RateLimitMiddleware:
             method, path, header_map, settings, limit
         )
 
-        # Build bucket checks: always enforce tier bucket + general API bucket.
+        # Build bucket checks: always enforce tier bucket + general API bucket,
+        # except isolated tiers (billing_webhook, seek_hint) that must never starve general API traffic.
         if tier_name == "billing_webhook":
             buckets = [(f"{tier_name}:{ip_key}", per_ip_limit)]
+        elif tier_name == "seek_hint":
+            buckets = [(f"{tier_name}:{client_key}", per_client_limit)]
+            if ip_key != client_key:
+                buckets.append((f"{tier_name}:{ip_key}", per_ip_limit))
         elif tier_name == "api_general":
             buckets = [(client_key, per_client_limit)]
             if ip_key != client_key:

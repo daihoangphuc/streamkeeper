@@ -117,6 +117,7 @@ export class ApiError extends Error {
   readonly url: string;
   readonly correlationId?: string;
   readonly hint?: string;
+  readonly retryAfterSeconds?: number;
 
   constructor(args: {
     kind: ApiErrorKind;
@@ -128,6 +129,7 @@ export class ApiError extends Error {
     issues?: ValidationIssue[];
     correlationId?: string;
     hint?: string;
+    retryAfterSeconds?: number;
     cause?: unknown;
   }) {
     super(args.message);
@@ -140,6 +142,7 @@ export class ApiError extends Error {
     this.url = args.url;
     this.correlationId = args.correlationId;
     this.hint = args.hint;
+    this.retryAfterSeconds = args.retryAfterSeconds;
     if (args.cause !== undefined) this.cause = args.cause;
   }
 

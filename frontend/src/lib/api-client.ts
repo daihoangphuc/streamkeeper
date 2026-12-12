@@ -336,6 +336,21 @@ export async function apiRequest<T = unknown>(
       cfRay ? `Cloudflare Ray ID: ${cfRay}` : null,
     ].filter(Boolean);
 
+    const rawRetryAfter = response.headers.get("retry-after")?.trim();
+    let retryAfterSeconds: number | undefined;
+    if (rawRetryAfter) {
+      if (/^\d+$/.test(rawRetryAfter)) {
+        const parsedSec = Number.parseInt(rawRetryAfter, 10);
+        if (Number.isFinite(parsedSec) && parsedSec > 0) retryAfterSeconds = parsedSec;
+      } else {
+        const dateMs = Date.parse(rawRetryAfter);
+        if (Number.isFinite(dateMs)) {
+          const deltaSec = Math.ceil((dateMs - Date.now()) / 1000);
+          if (deltaSec > 0) retryAfterSeconds = deltaSec;
+        }
+      }
+    }
+
     throw new ApiError({
       kind: "http",
       method,
@@ -346,6 +361,7 @@ export async function apiRequest<T = unknown>(
       correlationId,
       message,
       hint: hintParts.length ? hintParts.join(" · ") : undefined,
+      retryAfterSeconds,
     });
   }
 

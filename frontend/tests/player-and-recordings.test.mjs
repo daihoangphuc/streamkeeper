@@ -231,6 +231,64 @@ await test("player and recordings regressions", async () => {
     const jumpTarget = prefs.findBufferedGapJumpTarget(gappedRanges, 10.0);
     assert.ok(jumpTarget !== null && Math.abs(jumpTarget - 10.39) < 1e-6);
     assert.equal(prefs.findBufferedGapJumpTarget(gappedRanges, 20.0), null);
+    // Wider watchdog gap jump crosses a 4.5s dropped-frame hole on multi-hour recordings
+    const wideHoleRanges = [
+      { start: 2100, end: 2179.0 },
+      { start: 2183.5, end: 2220.0 },
+    ];
+    assert.equal(prefs.findBufferedGapJumpTarget(wideHoleRanges, 2179.0), null);
+    const wideJump = prefs.findBufferedGapJumpTarget(wideHoleRanges, 2179.0, { maxGapSec: 8.0 });
+    assert.ok(wideJump !== null && Math.abs(wideJump - 2183.54) < 1e-6);
+
+    // 7c) Seek-hint bucket/cooldown coalescing, 429 Retry-After backoff, and buffered-ahead probe
+    const seek0 = { lastBucket: -1, lastSentAt: 0 };
+    const firstSeek = prefs.shouldDispatchSeekWarm(seek0, 2179.12, 10_000);
+    assert.deepEqual(firstSeek, { shouldSend: true, bucket: 217, deferMs: 0 });
+    const seek1 = { lastBucket: firstSeek.bucket, lastSentAt: 10_000 };
+    // Duplicate fire in same 10s bucket within 8s cooldown is suppressed with no defer
+    assert.deepEqual(prefs.shouldDispatchSeekWarm(seek1, 2175.0, 10_200), {
+      shouldSend: false,
+      bucket: 217,
+      deferMs: 0,
+    });
+    // Rapid jump to new bucket within 600ms returns trailing deferMs so landing position still warms
+    assert.deepEqual(prefs.shouldDispatchSeekWarm(seek1, 2714.86, 10_250), {
+      shouldSend: false,
+      bucket: 271,
+      deferMs: 350,
+    });
+    assert.deepEqual(prefs.shouldDispatchSeekWarm(seek1, 2714.86, 10_700), {
+      shouldSend: true,
+      bucket: 271,
+      deferMs: 0,
+    });
+    assert.equal(prefs.computeSeekHintBackoffUntil(1_000, undefined), 16_000);
+    assert.equal(prefs.computeSeekHintBackoffUntil(1_000, 2), 6_000);
+    assert.equal(prefs.computeSeekHintBackoffUntil(1_000, 30), 31_000);
+    assert.equal(prefs.computeSeekHintBackoffUntil(1_000, 120), 66_000);
+
+    assert.equal(prefs.bufferedAheadSeconds(wideHoleRanges, 2170), 9);
+    assert.equal(prefs.bufferedAheadSeconds(wideHoleRanges, 2181), 0);
+
+    const hlsPlayerSrc = fs.readFileSync(
+      path.resolve(root, "src/components/player/use-hls-player.ts"),
+      "utf8",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /computeSeekHintBackoffUntil/,
+      "use-hls-player.ts must back off seek-hint requests when server returns 429",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /maxTimeToFirstByteMs:\s*25_000/,
+      "use-hls-player.ts must align fragment TTFB timeout with backend 25s Telegram download budget",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /lastWatchdogTime[\s\S]*recoverMediaError/,
+      "use-hls-player.ts stall watchdog must monitor actual playhead progress and escalate to recoverMediaError",
+    );
 
     // 8) Broadcast title resolution replaces raw UUID storage keys with friendly titles
     assert.equal(recDisplay.isUuidLikeLabel("b8cf22c7-2019-4b4b-b014-cfaf99f18fe7"), true);

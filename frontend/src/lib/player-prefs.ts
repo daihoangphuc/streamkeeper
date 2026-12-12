@@ -466,6 +466,82 @@ export function shouldDispatchPlayheadAheadWarm(
   });
 }
 
+export function shouldDispatchSeekWarm(
+  state: HoverWarmGateState,
+  targetSec: number,
+  nowMs: number,
+  opts?: {
+    bucketSec?: number;
+    minIntervalMs?: number;
+    sameBucketCooldownMs?: number;
+  },
+): { shouldSend: boolean; bucket: number; deferMs: number } {
+  if (!Number.isFinite(targetSec) || targetSec <= 0 || !Number.isFinite(nowMs)) {
+    return { shouldSend: false, bucket: state.lastBucket, deferMs: 0 };
+  }
+  const bucketSec =
+    opts?.bucketSec !== undefined && Number.isFinite(opts.bucketSec) && opts.bucketSec > 0
+      ? opts.bucketSec
+      : 10;
+  const minIntervalMs =
+    opts?.minIntervalMs !== undefined &&
+    Number.isFinite(opts.minIntervalMs) &&
+    opts.minIntervalMs >= 0
+      ? opts.minIntervalMs
+      : 600;
+  const sameBucketCooldownMs =
+    opts?.sameBucketCooldownMs !== undefined &&
+    Number.isFinite(opts.sameBucketCooldownMs) &&
+    opts.sameBucketCooldownMs >= 0
+      ? opts.sameBucketCooldownMs
+      : 8_000;
+
+  const bucket = Math.floor(targetSec / bucketSec);
+  if (state.lastBucket >= 0 && Number.isFinite(state.lastSentAt)) {
+    const elapsed = nowMs - state.lastSentAt;
+    if (bucket === state.lastBucket && elapsed < sameBucketCooldownMs) {
+      return { shouldSend: false, bucket, deferMs: 0 };
+    }
+    if (bucket !== state.lastBucket && elapsed < minIntervalMs) {
+      return {
+        shouldSend: false,
+        bucket,
+        deferMs: Math.max(50, Math.ceil(minIntervalMs - elapsed)),
+      };
+    }
+  }
+  return { shouldSend: true, bucket, deferMs: 0 };
+}
+
+export function computeSeekHintBackoffUntil(
+  nowMs: number,
+  retryAfterSeconds?: number | null,
+): number {
+  const safeNow = Number.isFinite(nowMs) ? nowMs : 0;
+  const rawSec =
+    typeof retryAfterSeconds === "number" &&
+    Number.isFinite(retryAfterSeconds) &&
+    retryAfterSeconds > 0
+      ? retryAfterSeconds
+      : 15;
+  const clampedMs = Math.min(65_000, Math.max(5_000, Math.ceil(rawSec * 1000)));
+  return safeNow + clampedMs;
+}
+
+export function bufferedAheadSeconds(
+  ranges: ReadonlyArray<BufferedTimeRange>,
+  currentTime: number,
+): number {
+  if (!Number.isFinite(currentTime) || currentTime < 0 || !ranges.length) return 0;
+  for (const r of ranges) {
+    if (!Number.isFinite(r.start) || !Number.isFinite(r.end) || r.end <= r.start) continue;
+    if (currentTime >= r.start - 0.1 && currentTime <= r.end) {
+      return Math.max(0, r.end - currentTime);
+    }
+  }
+  return 0;
+}
+
 export function findBufferedGapJumpTarget(
   ranges: ReadonlyArray<BufferedTimeRange>,
   currentTime: number,
