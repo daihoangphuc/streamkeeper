@@ -713,6 +713,11 @@ await test("design system, a11y and modularity regressions", async () => {
   assert.equal(ogCardBuf.readUInt32BE(16), 1200, "public/og-card.png must be 1200px wide");
   assert.equal(ogCardBuf.readUInt32BE(20), 630, "public/og-card.png must be 630px tall");
   assert.match(
+    headersSrc,
+    /\/og-card\.png[\r\n]+\s+!\s+Cross-Origin-Resource-Policy[\r\n]+\s+Cross-Origin-Resource-Policy:\s*cross-origin/,
+    "public/_headers must detach same-origin CORP and set cross-origin on /og-card.png for social previews (Reddit/X/Discord)",
+  );
+  assert.match(
     sitemapSrc,
     /<loc>https:\/\//,
     "public/sitemap.xml must use absolute HTTPS URLs in <loc>",
