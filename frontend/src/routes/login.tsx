@@ -16,7 +16,7 @@ import {
 } from "@/lib/bff-auth";
 import { type I18nKey, useLang, useT } from "@/lib/i18n";
 import { purgeGlobalQueryCache } from "@/lib/queries";
-import { readUiBootHint } from "@/lib/ui-boot-hint";
+import { getLocalizedLandingPath } from "@/lib/seo-locales";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 
 export const Route = createFileRoute("/login")({
@@ -26,7 +26,7 @@ export const Route = createFileRoute("/login")({
   component: Login,
 });
 
-function sanitizeRedirect(raw: string | null, fallback = "/targets"): string {
+function sanitizeRedirect(raw: string | null, fallback = "/"): string {
   if (!raw) return fallback;
   const trimmed = raw.trim();
   if (
@@ -79,7 +79,7 @@ function Login() {
   const allowBreakGlassApiKey = params.get("apikey") === "1";
   const reason = params?.get("reason");
   const callbackError = formatCallbackError(params?.get("error") ?? null, tr);
-  const defaultRedirect = readUiBootHint()?.isAdmin ? "/dashboard" : "/targets";
+  const defaultRedirect = getLocalizedLandingPath(lang);
   const redirect = sanitizeRedirect(params?.get("redirect") ?? null, defaultRedirect);
 
   useEffect(() => {
@@ -152,7 +152,7 @@ function Login() {
       <main id="main-content" tabIndex={-1} className="w-full max-w-md focus:outline-none">
         <div className="mb-6 flex items-center justify-between">
           <Link
-            to="/"
+            to={defaultRedirect as "/"}
             aria-label="StreamKeeper"
             className="inline-flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -332,7 +332,7 @@ function Login() {
 
         <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <Link
-            to="/"
+            to={defaultRedirect as "/"}
             className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
           >
             {tr("nav.home")}

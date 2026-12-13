@@ -826,5 +826,11 @@ await test("design system, a11y and modularity regressions", async () => {
     "landing-page.tsx <summary> must not contain heading elements (ARIA/a11y best practice)",
   );
 
+  assert.match(
+    loginSrc,
+    /const\s+defaultRedirect\s*=\s*getLocalizedLandingPath\(lang\)/,
+    "routes/login.tsx must default post-login redirect to the localized Home page",
+  );
+
   console.log("design system, a11y & modularity regressions: OK");
 });

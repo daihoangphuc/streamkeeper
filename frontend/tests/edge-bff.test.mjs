@@ -1439,10 +1439,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
     // 14) Security audit regressions: redirect hardening, callback error sanitization & rate-limit, IP forwarding
     {
-      // Control characters and backslashes in redirect path must fall back to /dashboard
-      assert.equal(bff.sanitizeRedirectPath("/\t/evil.example.com"), "/dashboard");
-      assert.equal(bff.sanitizeRedirectPath("/targets\r\nSet-Cookie: a=1"), "/dashboard");
-      assert.equal(bff.sanitizeRedirectPath("/targets\\evil.example.com"), "/dashboard");
+      // Control characters, missing values, and backslashes in redirect path must fall back to Home /
+      assert.equal(bff.sanitizeRedirectPath(null), "/");
+      assert.equal(bff.sanitizeRedirectPath("/\t/evil.example.com"), "/");
+      assert.equal(bff.sanitizeRedirectPath("/targets\r\nSet-Cookie: a=1"), "/");
+      assert.equal(bff.sanitizeRedirectPath("/targets\\evil.example.com"), "/");
       assert.equal(bff.sanitizeRedirectPath("/recordings?page=3"), "/recordings?page=3");
 
       // /bff/callback must never reflect arbitrary error_description text

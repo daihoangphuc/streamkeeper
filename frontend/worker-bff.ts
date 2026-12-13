@@ -617,8 +617,8 @@ function decodeJwtEmail(jwt?: string): string | undefined {
 }
 
 export function sanitizeRedirectPath(raw: string | null): string {
-  if (!raw) return "/dashboard";
-  if (UNSAFE_REDIRECT_CHARS_RE.test(raw)) return "/dashboard";
+  if (!raw) return "/";
+  if (UNSAFE_REDIRECT_CHARS_RE.test(raw)) return "/";
   const trimmed = raw.trim();
   if (
     !trimmed.startsWith("/") ||
@@ -628,7 +628,7 @@ export function sanitizeRedirectPath(raw: string | null): string {
     trimmed === "/login" ||
     trimmed.startsWith("/login?")
   ) {
-    return "/dashboard";
+    return "/";
   }
   return trimmed;
 }
