@@ -164,6 +164,10 @@ await test("i18n lazy chunk retry, locale detection, and 11-language parity", as
       assert.equal(entry.lang, langCode);
       assert.ok(entry.title.trim().length > 10);
       assert.ok(entry.description.trim().length > 30);
+      assert.ok(entry.demoVideoHeading.trim().length > 5);
+      assert.ok(entry.demoVideoSubtitle.trim().length > 15);
+      assert.ok(entry.demoVideoPlayLabel.trim().length > 8);
+      assert.ok(entry.demoVideoWatchOnYoutube.trim().length > 4);
       assert.equal(entry.faqs.length, 6, `SEO locale ${langCode} must have 6 FAQs`);
       for (const f of entry.faqs) {
         assert.ok(f.q.trim().length > 5 && f.a.trim().length > 15);

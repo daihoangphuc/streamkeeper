@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { Check, ChevronDown, Cloud, Film, Globe, Lock, Smartphone } from "lucide-react";
 
 import { AdSlot } from "@/components/ads/ad-slot";
+import { LandingDemoVideo } from "@/components/landing-demo-video";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { interpolate, setLang, useLang, useLocaleBundle } from "@/lib/i18n";
@@ -188,6 +189,9 @@ export function LandingPage() {
             ))}
           </div>
         </section>
+
+        {/* Product Demo Video (Zero-JS Click-to-Play Privacy-Enhanced Embed) */}
+        <LandingDemoVideo seoLocale={seoLocale} />
 
         {!billingVisible && !isAdmin ? <AdSlot placement="home_mid" hidden={isAdmin} /> : null}
 

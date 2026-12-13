@@ -702,6 +702,61 @@ await test("design system, a11y and modularity regressions", async () => {
     /frame-src[^;]*\bhttps:\s*[;$]/,
     "public/_headers main SPA CSP must never allow wildcard frame-src https:",
   );
+  assert.match(
+    headersSrc,
+    /frame-src[^;]*https:\/\/www\.youtube-nocookie\.com/,
+    "public/_headers CSP frame-src must allow privacy-enhanced YouTube nocookie embeds",
+  );
+  const gatewayStaticPath = path.resolve(root, "../gateway/src/static_files.rs");
+  if (fs.existsSync(gatewayStaticPath)) {
+    const gatewayStaticSrc = fs.readFileSync(gatewayStaticPath, "utf8");
+    assert.match(
+      gatewayStaticSrc,
+      /frame-src[^;]*https:\/\/www\.youtube-nocookie\.com/,
+      "gateway/src/static_files.rs CSP frame-src must stay in parity with public/_headers",
+    );
+    assert.doesNotMatch(
+      gatewayStaticSrc,
+      /frame-src[^;]*\bhttps:\s*[;$]/,
+      "gateway/src/static_files.rs CSP must never allow wildcard frame-src https:",
+    );
+  }
+
+  // Zero-LCP Click-to-Play demo video facade contract
+  const demoVideoSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/landing-demo-video.tsx"),
+    "utf8",
+  );
+  assert.match(
+    demoVideoSrc,
+    /https:\/\/www\.youtube-nocookie\.com\/embed\//,
+    "landing-demo-video.tsx must use privacy-enhanced youtube-nocookie.com embeds",
+  );
+  assert.doesNotMatch(
+    demoVideoSrc,
+    /youtube\.com\/embed\//,
+    "landing-demo-video.tsx must not use cookie-setting youtube.com/embed URLs",
+  );
+  assert.match(
+    demoVideoSrc,
+    /activated\s*\?\s*\(\s*<iframe\b/,
+    "landing-demo-video.tsx must defer YouTube iframe mounting behind Click-to-Play state",
+  );
+  assert.match(
+    demoVideoSrc,
+    /loading="lazy"/,
+    "landing-demo-video.tsx preview poster must lazy-load below the fold",
+  );
+  assert.doesNotMatch(
+    demoVideoSrc,
+    /fetchPriority|fetchpriority/,
+    "landing-demo-video.tsx below-the-fold lazy poster must not combine fetchpriority with loading='lazy'",
+  );
+  assert.match(
+    demoVideoSrc,
+    /width=\{1200\}[\s\S]*height=\{630\}/,
+    "landing-demo-video.tsx poster must declare intrinsic dimensions to prevent CLS",
+  );
 
   // International SEO & Accessible FAQ Accordion contracts
   const ogCardBuf = fs.readFileSync(path.resolve(root, "public/og-card.png"));

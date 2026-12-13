@@ -14,10 +14,11 @@
  *   `/privacy`, `/terms`): rewrites `<html lang dir>`, `<title>`, `<meta name="description">`,
  *   canonical, 12-tag hreflang cluster, Open Graph + 1200x630 PNG `og:image`, Twitter Card,
  *   optional Google Search Console verification tag, localized `<noscript>` semantic mirror,
- *   and CSP-hashed JSON-LD (`Organization` + `WebApplication` + `FAQPage`) while keeping
- *   `index.html`'s boot `<script>` byte-for-byte untouched.
+ *   and CSP-hashed JSON-LD (`Organization` + `WebApplication` + `FAQPage` + `VideoObject`)
+ *   while keeping `index.html`'s boot `<script>` byte-for-byte untouched.
  */
 import {
+  DEMO_VIDEO_YOUTUBE_ID,
   SEO_LOCALE_ENTRIES,
   type SeoLocaleEntry,
   resolveSeoLandingPath,
@@ -343,6 +344,24 @@ function buildLandingJsonLd(entry: SeoLocaleEntry, origin: string): string {
           },
         })),
       },
+      {
+        "@type": "VideoObject",
+        "@id": `${pageUrl}#demo-video`,
+        name: entry.demoVideoHeading,
+        description: entry.description,
+        thumbnailUrl: [
+          ogImageUrl,
+          `https://i.ytimg.com/vi/${DEMO_VIDEO_YOUTUBE_ID}/maxresdefault.jpg`,
+        ],
+        uploadDate: "2026-12-13T00:00:00Z",
+        duration: "PT41S",
+        contentUrl: `https://youtu.be/${DEMO_VIDEO_YOUTUBE_ID}`,
+        embedUrl: `https://www.youtube-nocookie.com/embed/${DEMO_VIDEO_YOUTUBE_ID}`,
+        inLanguage: entry.hreflang,
+        publisher: {
+          "@id": `${base}/#organization`,
+        },
+      },
     ],
   };
   // Prevent `</script>` breakout inside JSON-LD data blocks.
@@ -358,7 +377,8 @@ function buildLandingNoscriptMirror(entry: SeoLocaleEntry, origin: string): stri
     (loc) =>
       `<a href="${escapeHtml(`${base}${loc.path}`)}" hreflang="${escapeHtml(loc.hreflang)}">${escapeHtml(loc.nativeName)}</a>`,
   ).join(" · ");
-  return `<noscript><main lang="${escapeHtml(entry.lang)}" dir="${entry.dir}" style="max-width:960px;margin:0 auto;padding:32px 20px;font-family:system-ui,sans-serif;line-height:1.6"><h1>${escapeHtml(entry.title)}</h1><p>${escapeHtml(entry.description)}</p><section><h2>${escapeHtml(entry.faqHeading)}</h2>${faqHtml}</section><nav aria-label="Languages">${langLinksHtml}</nav></main></noscript>`;
+  const demoVideoHtml = `<section><h2>${escapeHtml(entry.demoVideoHeading)}</h2><p>${escapeHtml(entry.demoVideoSubtitle)} <a href="https://youtu.be/${DEMO_VIDEO_YOUTUBE_ID}">${escapeHtml(entry.demoVideoWatchOnYoutube)}</a></p></section>`;
+  return `<noscript><main lang="${escapeHtml(entry.lang)}" dir="${entry.dir}" style="max-width:960px;margin:0 auto;padding:32px 20px;font-family:system-ui,sans-serif;line-height:1.6"><h1>${escapeHtml(entry.title)}</h1><p>${escapeHtml(entry.description)}</p>${demoVideoHtml}<section><h2>${escapeHtml(entry.faqHeading)}</h2>${faqHtml}</section><nav aria-label="Languages">${langLinksHtml}</nav></main></noscript>`;
 }
 
 type StaticLegalSeo = {

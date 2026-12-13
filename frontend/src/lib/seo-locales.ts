@@ -7,6 +7,9 @@
  */
 import type { Lang } from "./i18n-config";
 
+export const DEMO_VIDEO_YOUTUBE_ID = "R9-i7zc4Gxc";
+export const DEMO_VIDEO_DURATION_LABEL = "0:41";
+
 export interface SeoFaqItem {
   readonly q: string;
   readonly a: string;
@@ -27,6 +30,10 @@ export interface SeoLocaleEntry {
   readonly title: string;
   readonly description: string;
   readonly ogImageAlt: string;
+  readonly demoVideoHeading: string;
+  readonly demoVideoSubtitle: string;
+  readonly demoVideoPlayLabel: string;
+  readonly demoVideoWatchOnYoutube: string;
   readonly faqHeading: string;
   readonly faqSubtitle: string;
   readonly faqs: readonly SeoFaqItem[];
@@ -45,6 +52,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "Automatically monitor and record TikTok Live broadcasts 24/7 in original 1080p60 quality. Watch online or export crisp MP4 files 100% free with zero server setup.",
     ogImageAlt: "StreamKeeper — 24/7 Automated 1080p60 Livestream Archiving & Free MP4 Export",
+    demoVideoHeading: "See StreamKeeper in action",
+    demoVideoSubtitle:
+      "Watch a 41-second walkthrough from adding a creator in Discovery to instant 1080p60 playback and 1-click MP4 export.",
+    demoVideoPlayLabel: "Play StreamKeeper 41-second product demo video",
+    demoVideoWatchOnYoutube: "Watch on YouTube",
     faqHeading: "Frequently Asked Questions",
     faqSubtitle: "Everything you need to know about free 24/7 automated livestream recording.",
     faqs: [
@@ -86,6 +98,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "TikTok Liveなどのライブ配信をクラウドで24時間自動監視・高画質1080p60録画。アプリ不要・クレカ不要でブラウザ再生やMP4ダウンロードが完全無料。",
     ogImageAlt: "StreamKeeper — 24時間自動ライブ録画・高画質MP4保存（完全無料）",
+    demoVideoHeading: "StreamKeeperの動作デモ",
+    demoVideoSubtitle:
+      "ディスカバリーからのチャンネル追加、1080p60オンライン再生、ワンクリックMP4保存までを41秒でご紹介。",
+    demoVideoPlayLabel: "StreamKeeper 41秒のデモ動画を再生",
+    demoVideoWatchOnYoutube: "YouTubeで見る",
     faqHeading: "よくある質問（FAQ）",
     faqSubtitle: "完全無料・24時間クラウド自動録画の使い方と仕様について。",
     faqs: [
@@ -127,6 +144,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "TikTok Live 방송을 클라우드에서 24시간 자동 감지·원본 1080p60 화질로 녹화하세요. 설치 없이 브라우저 시청과 MP4 다운로드를 100% 무료로 지원합니다.",
     ogImageAlt: "StreamKeeper — 24시간 클라우드 라이브 자동 녹화 및 무료 MP4 저장",
+    demoVideoHeading: "StreamKeeper 실제 동작 데모",
+    demoVideoSubtitle:
+      "디스커버리에서 크리에이터 추가부터 1080p60 웹 재생과 원클릭 MP4 저장까지 41초 만에 확인해 보세요.",
+    demoVideoPlayLabel: "StreamKeeper 41초 데모 영상 재생",
+    demoVideoWatchOnYoutube: "YouTube에서 보기",
     faqHeading: "자주 묻는 질문 (FAQ)",
     faqSubtitle: "무료 24시간 자동 라이브 녹화 서비스에 대해 자주 묻는 질문입니다.",
     faqs: [
@@ -168,6 +190,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "云端24小时自动监控并录制 TikTok Live 原画质 1080p60 直播，无需安装软件或配置服务器，支持在线回放与免费一键导出 MP4 视频。",
     ogImageAlt: "StreamKeeper — 24小时云端自动直播录制与免费MP4导出",
+    demoVideoHeading: "StreamKeeper 实机操作演示",
+    demoVideoSubtitle:
+      "41 秒快速预览：在发现页一键添加主播、1080p60 网页流畅回放以及免费一键导出 MP4。",
+    demoVideoPlayLabel: "播放 StreamKeeper 41 秒产品演示视频",
+    demoVideoWatchOnYoutube: "在 YouTube 观看",
     faqHeading: "常见问题 (FAQ)",
     faqSubtitle: "关于免费 24 小时云端自动录播与 MP4 导出的说明。",
     faqs: [
@@ -209,6 +236,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "雲端24小時自動監控並錄製 TikTok Live 原畫質 1080p60 直播，免安裝軟體與免架設伺服器，支援線上回放及100%免費匯出 MP4 影片。",
     ogImageAlt: "StreamKeeper — 24小時雲端自動直播錄影與免費MP4匯出",
+    demoVideoHeading: "StreamKeeper 實機操作示範",
+    demoVideoSubtitle:
+      "41 秒快速預覽：從探索頁一鍵追蹤創作者、1080p60 網頁順暢回放到免費一鍵下載 MP4。",
+    demoVideoPlayLabel: "播放 StreamKeeper 41 秒產品示範影片",
+    demoVideoWatchOnYoutube: "在 YouTube 觀看",
     faqHeading: "常見問題 (FAQ)",
     faqSubtitle: "關於免費 24 小時雲端自動錄影與 MP4 匯出的詳細說明。",
     faqs: [
@@ -250,6 +282,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "Graba directos de TikTok Live automáticamente 24/7 en calidad original 1080p60 desde la nube. Mira online o descarga archivos MP4 100% gratis y sin instalar nada.",
     ogImageAlt: "StreamKeeper — Grabación automática de directos 24/7 y descarga MP4 gratis",
+    demoVideoHeading: "Mira StreamKeeper en acción",
+    demoVideoSubtitle:
+      "Recorrido real de 41 segundos: añade un creador desde Descubrir, reproduce en 1080p60 y descarga MP4 en un clic.",
+    demoVideoPlayLabel: "Reproducir video de demostración de StreamKeeper (41 segundos)",
+    demoVideoWatchOnYoutube: "Ver en YouTube",
     faqHeading: "Preguntas Frecuentes",
     faqSubtitle: "Todo lo que necesitas saber sobre la grabación automática gratuita 24/7.",
     faqs: [
@@ -291,6 +328,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "Monitore e grave lives do TikTok automaticamente 24/7 na nuvem em qualidade original 1080p60. Assista online ou baixe em MP4 100% grátis sem instalar nada.",
     ogImageAlt: "StreamKeeper — Gravação automática de lives 24/7 e download MP4 grátis",
+    demoVideoHeading: "Veja o StreamKeeper em ação",
+    demoVideoSubtitle:
+      "Demonstração real de 41 segundos: adicione um criador em Descobrir, assista em 1080p60 e exporte MP4 em 1 clique.",
+    demoVideoPlayLabel: "Reproduzir vídeo de demonstração do StreamKeeper (41 segundos)",
+    demoVideoWatchOnYoutube: "Assistir no YouTube",
     faqHeading: "Perguntas Frequentes",
     faqSubtitle: "Saiba tudo sobre a gravação automática gratuita de lives na nuvem.",
     faqs: [
@@ -332,6 +374,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "Автоматический мониторинг и запись эфиров TikTok Live 24/7 в облаке в оригинальном качестве 1080p60. Смотрите онлайн и скачивайте MP4 на 100% бесплатно.",
     ogImageAlt: "StreamKeeper — Автоматическая облачная запись стримов 24/7 и экспорт MP4",
+    demoVideoHeading: "StreamKeeper в действии",
+    demoVideoSubtitle:
+      "41-секундный обзор: добавление канала через поиск, плавный просмотр в 1080p60 и экспорт MP4 в один клик.",
+    demoVideoPlayLabel: "Воспроизвести 41-секундное демо-видео StreamKeeper",
+    demoVideoWatchOnYoutube: "Смотреть на YouTube",
     faqHeading: "Частые вопросы (FAQ)",
     faqSubtitle: "Всё о бесплатной круглосуточной облачной записи прямых эфиров.",
     faqs: [
@@ -373,6 +420,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "TikTok Live yayınlarını bulutta 7/24 orijinal 1080p60 kalitede otomatik kaydedin. Program kurmadan tarayıcıda izleyin ve %100 ücretsiz MP4 indirin.",
     ogImageAlt: "StreamKeeper — 7/24 Otomatik Canlı Yayın Arşivleme ve Ücretsiz MP4 İndirme",
+    demoVideoHeading: "StreamKeeper'ı canlı izleyin",
+    demoVideoSubtitle:
+      "41 saniyelik gerçek demo: Keşfet'ten yayıncı ekleme, 1080p60 tarayıcı oynatma ve tek tıkla MP4 indirme.",
+    demoVideoPlayLabel: "StreamKeeper 41 saniyelik ürün demo videosunu oynat",
+    demoVideoWatchOnYoutube: "YouTube'da izle",
     faqHeading: "Sıkça Sorulan Sorular",
     faqSubtitle: "Ücretsiz 7/24 otomatik bulut canlı yayın kaydı hakkında merak edilenler.",
     faqs: [
@@ -414,6 +466,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "راقب وسجّل بثوث تيك توك المباشرة تلقائياً 24/7 في السحابة بالجودة الأصلية 1080p60. شاهد عبر المتصفح وحمّل ملفات MP4 مجاناً 100% دون تثبيت أي برامج.",
     ogImageAlt: "StreamKeeper — تسجيل البث المباشر السحابي التلقائي 24/7 وتنزيل MP4 مجاناً",
+    demoVideoHeading: "شاهد StreamKeeper أثناء العمل",
+    demoVideoSubtitle:
+      "جولة سريعة مدتها 41 ثانية: إضافة قناة من الاستكشاف، التشغيل بجودة 1080p60، وتنزيل ملف MP4 بنقرة واحدة.",
+    demoVideoPlayLabel: "تشغيل فيديو العرض التوضيحي لـ StreamKeeper (41 ثانية)",
+    demoVideoWatchOnYoutube: "المشاهدة على YouTube",
     faqHeading: "الأسئلة الشائعة",
     faqSubtitle: "كل ما تحتاج معرفته حول التسجيل السحابي التلقائي المجاني على مدار الساعة.",
     faqs: [
@@ -455,6 +512,11 @@ export const SEO_LOCALE_ENTRIES: readonly SeoLocaleEntry[] = [
     description:
       "Pantau dan rakam TikTok Live secara automatik 24/7 di awan dalam kualiti asal 1080p60. Tonton dalam pelayar atau muat turun MP4 100% percuma tanpa pemasangan.",
     ogImageAlt: "StreamKeeper — Rakaman Siaran Langsung Automatik 24/7 & Eksport MP4 Percuma",
+    demoVideoHeading: "Lihat StreamKeeper beraksi",
+    demoVideoSubtitle:
+      "Demo 41 saat sebenar: tambah pencipta dari Teroka, tonton terus dalam 1080p60 dan muat turun MP4 dengan 1 klik.",
+    demoVideoPlayLabel: "Mainkan video demo produk StreamKeeper (41 saat)",
+    demoVideoWatchOnYoutube: "Tonton di YouTube",
     faqHeading: "Soalan Lazim (FAQ)",
     faqSubtitle: "Semua yang anda perlu tahu tentang rakaman langsung awan automatik 24/7 percuma.",
     faqs: [

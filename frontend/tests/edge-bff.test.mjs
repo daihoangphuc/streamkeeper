@@ -3181,9 +3181,17 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         );
         assert.ok(jsonLdMatch, "JSON-LD script must be injected on /ja");
         const parsedLd = JSON.parse(jsonLdMatch[1]);
-        assert.equal(parsedLd["@graph"].length, 3);
+        assert.equal(parsedLd["@graph"].length, 4);
         assert.equal(parsedLd["@graph"][2]["@type"], "FAQPage");
         assert.equal(parsedLd["@graph"][2].mainEntity.length, 6);
+        assert.equal(parsedLd["@graph"][3]["@type"], "VideoObject");
+        assert.equal(
+          parsedLd["@graph"][3].embedUrl,
+          "https://www.youtube-nocookie.com/embed/R9-i7zc4Gxc",
+        );
+        assert.equal(parsedLd["@graph"][3].contentUrl, "https://youtu.be/R9-i7zc4Gxc");
+        assert.equal(parsedLd["@graph"][3].duration, "PT41S");
+        assert.equal(parsedLd["@graph"][3].inLanguage, "ja");
         const expectedLdHash = crypto.createHash("sha256").update(jsonLdMatch[1]).digest("base64");
         const jaCsp = jaRes.headers.get("content-security-policy") || "";
         assert.ok(jaCsp.includes(`'sha256-${bootHash}'`), "CSP must retain boot script hash");
