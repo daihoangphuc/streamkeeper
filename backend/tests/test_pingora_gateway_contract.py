@@ -37,6 +37,7 @@ def test_compose_reallocated_for_2cpu_1gb_and_pingora_gateway():
     assert "${HLS_SEGMENT_SECONDS:-20}" in base
 
     # Gateway (service caddy) receives SECRET_KEY & TRUSTED_HOSTS for in-process HMAC + host check
+    assert '"--limit-concurrency", "512", "--backlog", "512"' in base
     assert 'GATEWAY_LISTEN: "0.0.0.0:80"' in base
     assert 'API_UPSTREAM: "api:8000"' in base
     assert "GATEWAY_THREADS: ${GATEWAY_THREADS:-1}" in base

@@ -135,4 +135,4 @@ RUN /usr/local/bin/streamkeeper-transmuxer --version \
 EXPOSE 8000
 
 # Default entrypoint is the API; compose overrides `command` per service.
-CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop", "--http", "httptools", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--timeout-graceful-shutdown", "15", "--limit-concurrency", "128", "--backlog", "256"]
+CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop", "--http", "httptools", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--timeout-graceful-shutdown", "15", "--limit-concurrency", "512", "--backlog", "512"]
