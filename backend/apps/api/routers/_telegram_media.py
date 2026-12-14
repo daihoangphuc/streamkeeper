@@ -11,6 +11,7 @@ import time
 import uuid
 import weakref
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -50,6 +51,12 @@ _BG_MEDIA_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Sem
 _SEEK_WARM_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
     weakref.WeakKeyDictionary()
 )
+# Serialize fire-and-forget SQLite metadata writes (file_path_cache / size_bytes)
+# behind 1 slot so background bursts never starve the 4-connection SQLite pool
+# needed by interactive playback & auth queries on a 2 vCPU / 1 GB VPS.
+_DB_PERSIST_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
 _evict_counter = 0
 _evict_lock = asyncio.Lock()
 # Cache byte accounting lives in a shared, thread-safe module so both the media
@@ -60,6 +67,7 @@ _last_evict_at = 0.0
 _PREFETCH_TASKS: set[asyncio.Task] = set()
 _PREFETCH_TASKS_BY_PREFIX: dict[str, set[asyncio.Task]] = {}
 _PLAYBACK_WARM_TASKS: dict[str, asyncio.Task] = {}
+_PLAYBACK_WARM_TARGETS: dict[str, int] = {}
 _SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _AHEAD_WARM_TASKS: dict[str, tuple[int, asyncio.Task]] = {}
 _DB_PERSIST_TASKS: set[asyncio.Task] = set()
@@ -112,6 +120,16 @@ def _get_seek_warm_semaphore() -> asyncio.Semaphore:
     return sem
 
 
+def _get_db_persist_semaphore() -> asyncio.Semaphore:
+    """1-slot gate for best-effort background SQLite metadata updates."""
+    loop = asyncio.get_running_loop()
+    sem = _DB_PERSIST_SEMS.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(1)
+        _DB_PERSIST_SEMS[loop] = sem
+    return sem
+
+
 def _track_prefetch_task(prefix: str, task: asyncio.Task) -> None:
     _PREFETCH_TASKS.add(task)
     bucket = _PREFETCH_TASKS_BY_PREFIX.setdefault(prefix, set())
@@ -140,6 +158,7 @@ def _cancel_stale_background_tasks(
     for pfx in list(_PLAYBACK_WARM_TASKS.keys()):
         if pfx != active_prefix:
             task = _PLAYBACK_WARM_TASKS.pop(pfx, None)
+            _PLAYBACK_WARM_TARGETS.pop(pfx, None)
             if task is not None and task is not current and not task.done():
                 task.cancel()
     active_seek_prefix = f"{active_prefix}:seek:"
@@ -281,10 +300,13 @@ async def _wait_for_foreground_idle(timeout: float = 15.0) -> None:
 
 
 def _active_seek_tasks(prefix: str) -> list[asyncio.Task[None]]:
+    # Only explicit non-hover seeks should pause background prefetch/lookahead.
+    # Speculative `:hover` probes must never stall active playback lookahead.
+    _ = prefix
     return [
         task
         for task_key, task in list(_SEEK_WARM_TASKS.items())
-        if not task.done() and (task_key.startswith(f"{prefix}:seek:") or not task_key.endswith(":hover"))
+        if not task.done() and not task_key.endswith(":hover")
     ]
 
 
@@ -307,6 +329,10 @@ class _FilePathResolveError(RuntimeError):
 
 class _SegmentSizeMismatchError(RuntimeError):
     """Raised when a materialized segment size mismatches metadata (e.g. cross-bot path collision)."""
+
+
+class _ClientDisconnectedError(Exception):
+    """Raised when the sole HTTP client waiting on a cold segment disconnects mid-download."""
 
 
 def _iter_telegram_stream(
@@ -337,6 +363,12 @@ _file_id_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 _file_id_locks_guard = asyncio.Lock()
 
 
+def _key_lock_waiter_count(key: str) -> int:
+    """Return active singleflight ref-count for `key` (0 if unlocked)."""
+    entry = _prefetch_key_locks.get(key)
+    return entry[1] if entry is not None else 0
+
+
 class _KeyLock:
     """Serialize prefetches of the same storage key.
 
@@ -350,17 +382,7 @@ class _KeyLock:
         self._key = key
         self._lock: asyncio.Lock | None = None
 
-    async def __aenter__(self) -> None:
-        async with _prefetch_key_locks_guard:
-            lock, refs = _prefetch_key_locks.get(self._key, (asyncio.Lock(), 0))
-            _prefetch_key_locks[self._key] = (lock, refs + 1)
-            self._lock = lock
-        await lock.acquire()
-
-    async def __aexit__(self, *exc_info: object) -> None:
-        if self._lock is None:
-            return
-        self._lock.release()
+    async def _release_ref(self) -> None:
         async with _prefetch_key_locks_guard:
             entry = _prefetch_key_locks.get(self._key)
             if entry is None:
@@ -370,6 +392,27 @@ class _KeyLock:
                 del _prefetch_key_locks[self._key]
             else:
                 _prefetch_key_locks[self._key] = (lock, refs - 1)
+
+    async def __aenter__(self) -> None:
+        async with _prefetch_key_locks_guard:
+            lock, refs = _prefetch_key_locks.get(self._key, (asyncio.Lock(), 0))
+            _prefetch_key_locks[self._key] = (lock, refs + 1)
+            self._lock = lock
+        try:
+            await lock.acquire()
+        except BaseException:
+            # Cancellation while waiting on lock.acquire() skips __aexit__;
+            # decrement refs immediately so _prefetch_key_locks never leaks.
+            self._lock = None
+            await self._release_ref()
+            raise
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        if self._lock is None:
+            return
+        self._lock.release()
+        self._lock = None
+        await self._release_ref()
 
 
 async def _finalize_cache_file(partial_path: str, target_path: str, store: TelegramStorage, settings: Settings) -> None:
@@ -541,17 +584,7 @@ class _FileIdLock:
         self._key = key
         self._lock: asyncio.Lock | None = None
 
-    async def __aenter__(self) -> None:
-        async with _file_id_locks_guard:
-            lock, refs = _file_id_locks.get(self._key, (asyncio.Lock(), 0))
-            _file_id_locks[self._key] = (lock, refs + 1)
-            self._lock = lock
-        await lock.acquire()
-
-    async def __aexit__(self, *exc_info: object) -> None:
-        if self._lock is None:
-            return
-        self._lock.release()
+    async def _release_ref(self) -> None:
         async with _file_id_locks_guard:
             entry = _file_id_locks.get(self._key)
             if entry is None:
@@ -561,6 +594,25 @@ class _FileIdLock:
                 del _file_id_locks[self._key]
             else:
                 _file_id_locks[self._key] = (lock, refs - 1)
+
+    async def __aenter__(self) -> None:
+        async with _file_id_locks_guard:
+            lock, refs = _file_id_locks.get(self._key, (asyncio.Lock(), 0))
+            _file_id_locks[self._key] = (lock, refs + 1)
+            self._lock = lock
+        try:
+            await lock.acquire()
+        except BaseException:
+            self._lock = None
+            await self._release_ref()
+            raise
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        if self._lock is None:
+            return
+        self._lock.release()
+        self._lock = None
+        await self._release_ref()
 
 
 def _get_mem_file_path(
@@ -752,7 +804,8 @@ async def get_or_refresh_file_path(
                         )
 
                 try:
-                    await asyncio.wait_for(_do_update(), timeout=0.5)
+                    async with _get_db_persist_semaphore():
+                        await asyncio.wait_for(_do_update(), timeout=1.0)
                 except Exception as db_exc:  # noqa: BLE001
                     log.warning(
                         "telegram.file_path_cache_persist_failed",
@@ -835,7 +888,8 @@ def _persist_size_bytes_bg(obj: TelegramObject, actual_size: int) -> None:
                 )
 
         try:
-            await asyncio.wait_for(_do_update(), timeout=0.5)
+            async with _get_db_persist_semaphore():
+                await asyncio.wait_for(_do_update(), timeout=1.0)
         except Exception as db_exc:  # noqa: BLE001
             log.warning(
                 "telegram.size_bytes_reconcile_persist_failed",
@@ -895,6 +949,9 @@ def _schedule_cache_copy(key: str, file_path: str, store: TelegramStorage) -> No
     _track_prefetch_task(prefix, task)
 
 
+_DISK_WRITE_BATCH_BYTES = 1024 * 1024  # 1 MiB batched disk writes cut 2-vCPU threadpool HoL 4x
+
+
 async def _write_source_to_partial(
     store: TelegramStorage,
     file_path: str,
@@ -903,6 +960,7 @@ async def _write_source_to_partial(
     storage_key: str | None = None,
     file_id: str | None = None,
     expected_size: int | None = None,
+    should_abort: Callable[[], Awaitable[bool]] | None = None,
 ) -> str:
     """Copy a Bot API volume file or stream via HTTP into `partial_path`, returning source label."""
     if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
@@ -914,7 +972,8 @@ async def _write_source_to_partial(
             store.client.note_candidate_token(
                 preferred_token, file_id=file_id, file_path=file_path
             )
-    fh = await asyncio.to_thread(open, partial_path, "wb", 262144)
+    fh = await asyncio.to_thread(open, partial_path, "wb", _DISK_WRITE_BATCH_BYTES)
+    write_buf = bytearray()
     try:
         async for chunk in _iter_telegram_stream(
             store.client,
@@ -923,7 +982,18 @@ async def _write_source_to_partial(
             file_id=file_id,
             expected_size=expected_size,
         ):
-            await asyncio.to_thread(fh.write, chunk)
+            if should_abort is not None and await should_abort():
+                raise _ClientDisconnectedError("client disconnected during cold segment download")
+            if chunk:
+                write_buf.extend(chunk)
+                if len(write_buf) >= _DISK_WRITE_BATCH_BYTES:
+                    payload = bytes(write_buf)
+                    write_buf.clear()
+                    await asyncio.to_thread(fh.write, payload)
+        if write_buf:
+            payload = bytes(write_buf)
+            write_buf.clear()
+            await asyncio.to_thread(fh.write, payload)
     finally:
         await asyncio.to_thread(fh.close)
     return "telegram_http"
@@ -1034,6 +1104,7 @@ async def _download_key_to_cache(
     *,
     prefetched_file_path: str | None = None,
     refresh_file_path: bool = False,
+    should_abort: Callable[[], Awaitable[bool]] | None = None,
 ) -> None:
     """Download one segment from Telegram into the disk cache if not already present."""
     cache_path = store.cache_path_for(key)
@@ -1090,6 +1161,7 @@ async def _download_key_to_cache(
                 storage_key=key,
                 file_id=obj.file_id,
                 expected_size=obj.size_bytes,
+                should_abort=should_abort,
             )
             if obj.size_bytes > 0:
                 partial_size = await asyncio.to_thread(os.path.getsize, partial_path)
@@ -1138,15 +1210,37 @@ async def warm_playback_cache(
     """Warm the VOD's opening window so Caddy serves initial playback straight
     from disk while leaving seek/cold segments free from background contention."""
     prefix = store.prefix_of(manifest_key)
+    is_hover_prefetch = max_segments is not None and max_segments <= 2
+    effective_target = 60 if max_segments is None else max(0, int(max_segments))
+
+    # Real video open (not a card hover prefetch): ALWAYS drop stale warm/
+    # prefetch/seek jobs from previously viewed recordings BEFORE checking if a
+    # smaller hover-prefetch task already exists for this prefix.
+    if not is_hover_prefetch:
+        _cancel_stale_background_tasks(prefix)
+    else:
+        # Card hover prefetch: cancel stale hover tasks for OTHER cards so moving
+        # across a recording grid never queues multiple concurrent Telegram pulls,
+        # without disrupting an actively playing recording's warm task.
+        current = asyncio.current_task()
+        for pfx in list(_PLAYBACK_WARM_TASKS.keys()):
+            if pfx != prefix and _PLAYBACK_WARM_TARGETS.get(pfx, 60) <= 2:
+                stale = _PLAYBACK_WARM_TASKS.pop(pfx, None)
+                _PLAYBACK_WARM_TARGETS.pop(pfx, None)
+                if stale is not None and stale is not current and not stale.done():
+                    stale.cancel()
+
     existing = _PLAYBACK_WARM_TASKS.get(prefix)
     if existing and not existing.done():
-        return
-
-    # Real video open (not a card hover prefetch): immediately drop stale warm/
-    # prefetch/seek jobs from previously viewed recordings so Video 1 & 2 never
-    # starve Video 3 on a 2-CPU / 1-GB VPS.
-    if max_segments is None or max_segments > 2:
-        _cancel_stale_background_tasks(prefix)
+        prev_target = _PLAYBACK_WARM_TARGETS.get(prefix, 60)
+        if not is_hover_prefetch and prev_target < effective_target:
+            # Upgrade an in-flight hover prefetch into a full opening warm window.
+            _PLAYBACK_WARM_TASKS.pop(prefix, None)
+            _PLAYBACK_WARM_TARGETS.pop(prefix, None)
+            if existing is not asyncio.current_task():
+                existing.cancel()
+        else:
+            return
 
     async def _runner() -> None:
         try:
@@ -1238,11 +1332,12 @@ async def warm_playback_cache(
                     log.debug("playback.warm_manifest_failed", key=manifest_key, error=_mask_string(str(exc)))
 
             # Warm manifest first so player gets playlist immediately, then CMAF init.mp4 (if any),
-            # then seg_0 alone, then trailing segments sequentially through the global background gate.
+            # then seg_0 alone (yielding to foreground/bg_sem for speculative hover prefetches),
+            # then trailing segments sequentially through the global background gate.
             await _warm_manifest()
             for init_obj in init_objects:
-                await one(init_obj, is_head=True)
-            await one(selected[0], is_head=True)
+                await one(init_obj, is_head=not is_hover_prefetch)
+            await one(selected[0], is_head=not is_hover_prefetch)
             for obj in selected[1:]:
                 await one(obj, is_head=False)
 
@@ -1252,14 +1347,18 @@ async def warm_playback_cache(
                 segments=len(selected),
                 bytes=selected_bytes,
             )
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
             log.warning("playback.warm_failed", prefix=prefix, error=_mask_string(str(exc)))
         finally:
             if _PLAYBACK_WARM_TASKS.get(prefix) is asyncio.current_task():
                 _PLAYBACK_WARM_TASKS.pop(prefix, None)
+                _PLAYBACK_WARM_TARGETS.pop(prefix, None)
 
     task = asyncio.create_task(_runner())
     _PLAYBACK_WARM_TASKS[prefix] = task
+    _PLAYBACK_WARM_TARGETS[prefix] = effective_target
 
 
 async def warm_seek_cache(
@@ -1285,6 +1384,7 @@ async def warm_seek_cache(
     if window > 0:
         _cancel_stale_background_tasks(prefix, cancel_same_prefix_prefetch=True)
         pb_task = _PLAYBACK_WARM_TASKS.pop(prefix, None)
+        _PLAYBACK_WARM_TARGETS.pop(prefix, None)
         if pb_task and not pb_task.done():
             pb_task.cancel()
         same_hover = f"{prefix}:seek:{target_segment}:hover"
@@ -1409,6 +1509,10 @@ async def warm_ahead_cache(
     prefix = store.prefix_of(manifest_key)
     start_idx = max(0, int(target_segment))
     end_idx = start_idx + window
+
+    # Drop background warm/seek/prefetch work from previously viewed videos
+    # without touching any active opening/seek/prefetch tasks for THIS video.
+    _cancel_stale_background_tasks(prefix)
 
     existing_entry = _AHEAD_WARM_TASKS.get(prefix)
     if existing_entry is not None:
@@ -2215,6 +2319,7 @@ async def serve_media_telegram(
                 # Viewer jumped past the opening warm window; cancel opening seg_0..5
                 # warming immediately so it stops competing with deep-seek traffic.
                 opening_task = _PLAYBACK_WARM_TASKS.pop(prefix, None)
+                _PLAYBACK_WARM_TARGETS.pop(prefix, None)
                 if opening_task and not opening_task.done():
                     opening_task.cancel()
 
@@ -2261,7 +2366,29 @@ async def serve_media_telegram(
                         _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                     _schedule_cache_copy(key, cached_local, store)
                     headers = _build_media_headers(key, dl, "origin-volume")
-                    return _GuardedFileResponse(cached_local, headers=headers, media_type=media_type)
+                    # File already resides on local disk; return plain FileResponse so
+                    # _ForegroundMediaGuard releases immediately and next-segment
+                    # Telegram prefetch overlaps with WAN streaming to the browser.
+                    return FileResponse(cached_local, headers=headers, media_type=media_type)
+
+            # Abort mid-download if the sole browser client closed the socket (seek away /
+            # switched video). Never abort when another singleflight waiter shares _KeyLock.
+            last_disconnect_check = 0.0
+
+            async def _should_abort_cold_download() -> bool:
+                nonlocal last_disconnect_check
+                if request is None:
+                    return False
+                now_mono = time.monotonic()
+                if now_mono - last_disconnect_check < 0.25:
+                    return False
+                last_disconnect_check = now_mono
+                if _key_lock_waiter_count(key) > 1:
+                    return False
+                try:
+                    return bool(await request.is_disconnected())
+                except Exception:  # noqa: BLE001
+                    return False
 
             # Resolve file_path first: if the file lives on the shared local Bot API volume,
             # stream directly via FileResponse without synchronously copying to tg_cache first.
@@ -2304,7 +2431,7 @@ async def serve_media_telegram(
                             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                         _schedule_cache_copy(key, resolved_path, store)
                         headers = _build_media_headers(key, dl, "origin-volume")
-                        return _GuardedFileResponse(resolved_path, headers=headers, media_type=media_type)
+                        return FileResponse(resolved_path, headers=headers, media_type=media_type)
 
                     await _download_key_to_cache(
                         store,
@@ -2313,6 +2440,7 @@ async def serve_media_telegram(
                         prefetched_obj=obj,
                         prefetched_file_path=resolved_path,
                         refresh_file_path=force_refresh_this_attempt,
+                        should_abort=_should_abort_cold_download if request is not None else None,
                     )
                     if not await asyncio.to_thread(os.path.exists, cache_path):
                         raise FileNotFoundError("segment was not materialized")
@@ -2326,6 +2454,9 @@ async def serve_media_telegram(
                             )
                     last_error = None
                     break
+                except _ClientDisconnectedError:
+                    log.debug("telegram.segment_client_aborted_midstream", key=key, attempt=attempt + 1)
+                    return Response(status_code=499)
                 except Exception as exc:  # noqa: BLE001
                     last_error = exc
                     is_resolve_err = isinstance(exc, _FilePathResolveError)
@@ -2378,7 +2509,7 @@ async def serve_media_telegram(
                 if is_hls_seg:
                     _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                 headers = _build_media_headers(key, dl, "origin-fetch")
-                return _GuardedFileResponse(cache_path, headers=headers, media_type=media_type)
+                return FileResponse(cache_path, headers=headers, media_type=media_type)
 
             if is_hls_seg or is_init_mp4:
                 raw_last = last_error.orig if isinstance(last_error, _FilePathResolveError) else last_error
@@ -2463,7 +2594,7 @@ async def serve_media_telegram(
         # Park file in tg_cache so Caddy's file_server can serve it directly on next request (0ms, 0% Python CPU)
         _schedule_cache_copy(key, file_path, store)
         headers = _build_media_headers(key, dl, "origin-volume")
-        return _GuardedFileResponse(file_path, headers=headers, media_type=media_type)
+        return FileResponse(file_path, headers=headers, media_type=media_type)
 
     async def response_generator():
         # Kích hoạt prefetch NGAY khi bắt đầu stream segment hiện tại, để trong suốt

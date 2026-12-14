@@ -163,6 +163,9 @@ export function useHlsPlayer({
   const onDurationResolvedRef = useRef(onDurationResolved);
   const loadedRecordingIdRef = useRef<string | null>(null);
   const hasLoadedSourceRef = useRef(false);
+  const hasStartedRef = useRef(false);
+  const activeSeekTargetRef = useRef<number | null>(null);
+  const lastKeySeekAtRef = useRef(0);
   const lastAuto403RefreshAtRef = useRef(0);
   const sendSeekHintRef = useRef<(timeSec: number, immediate?: boolean) => void>(() => {});
   const scheduleHoverSeekHintRef = useRef<(timeSec: number) => void>(() => {});
@@ -198,7 +201,13 @@ export function useHlsPlayer({
 
     loadedRecordingIdRef.current = recordingId;
     hasLoadedSourceRef.current = false;
+    hasStartedRef.current = false;
+    pendingSeekRef.current = null;
+    activeSeekTargetRef.current = null;
+    lastKeySeekAtRef.current = 0;
     setLoading(true);
+    setIsBuffering(false);
+    setRetrying(false);
     setError(null);
     setSource(null);
     setPosterUrl(poster ? apiUrl(poster) : null);
@@ -364,6 +373,7 @@ export function useHlsPlayer({
     let aheadWarmTimer: number | null = null;
     let seekCoalesceTimer: number | null = null;
     let seekFrameFallbackTimer: number | null = null;
+    let unbufferedSeekCommitTimer: number | null = null;
     let pendingAheadFrontierSec = 0;
     let pendingSeekHintSec = 0;
     let seekHintBackoffUntil = 0;
@@ -371,6 +381,28 @@ export function useHlsPlayer({
     let lastExplicitSeekAt = 0;
     let lastPlayingTime = 0;
     let internalNudgeUntil = 0;
+
+    // Cleanly abort in-flight fragment XHRs, detach MSE SourceBuffers, and free
+    // the Web Worker whenever tearing down or switching recordings.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const teardownHlsInstance = (inst: any) => {
+      if (!inst) return;
+      try {
+        inst.stopLoad();
+      } catch {
+        /* ignore */
+      }
+      try {
+        inst.detachMedia();
+      } catch {
+        /* ignore */
+      }
+      try {
+        inst.destroy();
+      } catch {
+        /* ignore */
+      }
+    };
 
     const applyMediaPrefs = () => {
       video.volume = volumeRef.current;
@@ -464,7 +496,7 @@ export function useHlsPlayer({
         frontierSec,
         video.duration,
         nowMs,
-        { bucketSec: 20, minIntervalMs: 6_000, sameBucketCooldownMs: 30_000 },
+        { bucketSec: 20, minIntervalMs: 4_000, sameBucketCooldownMs: 30_000 },
       );
       if (gate.shouldSend) {
         if (aheadWarmTimer !== null) {
@@ -484,7 +516,7 @@ export function useHlsPlayer({
       if (aheadHintState.lastBucket >= 0 && gate.bucket !== aheadHintState.lastBucket) {
         pendingAheadFrontierSec = Math.max(pendingAheadFrontierSec, frontierSec);
         if (aheadWarmTimer === null) {
-          const delayMs = Math.max(250, 6_050 - (nowMs - aheadHintState.lastSentAt));
+          const delayMs = Math.max(250, 4_050 - (nowMs - aheadHintState.lastSentAt));
           aheadWarmTimer = window.setTimeout(() => {
             aheadWarmTimer = null;
             const target = pendingAheadFrontierSec;
@@ -579,7 +611,7 @@ export function useHlsPlayer({
         if (!destroyed && !isScrubbingRef.current) {
           dispatchSeekHint(target, true);
         }
-      }, 280);
+      }, 180);
     };
 
     sendSeekHintRef.current = (timeSec: number, immediate = false) => {
@@ -611,12 +643,19 @@ export function useHlsPlayer({
 
     const seekToSecondsWithOpts = (rawTargetSec: number, debounceHint = false) => {
       if (destroyed) return;
+      if (unbufferedSeekCommitTimer !== null) {
+        window.clearTimeout(unbufferedSeekCommitTimer);
+        unbufferedSeekCommitTimer = null;
+      }
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
       const clamped = Math.max(0, Math.min(dur, rawTargetSec));
       const floorSec = Math.floor(clamped);
       currentTimeRef.current = floorSec;
       lastExplicitSeekTarget = clamped;
       lastExplicitSeekAt = performance.now();
+      if (!debounceHint) {
+        activeSeekTargetRef.current = null;
+      }
       if (timeDisplayRef.current) {
         timeDisplayRef.current.textContent = formatPlayerTime(floorSec);
       }
@@ -634,6 +673,20 @@ export function useHlsPlayer({
         }
       }
       sendSeekHintRef.current(clamped, !debounceHint);
+      // StallFreeSeek coalescing: keep buffered jumps instantaneous (0ms), but coalesce
+      // rapid back-to-back keyboard/double-tap unbuffered seeks (110ms) so intermediate
+      // jumps never trigger aborted 15-18 MB cold origin downloads.
+      if (debounceHint && !isTimeInBufferedRanges(readBufferedRanges(), clamped, 0.5)) {
+        const commitTarget = clamped;
+        unbufferedSeekCommitTimer = window.setTimeout(() => {
+          unbufferedSeekCommitTimer = null;
+          if (destroyed) return;
+          lastExplicitSeekTarget = commitTarget;
+          lastExplicitSeekAt = performance.now();
+          video.currentTime = commitTarget;
+        }, 110);
+        return;
+      }
       video.currentTime = clamped;
     };
 
@@ -652,6 +705,7 @@ export function useHlsPlayer({
       }
     };
     const onPlay = () => {
+      hasStartedRef.current = true;
       setHasStarted(true);
       setIsEnded(false);
       setIsPlaying(true);
@@ -691,9 +745,19 @@ export function useHlsPlayer({
         seekFrameFallbackTimer = null;
       }
       if (seekStartedAt === null) {
-        seekAwaitingFrame = false;
-        if (sessionTrackMode === "audio" || video.readyState >= 2) {
+        if (sessionTrackMode === "audio" || video.readyState >= 2 || video.paused) {
+          seekAwaitingFrame = false;
           setIsBuffering(false);
+        } else {
+          // Guard against double-seeked race where a second seeked fires while
+          // readyState < 2 after seekStartedAt was already cleared.
+          seekFrameFallbackTimer = window.setTimeout(() => {
+            seekFrameFallbackTimer = null;
+            if (!destroyed && (video.readyState >= 2 || video.paused || !video.seeking)) {
+              seekAwaitingFrame = false;
+              setIsBuffering(false);
+            }
+          }, 300);
         }
         return;
       }
@@ -730,6 +794,13 @@ export function useHlsPlayer({
         seekFrameFallbackTimer = window.setTimeout(reportSeek, 250);
       } else {
         window.requestAnimationFrame(reportSeek);
+      }
+    };
+    const onLoadedData = () => {
+      if (isSwitchingTrackMode) return;
+      if (video.readyState >= 2 && !video.seeking) {
+        seekAwaitingFrame = false;
+        setIsBuffering(false);
       }
     };
     const onCanPlay = () => {
@@ -827,7 +898,7 @@ export function useHlsPlayer({
           const ranges = readBufferedRanges();
           for (const r of ranges) {
             if (r.start - 0.5 <= now && now <= r.end + 0.5) {
-              if (r.end - now < 35) {
+              if (r.end - now < 55) {
                 dispatchAheadWarm(r.end + 1.0);
               }
               break;
@@ -889,6 +960,11 @@ export function useHlsPlayer({
       const target = video.currentTime;
       const isRecentExplicit =
         nowMs - lastExplicitSeekAt < 450 && Math.abs(target - lastExplicitSeekTarget) <= 1.5;
+      // Ignore silent initial resume/startPosition seeks before the user starts
+      // playback so the loading spinner never covers the initial Play button.
+      if (!hasStartedRef.current && video.paused && !isRecentExplicit && !isScrubbingRef.current) {
+        return;
+      }
       const isInternalTinyNudge =
         nowMs < internalNudgeUntil ||
         (!isRecentExplicit &&
@@ -929,6 +1005,7 @@ export function useHlsPlayer({
     video.addEventListener("playing", onPlaying);
     video.addEventListener("ended", onEnded);
     video.addEventListener("seeked", onSeeked);
+    video.addEventListener("loadeddata", onLoadedData);
     video.addEventListener("canplay", onCanPlay);
     video.addEventListener("pause", onPause);
     video.addEventListener("progress", onProgress);
@@ -1007,14 +1084,14 @@ export function useHlsPlayer({
               enableWorker: true,
               lowLatencyMode: false,
               progressive: true,
-              // Cold segments come from a remote origin fetch. Keep a deep
-              // forward buffer (up to 90s when idle) and bounded 90s back-buffer
-              // so continuous playback and short rewinds stay YouTube-smooth
-              // without bloating browser RAM on multi-hour archives.
-              backBufferLength: 90,
-              maxBufferLength: 30,
+              // Cold segments come from a remote origin fetch (20s chunks). Keep
+              // at least 2.5-3 segments (50-90s) buffered ahead to prevent mid-play
+              // stalls while bounding back-buffer to 45s / 64 MB for smooth multi-video
+              // switching without MSE RAM bloat.
+              backBufferLength: 45,
+              maxBufferLength: 50,
               maxMaxBufferLength: 90,
-              maxBufferSize: 80 * 1000 * 1000,
+              maxBufferSize: 64 * 1000 * 1000,
               highBufferWatchdogPeriod: 2,
               maxStarvationDelay: 2,
               maxLoadingDelay: 2,
@@ -1054,17 +1131,19 @@ export function useHlsPlayer({
               setIsBuffering(false);
               setIsPlaying(false);
               setError(message);
-              try {
-                instance.destroy();
-              } catch (err) {
-                void err;
-              }
+              teardownHlsInstance(instance);
             };
 
             instance.on(Hls.Events.MANIFEST_PARSED, () => {
               if (instance !== hls) return;
               isSwitchingTrackMode = false;
               applyMediaPrefs();
+              // Wake backend on every HLS mount (even when GET /playback hit client
+              // query cache) so stale tasks from previously viewed videos cancel at once
+              // and the opening runway stays warm on the VPS cache.
+              if (mountStartPos <= 0) {
+                dispatchAheadWarm(0.5);
+              }
             });
             instance.on(
               Hls.Events.LEVEL_LOADED,
@@ -1254,11 +1333,7 @@ export function useHlsPlayer({
                     });
                     resumeAfterRecoveryRef.current = shouldResume;
                     recoveryPositionRef.current = resumePos;
-                    try {
-                      instance.destroy();
-                    } catch (err) {
-                      void err;
-                    }
+                    teardownHlsInstance(instance);
                     const refreshUrl =
                       resumePos > 0
                         ? `/api/v1/recordings/${recordingId}/playback?start_seconds=${resumePos.toFixed(2)}`
@@ -1378,13 +1453,7 @@ export function useHlsPlayer({
 
             const prev = hls;
             hls = null;
-            if (prev) {
-              try {
-                prev.destroy();
-              } catch (err) {
-                void err;
-              }
-            }
+            teardownHlsInstance(prev);
             video.pause();
             video.removeAttribute("src");
             video.load();
@@ -1400,25 +1469,71 @@ export function useHlsPlayer({
           }
 
           let stallSince = 0;
+          let healthySince = 0;
+          let pausedSeekStallSince = 0;
           let lastWatchdogTime = -1;
           let stallRecoveryStage = 0;
           let lastRecoveryAt = 0;
           let softRemountCount = 0;
           let lastSoftRemountTime = -1;
           watchdogTimer = window.setInterval(() => {
-            if (
-              destroyed ||
-              isSwitchingTrackMode ||
-              video.paused ||
-              video.ended ||
-              isScrubbingRef.current
-            ) {
+            if (destroyed || isSwitchingTrackMode || video.ended || isScrubbingRef.current) {
               stallSince = 0;
+              healthySince = 0;
+              pausedSeekStallSince = 0;
               stallRecoveryStage = 0;
               lastWatchdogTime = Number.isFinite(video.currentTime) ? video.currentTime : -1;
               return;
             }
+            const now = performance.now();
             const ct = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+            if (video.paused) {
+              stallSince = 0;
+              healthySince = 0;
+              stallRecoveryStage = 0;
+              lastWatchdogTime = ct;
+              // Never leave a paused explicit seek stuck in infinite spinning loading.
+              if (video.seeking || seekAwaitingFrame) {
+                if (video.readyState >= 2 && !video.seeking) {
+                  seekAwaitingFrame = false;
+                  setIsBuffering(false);
+                  pausedSeekStallSince = 0;
+                  return;
+                }
+                if (!pausedSeekStallSince) pausedSeekStallSince = now;
+                if (now - pausedSeekStallSince >= 4_000) {
+                  const ranges = readBufferedRanges();
+                  const aheadSec = bufferedAheadSeconds(ranges, ct);
+                  const loadingNearPlayhead =
+                    fragLoadingSince > 0 &&
+                    now - fragLoadingSince < 26_000 &&
+                    (fragLoadingStart === null ||
+                      fragCoversTime(
+                        fragLoadingStart,
+                        fragLoadingEnd ?? fragLoadingStart + 25,
+                        ct,
+                        4.0,
+                      ));
+                  if (aheadSec >= 0.5 || video.readyState >= 2) {
+                    seekAwaitingFrame = false;
+                    setIsBuffering(false);
+                    pausedSeekStallSince = 0;
+                  } else if (!loadingNearPlayhead) {
+                    dispatchSeekHint(ct, false);
+                    try {
+                      hls?.startLoad(ct);
+                    } catch {
+                      /* ignore if destroyed */
+                    }
+                    pausedSeekStallSince = now;
+                  }
+                }
+              } else {
+                pausedSeekStallSince = 0;
+              }
+              return;
+            }
+            pausedSeekStallSince = 0;
             // Track actual playhead advancement rather than video.readyState >= 2:
             // Chromium often freezes mid-video with readyState === HAVE_CURRENT_DATA (2)
             // at PTS/DTS gaps on >1h recordings while spinning the loading overlay forever.
@@ -1426,8 +1541,18 @@ export function useHlsPlayer({
               lastWatchdogTime = ct;
               stallSince = 0;
               stallRecoveryStage = 0;
+              if (softRemountCount > 0) {
+                if (!healthySince) {
+                  healthySince = now;
+                } else if (now - healthySince >= 15_000) {
+                  softRemountCount = 0;
+                  lastSoftRemountTime = -1;
+                  healthySince = 0;
+                }
+              }
               return;
             }
+            healthySince = 0;
             lastWatchdogTime = ct;
 
             if (
@@ -1440,7 +1565,6 @@ export function useHlsPlayer({
               return;
             }
 
-            const now = performance.now();
             const ranges = readBufferedRanges();
             const aheadSec = bufferedAheadSeconds(ranges, ct);
             const loadingNearPlayhead =
@@ -1536,13 +1660,7 @@ export function useHlsPlayer({
                 stallRecoveryStage = 0;
                 const prev = hls;
                 hls = null;
-                if (prev) {
-                  try {
-                    prev.destroy();
-                  } catch {
-                    /* ignore */
-                  }
-                }
+                teardownHlsInstance(prev);
                 pendingResumeAfterSwitch = true;
                 recoveryPositionRef.current = nextTarget;
                 resumeAfterRecoveryRef.current = true;
@@ -1591,6 +1709,7 @@ export function useHlsPlayer({
       if (aheadWarmTimer !== null) window.clearTimeout(aheadWarmTimer);
       if (seekCoalesceTimer !== null) window.clearTimeout(seekCoalesceTimer);
       if (seekFrameFallbackTimer !== null) window.clearTimeout(seekFrameFallbackTimer);
+      if (unbufferedSeekCommitTimer !== null) window.clearTimeout(unbufferedSeekCommitTimer);
       if (seekHintAbort) {
         seekHintAbort.abort();
         seekHintAbort = null;
@@ -1601,6 +1720,7 @@ export function useHlsPlayer({
       video.removeEventListener("playing", onPlaying);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("loadeddata", onLoadedData);
       video.removeEventListener("canplay", onCanPlay);
       video.removeEventListener("pause", onPause);
       video.removeEventListener("progress", onProgress);
@@ -1612,7 +1732,8 @@ export function useHlsPlayer({
       video.removeEventListener("leavepictureinpicture", onLeavePip);
       window.removeEventListener("pagehide", onPageHide);
       if (hls) {
-        hls.destroy();
+        teardownHlsInstance(hls);
+        hls = null;
       }
       video.pause();
       video.removeAttribute("src");
@@ -1659,7 +1780,16 @@ export function useHlsPlayer({
       const video = videoRef.current;
       if (!video) return;
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
-      const next = Math.max(0, Math.min(dur, video.currentTime + deltaSec));
+      const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const base =
+        activeSeekTargetRef.current !== null && nowMs - lastKeySeekAtRef.current < 900
+          ? activeSeekTargetRef.current
+          : Number.isFinite(video.currentTime)
+            ? video.currentTime
+            : currentTimeRef.current;
+      const next = Math.max(0, Math.min(dur, base + deltaSec));
+      activeSeekTargetRef.current = next;
+      lastKeySeekAtRef.current = nowMs;
       seekByDebouncedRef.current(next);
       revealControls();
       showSeekFeedback(`${deltaSec > 0 ? "+" : ""}${deltaSec}s`);
@@ -1679,6 +1809,8 @@ export function useHlsPlayer({
       if (!playRequestedAtRef.current && typeof performance !== "undefined") {
         playRequestedAtRef.current = performance.now();
       }
+      hasStartedRef.current = true;
+      setHasStarted(true);
       setIsEnded(false);
       void video.play().catch((err) => {
         if (isAbortPlayError(err)) return;

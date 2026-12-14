@@ -1,0 +1,368 @@
+"""Regression tests for StreamKeeper QoE hardening on constrained 2 vCPU / 1 GB VPS.
+
+Covers:
+1. _KeyLock / _FileIdLock ref-count cleanup when waiters are cancelled mid-acquire.
+2. _active_seek_tasks ignoring speculative `:hover` probes while honoring real seeks.
+3. Mid-stream client disconnect abort (HTTP 499 + .partial cleanup) vs shared-waiter protection.
+4. Cached local FileResponse releasing _ForegroundMediaGuard immediately for pipeline overlap.
+5. Multi-video switch cancellation, hover-prefetch upgrade, and cross-prefix warm_ahead_cache.
+"""
+
+import asyncio
+import os
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi import Request
+from fastapi.responses import FileResponse
+
+from apps.api.routers import _telegram_media as tm
+from packages.core.settings import Settings
+from packages.db.models import Base, TelegramObject
+from packages.db.session import engine, session_scope
+from packages.storage.telegram import TelegramStorage
+
+
+def _settings(tmpdir: str) -> Settings:
+    return Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_cache_dir=tmpdir,
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+
+
+async def _seed_object(**kwargs) -> None:
+    async with session_scope() as session:
+        session.add(TelegramObject(**kwargs))
+
+
+@pytest.mark.asyncio
+async def test_key_lock_and_file_id_lock_release_refs_when_cancelled_during_acquire():
+    """Cancelled tasks waiting on _KeyLock or _FileIdLock must never leak ref-counts."""
+    key = "twitch/qoe/cancel-lock/seg_00001.ts"
+    fid = "tg_qoe_cancel_fid_1"
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def holder_key() -> None:
+        async with tm._KeyLock(key):
+            entered.set()
+            await release.wait()
+
+    async def waiter_key() -> None:
+        async with tm._KeyLock(key):
+            pass
+
+    t_holder = asyncio.create_task(holder_key())
+    await entered.wait()
+    t_waiter = asyncio.create_task(waiter_key())
+    await asyncio.sleep(0.02)
+    assert tm._key_lock_waiter_count(key) == 2
+
+    t_waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t_waiter
+    assert tm._key_lock_waiter_count(key) == 1
+
+    release.set()
+    await t_holder
+    assert tm._key_lock_waiter_count(key) == 0
+    assert key not in tm._prefetch_key_locks
+
+    # Same contract for _FileIdLock
+    entered_f = asyncio.Event()
+    release_f = asyncio.Event()
+
+    async def holder_fid() -> None:
+        async with tm._FileIdLock(fid):
+            entered_f.set()
+            await release_f.wait()
+
+    async def waiter_fid() -> None:
+        async with tm._FileIdLock(fid):
+            pass
+
+    tf_holder = asyncio.create_task(holder_fid())
+    await entered_f.wait()
+    tf_waiter = asyncio.create_task(waiter_fid())
+    await asyncio.sleep(0.02)
+    assert tm._file_id_locks[fid][1] == 2
+
+    tf_waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await tf_waiter
+    assert tm._file_id_locks[fid][1] == 1
+
+    release_f.set()
+    await tf_holder
+    assert fid not in tm._file_id_locks
+
+
+@pytest.mark.asyncio
+async def test_active_seek_tasks_ignores_hover_tasks():
+    """Hover seek probes for the same video must NOT freeze background lookahead."""
+    prefix = "twitch/qoe/hover-filter"
+    blocker = asyncio.Event()
+
+    async def _hang() -> None:
+        await blocker.wait()
+
+    hover_task = asyncio.create_task(_hang())
+    real_task = asyncio.create_task(_hang())
+    hover_key = f"{prefix}:seek:10:hover"
+    real_key = f"{prefix}:seek:25"
+    tm._SEEK_WARM_TASKS[hover_key] = hover_task
+    try:
+        # Only hover task active -> must NOT count as an active blocking seek.
+        assert tm._active_seek_tasks(prefix) == []
+
+        # Adding a real seek task -> only the real seek task is returned.
+        tm._SEEK_WARM_TASKS[real_key] = real_task
+        active = tm._active_seek_tasks(prefix)
+        assert active == [real_task]
+    finally:
+        tm._SEEK_WARM_TASKS.pop(hover_key, None)
+        tm._SEEK_WARM_TASKS.pop(real_key, None)
+        blocker.set()
+        await asyncio.gather(hover_task, real_task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_midstream_client_disconnect_aborts_sole_cold_download_with_499():
+    """When the only client closes the socket mid-download, abort immediately with 499."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = TelegramStorage(_settings(tmpdir))
+            await store.ensure_bucket()
+
+            key = "twitch/qoe/abort-499/seg_00007.ts"
+            chunk = b"X" * (256 * 1024)
+            total_chunks = 6
+            await _seed_object(
+                storage_key=key,
+                file_id="tg_qoe_abort_7",
+                state="uploaded",
+                size_bytes=len(chunk) * total_chunks,
+                content_type="video/mp2t",
+                file_path_cache="/nonexistent/bot-api/documents/file_abort_7.ts",
+                file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+
+            disconnected = False
+            chunks_yielded = 0
+            stream_calls = 0
+
+            async def fake_stream(file_path, chunk_size=256 * 1024):
+                nonlocal disconnected, chunks_yielded, stream_calls
+                stream_calls += 1
+                for i in range(total_chunks):
+                    chunks_yielded += 1
+                    yield chunk
+                    if i == 0:
+                        disconnected = True
+                        # Exceed the 0.25s disconnect-check throttle cleanly.
+                        await asyncio.sleep(0.28)
+
+            store.client.stream_file = fake_stream
+
+            class _DisconnectableRequest(Request):
+                async def is_disconnected(self) -> bool:
+                    return disconnected
+
+            req = _DisconnectableRequest(
+                scope={
+                    "type": "http",
+                    "method": "GET",
+                    "headers": [],
+                    "query_string": b"",
+                }
+            )
+
+            resp = await tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req)
+            assert resp.status_code == 499
+            assert stream_calls == 1
+            assert chunks_yielded < total_chunks
+            cache_path = store.cache_path_for(key)
+            assert not os.path.exists(cache_path)
+            assert not os.path.exists(cache_path + ".partial")
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_midstream_disconnect_completes_when_shared_waiter_holds_key_lock():
+    """Do NOT abort a cold download if another concurrent waiter shares _KeyLock."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = TelegramStorage(_settings(tmpdir))
+            await store.ensure_bucket()
+
+            key = "twitch/qoe/shared-waiter/seg_00008.ts"
+            chunk = b"Y" * (64 * 1024)
+            payload = chunk * 3
+            await _seed_object(
+                storage_key=key,
+                file_id="tg_qoe_shared_8",
+                state="uploaded",
+                size_bytes=len(payload),
+                content_type="video/mp2t",
+                file_path_cache="/nonexistent/bot-api/documents/file_shared_8.ts",
+                file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+
+            chunk1_sent = asyncio.Event()
+            second_waiter_queued = asyncio.Event()
+            client1_disconnected = False
+
+            async def fake_stream(file_path, chunk_size=256 * 1024):
+                nonlocal client1_disconnected
+                for i in range(3):
+                    yield chunk
+                    if i == 0:
+                        chunk1_sent.set()
+                        await second_waiter_queued.wait()
+                        client1_disconnected = True
+                        await asyncio.sleep(0.28)
+
+            store.client.stream_file = fake_stream
+
+            class _Client1Request(Request):
+                async def is_disconnected(self) -> bool:
+                    return client1_disconnected
+
+            class _Client2Request(Request):
+                async def is_disconnected(self) -> bool:
+                    return False
+
+            req1 = _Client1Request(
+                scope={"type": "http", "method": "GET", "headers": [], "query_string": b""}
+            )
+            req2 = _Client2Request(
+                scope={"type": "http", "method": "GET", "headers": [], "query_string": b""}
+            )
+
+            t1 = asyncio.create_task(
+                tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req1)
+            )
+            await chunk1_sent.wait()
+            t2 = asyncio.create_task(
+                tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req2)
+            )
+            # Wait until request 2 enters _KeyLock(key) so waiter count >= 2.
+            deadline = time.monotonic() + 2.0
+            while tm._key_lock_waiter_count(key) < 2 and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            assert tm._key_lock_waiter_count(key) >= 2
+            second_waiter_queued.set()
+
+            resp1, resp2 = await asyncio.gather(t1, t2)
+            assert isinstance(resp1, FileResponse)
+            assert isinstance(resp2, FileResponse)
+            # Cached local responses must be plain FileResponse (not _GuardedFileResponse)
+            # so _ForegroundMediaGuard is released as soon as bytes are on disk.
+            assert type(resp1) is FileResponse
+            assert type(resp2) is FileResponse
+            assert tm._foreground_media_inflight == 0
+            assert os.path.getsize(store.cache_path_for(key)) == len(payload)
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_multi_video_switch_cancels_prior_tasks_and_upgrades_hover(monkeypatch):
+    """Switching videos must cancel prior tasks, upgrade hover warm, and let ahead-warm
+    cancel other-prefix stale tasks without cancelling same-prefix opening warm."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = _settings(tmpdir)
+            store = TelegramStorage(settings)
+            await store.ensure_bucket()
+
+            for vid in ("v1", "v2", "v3", "v4"):
+                for idx in range(3):
+                    await _seed_object(
+                        storage_key=f"twitch/qoe/{vid}/seg_{idx:05d}.ts",
+                        file_id=f"fid_{vid}_{idx}",
+                        state="uploaded",
+                        size_bytes=1024,
+                        content_type="video/mp2t",
+                        file_path_cache=f"/nonexistent/{vid}_{idx}.ts",
+                        file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+                    )
+                # Write minimal manifest to cache so _warm_manifest is instant.
+                m_path = store.cache_path_for(f"twitch/qoe/{vid}/index.m3u8")
+                os.makedirs(os.path.dirname(m_path), exist_ok=True)
+                with open(m_path, "w", encoding="utf-8") as fh:
+                    fh.write("#EXTM3U\n#EXTINF:20.0,\nseg_00000.ts\n#EXT-X-ENDLIST\n")
+
+            gate = asyncio.Event()
+
+            async def slow_download(st, key, cfg, prefetched_obj=None, **kwargs):
+                await gate.wait()
+
+            monkeypatch.setattr(tm, "_download_key_to_cache", slow_download)
+
+            # 1. Real open on v1 (max_segments=6)
+            await tm.warm_playback_cache(store, "twitch/qoe/v1/index.m3u8", settings, max_segments=6)
+            v1_task = tm._PLAYBACK_WARM_TASKS["twitch/qoe/v1"]
+            await asyncio.sleep(0.02)
+            assert not v1_task.done()
+
+            # 2. Hover prefetch on v2 (max_segments=2): must NOT cancel v1's active open warm!
+            await tm.warm_playback_cache(store, "twitch/qoe/v2/index.m3u8", settings, max_segments=2)
+            v2_hover_task = tm._PLAYBACK_WARM_TASKS["twitch/qoe/v2"]
+            await asyncio.sleep(0.02)
+            assert not v1_task.cancelled()
+            assert tm._PLAYBACK_WARM_TARGETS["twitch/qoe/v2"] == 2
+
+            # 3. Hover prefetch on v3 (max_segments=2): cancels stale hover on v2, keeps v1!
+            await tm.warm_playback_cache(store, "twitch/qoe/v3/index.m3u8", settings, max_segments=2)
+            v3_hover_task = tm._PLAYBACK_WARM_TASKS["twitch/qoe/v3"]
+            await asyncio.sleep(0.02)
+            assert v2_hover_task.cancelled()
+            assert not v1_task.cancelled()
+            assert not v3_hover_task.done()
+
+            # 4. Real open on v3 (max_segments=6): upgrades v3 hover task AND cancels v1!
+            await tm.warm_playback_cache(store, "twitch/qoe/v3/index.m3u8", settings, max_segments=6)
+            v3_real_task = tm._PLAYBACK_WARM_TASKS["twitch/qoe/v3"]
+            await asyncio.sleep(0.02)
+            assert v1_task.cancelled()
+            assert v3_hover_task.cancelled()
+            assert v3_real_task is not v3_hover_task
+            assert tm._PLAYBACK_WARM_TARGETS["twitch/qoe/v3"] == 6
+
+            # 5. warm_ahead_cache on SAME prefix v3 must NOT cancel v3's opening warm
+            await tm.warm_ahead_cache(store, "twitch/qoe/v3/index.m3u8", settings, 1, window=2)
+            await asyncio.sleep(0.02)
+            assert not v3_real_task.cancelled()
+
+            # 6. warm_ahead_cache on DIFFERENT prefix v4 (cached-URL multi-video open)
+            #    MUST cancel v3's stale opening warm and ahead warm!
+            await tm.warm_ahead_cache(store, "twitch/qoe/v4/index.m3u8", settings, 0, window=2)
+            await asyncio.sleep(0.02)
+            assert v3_real_task.cancelled()
+
+            # Cleanup
+            tm._cancel_stale_background_tasks("twitch/qoe/cleanup")
+            gate.set()
+            await asyncio.sleep(0.02)
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)

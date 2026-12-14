@@ -105,7 +105,7 @@ export const recordingsRepository = {
 
   async playback(
     id: string,
-    opts?: { prefetch?: boolean; startSeconds?: number },
+    opts?: { prefetch?: boolean; startSeconds?: number; signal?: AbortSignal },
   ): Promise<{ url: string; format?: string }> {
     const query: Record<string, string | boolean> = {};
     if (opts?.prefetch) query.prefetch = true;
@@ -119,6 +119,7 @@ export const recordingsRepository = {
     return (
       await api.get<{ url: string; format?: string }>(`/api/v1/recordings/${id}/playback`, {
         query: Object.keys(query).length > 0 ? query : undefined,
+        signal: opts?.signal,
       })
     ).data;
   },

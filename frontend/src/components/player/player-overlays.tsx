@@ -118,7 +118,7 @@ export function PlayerOverlays({
         </div>
       ) : null}
 
-      {isBuffering && !loading ? (
+      {isBuffering && !loading && hasStarted ? (
         <div
           role="status"
           aria-label={labels.bufferingAria}

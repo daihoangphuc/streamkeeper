@@ -578,12 +578,15 @@ async def playback_recording(
             url = await storage.presign_prefix(row.storage_key)
         if getattr(storage, "cache_dir", None):
             from apps.api.routers._telegram_media import (
+                _cancel_stale_background_tasks,
                 segment_index_for_time,
                 warm_playback_cache,
                 warm_seek_cache,
             )
 
             is_prefetch = prefetch is True
+            if not is_prefetch and hasattr(storage, "prefix_of"):
+                _cancel_stale_background_tasks(storage.prefix_of(row.storage_key))
             resume_at = (
                 float(start_seconds)
                 if (

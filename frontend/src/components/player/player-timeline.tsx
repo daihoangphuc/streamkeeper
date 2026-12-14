@@ -273,7 +273,7 @@ export function PlayerTimeline({
           timeDisplayRef.current.textContent = formatPlayerTime(Math.floor(target));
         }
         scheduleHoverPreview({ time: target, xPct: ratio * 100 });
-        sendSeekHintRef.current(target, false);
+        sendSeekHintRef.current(target, true);
         revealControls();
       }}
       onPointerMove={(e) => {

@@ -289,6 +289,71 @@ await test("player and recordings regressions", async () => {
       /lastWatchdogTime[\s\S]*recoverMediaError/,
       "use-hls-player.ts stall watchdog must monitor actual playhead progress and escalate to recoverMediaError",
     );
+    assert.match(
+      hlsPlayerSrc,
+      /teardownHlsInstance[\s\S]*stopLoad\(\)[\s\S]*detachMedia\(\)[\s\S]*destroy\(\)/,
+      "use-hls-player.ts must cleanly stopLoad, detachMedia, and destroy hls.js instances on teardown/switch",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /backBufferLength:\s*45[\s\S]*maxBufferLength:\s*50/,
+      "use-hls-player.ts must keep 50s forward runway (2.5x 20s segment) and bounded 45s back-buffer",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /unbufferedSeekCommitTimer[\s\S]*activeSeekTargetRef/,
+      "use-hls-player.ts must accumulate rapid seekBy jumps and coalesce unbuffered commits",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /addEventListener\("loadeddata",\s*onLoadedData\)/,
+      "use-hls-player.ts must clear buffering state on loadeddata to prevent seeked race spinners",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /MANIFEST_PARSED[\s\S]*dispatchAheadWarm\(0\.5\)/,
+      "use-hls-player.ts must dispatch opening ahead-warm on MANIFEST_PARSED to cancel stale backend tasks",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /healthySince[\s\S]*softRemountCount = 0/,
+      "use-hls-player.ts watchdog must reset softRemountCount after sustained healthy playback",
+    );
+
+    const overlaysSrc = fs.readFileSync(
+      path.resolve(root, "src/components/player/player-overlays.tsx"),
+      "utf8",
+    );
+    assert.match(
+      overlaysSrc,
+      /isBuffering && !loading && hasStarted/,
+      "player-overlays.tsx must not paint buffering spinner over the initial Play button before playback starts",
+    );
+
+    const timelineSrc = fs.readFileSync(
+      path.resolve(root, "src/components/player/player-timeline.tsx"),
+      "utf8",
+    );
+    assert.match(
+      timelineSrc,
+      /onPointerDown[\s\S]*sendSeekHintRef\.current\(target,\s*true\)/,
+      "player-timeline.tsx must trigger immediate seek pre-warm on pointerdown",
+    );
+
+    const prefetchSrc = fs.readFileSync(
+      path.resolve(root, "src/lib/playback-prefetch.ts"),
+      "utf8",
+    );
+    assert.match(
+      prefetchSrc,
+      /delayMs = 650/,
+      "playback-prefetch.ts must use 650ms hover dwell to avoid multi-video prefetch storms",
+    );
+    assert.match(
+      prefetchSrc,
+      /_abortActivePrefetch[\s\S]*new AbortController\(\)/,
+      "playback-prefetch.ts must abort superseded in-flight card hover prefetches",
+    );
 
     // 8) Broadcast title resolution replaces raw UUID storage keys with friendly titles
     assert.equal(recDisplay.isUuidLikeLabel("b8cf22c7-2019-4b4b-b014-cfaf99f18fe7"), true);
