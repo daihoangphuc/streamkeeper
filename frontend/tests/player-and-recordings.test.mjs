@@ -340,10 +340,7 @@ await test("player and recordings regressions", async () => {
       "player-timeline.tsx must trigger immediate seek pre-warm on pointerdown",
     );
 
-    const prefetchSrc = fs.readFileSync(
-      path.resolve(root, "src/lib/playback-prefetch.ts"),
-      "utf8",
-    );
+    const prefetchSrc = fs.readFileSync(path.resolve(root, "src/lib/playback-prefetch.ts"), "utf8");
     assert.match(
       prefetchSrc,
       /delayMs = 650/,

@@ -40,6 +40,49 @@ async def _seed_object(**kwargs) -> None:
         session.add(TelegramObject(**kwargs))
 
 
+async def _settle_bg_tasks() -> None:
+    """Cancel and drain background prefetch/warm/persist tasks so they never hold
+    pooled SQLite connections during teardown or across per-test event loops."""
+    current = asyncio.current_task()
+    tasks: list[asyncio.Task] = []
+    for task in list(tm._PREFETCH_TASKS):
+        if task is not current:
+            tasks.append(task)
+    for task in list(tm._DB_PERSIST_TASKS):
+        if task is not current:
+            tasks.append(task)
+    for task in list(tm._PLAYBACK_WARM_TASKS.values()):
+        if task is not current:
+            tasks.append(task)
+    for task in list(tm._SEEK_WARM_TASKS.values()):
+        if task is not current:
+            tasks.append(task)
+    for _idx, task in list(tm._AHEAD_WARM_TASKS.values()):
+        if task is not current:
+            tasks.append(task)
+    tm._PLAYBACK_WARM_TASKS.clear()
+    tm._PLAYBACK_WARM_TARGETS.clear()
+    tm._SEEK_WARM_TASKS.clear()
+    tm._AHEAD_WARM_TASKS.clear()
+    tm._PREFETCH_TASKS_BY_PREFIX.clear()
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.fixture(autouse=True)
+async def _isolate_db_loop():
+    """Dispose SQLAlchemy's AsyncAdaptedQueuePool before and after each test so its
+    internal asyncio.Queue is always bound to the current test's event loop."""
+    await _settle_bg_tasks()
+    await engine.dispose()
+    yield
+    await _settle_bg_tasks()
+    await engine.dispose()
+
+
 @pytest.mark.asyncio
 async def test_key_lock_and_file_id_lock_release_refs_when_cancelled_during_acquire():
     """Cancelled tasks waiting on _KeyLock or _FileIdLock must never leak ref-counts."""
@@ -194,6 +237,7 @@ async def test_midstream_client_disconnect_aborts_sole_cold_download_with_499():
             assert not os.path.exists(cache_path)
             assert not os.path.exists(cache_path + ".partial")
     finally:
+        await _settle_bg_tasks()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
 
@@ -277,6 +321,7 @@ async def test_midstream_disconnect_completes_when_shared_waiter_holds_key_lock(
             assert tm._foreground_media_inflight == 0
             assert os.path.getsize(store.cache_path_for(key)) == len(payload)
     finally:
+        await _settle_bg_tasks()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
 
@@ -364,5 +409,6 @@ async def test_multi_video_switch_cancels_prior_tasks_and_upgrades_hover(monkeyp
             gate.set()
             await asyncio.sleep(0.02)
     finally:
+        await _settle_bg_tasks()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
