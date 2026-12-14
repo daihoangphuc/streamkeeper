@@ -1308,9 +1308,23 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         let originInitHits = 0;
         let originM4sHits = 0;
         let originFinalMp4Hits = 0;
+        let originNormHits = 0;
+        let normProgressiveHeader = null;
         globalThis.caches = { default: fakeCache };
-        globalThis.fetch = async (target) => {
+        globalThis.fetch = async (target, init) => {
           const href = String(target);
+          if (href.includes("/s-norm/seg_00002.m4s")) {
+            originNormHits += 1;
+            const reqHeaders = new Headers(init?.headers);
+            normProgressiveHeader = reqHeaders.get("x-sk-progressive");
+            if (href.includes("sig=tampered")) {
+              return new Response("forbidden", { status: 403 });
+            }
+            return new Response(new Uint8Array([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66]), {
+              status: 200,
+              headers: { "Content-Type": "video/iso.segment" },
+            });
+          }
           if (href.includes("/s-vod/index.m3u8")) {
             originVodHits += 1;
             return new Response("#EXTM3U\n#EXTINF:10.0,\nseg_00000.ts\n#EXT-X-ENDLIST\n", {
@@ -1428,6 +1442,56 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
             2,
             "regular final.mp4 must not match immutable init.mp4 cache rule",
           );
+
+          // (e) HMAC-verified canonical 7-day Edge Cache key + x-sk-progressive handshake
+          const normSecret = "edge-canonical-cache-signing-secret-32c!";
+          const normEnv = { ...workerEnv, MEDIA_SIGNING_SECRET: normSecret };
+          const signPrefix = (prefix, exp) =>
+            crypto.createHmac("sha256", normSecret).update(`prefix:${prefix}:${exp}`).digest("hex");
+          const exp1 = Math.floor(Date.now() / 1000) + 1800;
+          const exp2 = Math.floor(Date.now() / 1000) + 3600;
+          const sig1 = signPrefix("s-norm", exp1);
+          const sig2 = signPrefix("s-norm", exp2);
+          const normUrl1 = `https://streamkeeper.dpdns.org/media/s-norm/seg_00002.m4s?exp=${exp1}&sig=${sig1}&p=1`;
+          const normUrl2 = `https://streamkeeper.dpdns.org/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=${sig2}&p=1`;
+          const badNormUrl = `https://streamkeeper.dpdns.org/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=tampered&p=1`;
+
+          const n1 = await workerMod.default.fetch(new Request(normUrl1), normEnv, fakeCtx);
+          assert.equal(n1.status, 200);
+          assert.equal(n1.headers.get("x-streamkeeper-edge-cache"), "MISS");
+          assert.equal(
+            normProgressiveHeader,
+            "1",
+            "Worker must set x-sk-progressive: 1 on non-Range HLS segment fetches",
+          );
+          await n1.arrayBuffer();
+          await Promise.allSettled(waitPromises);
+
+          const canonicalEntry = stored.get(
+            "https://streamkeeper.dpdns.org/media/s-norm/seg_00002.m4s",
+          );
+          assert.ok(canonicalEntry, "HMAC-verified segment must store under canonical URL key");
+          assert.equal(
+            canonicalEntry.headers.get("cache-control"),
+            "public, max-age=604800, immutable",
+          );
+
+          // Renewed exp + sig must HIT the canonical Edge Cache entry without touching origin
+          const n2 = await workerMod.default.fetch(new Request(normUrl2), normEnv, fakeCtx);
+          assert.equal(n2.status, 200);
+          assert.equal(n2.headers.get("x-streamkeeper-edge-cache"), "HIT");
+          await n2.arrayBuffer();
+          assert.equal(
+            originNormHits,
+            1,
+            "renewed signed URL must HIT canonical Edge Cache without calling origin",
+          );
+
+          // Tampered signature must NEVER hit canonical Edge Cache
+          const nBad = await workerMod.default.fetch(new Request(badNormUrl), normEnv, fakeCtx);
+          assert.equal(nBad.status, 403);
+          assert.equal(nBad.headers.get("x-streamkeeper-edge-cache"), null);
+          assert.equal(originNormHits, 2);
         } finally {
           globalThis.caches = origCaches;
           globalThis.fetch = origFetchForWorker;

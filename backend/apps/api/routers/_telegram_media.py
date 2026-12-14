@@ -18,6 +18,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import func, or_, select, update
+from starlette.background import BackgroundTask
 
 from apps.api.routers.media import MIME, _rewrite_manifest
 from packages.core.hls import (
@@ -2266,6 +2267,330 @@ def _spawn_prefetch_next(
     _track_prefetch_task(prefix, task)
 
 
+async def _serve_cold_hls_cut_through(
+    *,
+    store: TelegramStorage,
+    key: str,
+    obj: TelegramObject,
+    cache_path: str,
+    settings: Settings,
+    dl: int,
+    media_type: str,
+    seg_range: str | None,
+    request: Request,
+    should_abort: Callable[[], Awaitable[bool]],
+) -> Response:
+    """Stream cold HLS segment bytes to the viewer as soon as chunk 1 arrives from
+    Telegram while teeing 1 MiB disk batches into `tg_cache` in parallel.
+
+    Awaits `first_chunk` BEFORE returning HTTP 200 headers so upstream resolve/403/404
+    failures still retry cleanly and surface as HTTP 502 instead of truncated 200s.
+    """
+    key_lock = _KeyLock(key)
+    await key_lock.__aenter__()
+    locks_handed_off = False
+    try:
+        if await asyncio.to_thread(os.path.exists, cache_path):
+            _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
+            headers = _build_media_headers(key, dl, "local-cache")
+            return FileResponse(cache_path, headers=headers, media_type=media_type)
+
+        last_error: Exception | None = None
+        refresh_file_path = False
+        file_path_refresh_used = False
+        stream_iter = None
+        first_chunk = b""
+        refresh_used_on_win = False
+
+        for attempt in range(3):
+            if attempt > 0:
+                try:
+                    if await request.is_disconnected():
+                        log.debug("telegram.segment_client_disconnected", key=key, attempt=attempt + 1)
+                        break
+                except Exception:  # noqa: BLE001
+                    pass
+            force_refresh_this_attempt = refresh_file_path
+            refresh_file_path = False
+            candidate_iter = None
+            try:
+                try:
+                    resolved_path = await get_or_refresh_file_path(
+                        obj,
+                        store.client,
+                        settings,
+                        force_refresh=force_refresh_this_attempt,
+                    )
+                except Exception as resolve_exc:
+                    raise _FilePathResolveError(resolve_exc) from resolve_exc
+
+                if (
+                    resolved_path
+                    and os.path.isabs(resolved_path)
+                    and await asyncio.to_thread(os.path.exists, resolved_path)
+                ):
+                    if obj.size_bytes > 0:
+                        local_size = await asyncio.to_thread(os.path.getsize, resolved_path)
+                        if local_size != obj.size_bytes:
+                            raise RuntimeError(
+                                f"incomplete local segment ({local_size}/{obj.size_bytes} bytes)"
+                            )
+                    _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
+                    _schedule_cache_copy(key, resolved_path, store)
+                    headers = _build_media_headers(key, dl, "origin-volume")
+                    return FileResponse(resolved_path, headers=headers, media_type=media_type)
+
+                if hasattr(store.client, "note_candidate_token"):
+                    preferred_token = await _resolve_session_bot_token(key)
+                    if preferred_token:
+                        store.client.note_candidate_token(
+                            preferred_token, file_id=obj.file_id, file_path=resolved_path
+                        )
+
+                candidate_iter = _iter_telegram_stream(
+                    store.client,
+                    resolved_path,
+                    chunk_size=262144,
+                    file_id=obj.file_id,
+                    expected_size=obj.size_bytes,
+                ).__aiter__()
+                first_chunk = await anext(candidate_iter, b"")
+                if not first_chunk and (obj.size_bytes or 0) > 0:
+                    raise _SegmentSizeMismatchError("empty cold segment stream")
+                stream_iter = candidate_iter
+                refresh_used_on_win = force_refresh_this_attempt
+                last_error = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                if candidate_iter is not None:
+                    aclose = getattr(candidate_iter, "aclose", None)
+                    if aclose is not None:
+                        try:
+                            await aclose()
+                        except Exception:  # noqa: BLE001
+                            pass
+                is_resolve_err = isinstance(exc, _FilePathResolveError)
+                raw_exc = exc.orig if is_resolve_err else exc
+                upstream_status = (
+                    raw_exc.response.status_code
+                    if isinstance(raw_exc, httpx.HTTPStatusError)
+                    else None
+                )
+                if (
+                    (
+                        upstream_status in (403, 404)
+                        or isinstance(raw_exc, _SegmentSizeMismatchError)
+                    )
+                    and not file_path_refresh_used
+                    and not is_resolve_err
+                ):
+                    refresh_file_path = True
+                    file_path_refresh_used = True
+                retryable = (
+                    not isinstance(raw_exc, TelegramFileTooBigError)
+                    and (
+                        upstream_status in (403, 404, 408, 425, 429, 500, 502, 503, 504)
+                        or isinstance(
+                            raw_exc, (httpx.TransportError, OSError, TimeoutError, RuntimeError)
+                        )
+                    )
+                )
+                retry_delay = 0.05 if refresh_file_path else min(0.5 * (2**attempt), 2.0)
+                log.warning(
+                    "telegram.segment_cut_through_retry",
+                    key=key,
+                    attempt=attempt + 1,
+                    stage="resolve" if is_resolve_err else "download",
+                    upstream_status=upstream_status,
+                    force_refreshed_path=force_refresh_this_attempt,
+                    refresh_path_next_attempt=refresh_file_path,
+                    retryable=retryable,
+                    retry_delay_seconds=retry_delay if retryable and attempt < 2 else 0,
+                    error_type=type(raw_exc).__name__,
+                )
+                if attempt < 2 and retryable:
+                    await asyncio.sleep(retry_delay)
+                elif not retryable:
+                    break
+
+        if stream_iter is None:
+            raw_last = last_error.orig if isinstance(last_error, _FilePathResolveError) else last_error
+            if isinstance(last_error, _FilePathResolveError):
+                log.error(
+                    "telegram.file_path_resolve_failed",
+                    key=key,
+                    error_type=type(raw_last).__name__,
+                    upstream_status=(
+                        raw_last.response.status_code
+                        if isinstance(raw_last, httpx.HTTPStatusError)
+                        else None
+                    ),
+                    error=_mask_string(str(raw_last)),
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail="Unable to resolve media file",
+                    headers={"Retry-After": "1"},
+                ) from None
+            log.error(
+                "telegram.segment_materialize_failed",
+                key=key,
+                error_type=type(raw_last).__name__ if raw_last else "FileNotFoundError",
+                upstream_status=(
+                    raw_last.response.status_code
+                    if isinstance(raw_last, httpx.HTTPStatusError)
+                    else None
+                ),
+                error=_mask_string(str(raw_last)) if raw_last else None,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail="Unable to load media segment",
+                headers={"Retry-After": "1"},
+            ) from None
+
+        fg_guard = _ForegroundMediaGuard()
+        await fg_guard.__aenter__()
+        partial_path = f"{cache_path}.{uuid.uuid4().hex}.partial"
+        fh = None
+        released = False
+
+        async def _release_stream_resources() -> None:
+            nonlocal released, fh
+            if released:
+                return
+            released = True
+            aclose = getattr(stream_iter, "aclose", None)
+            if aclose is not None:
+                try:
+                    await aclose()
+                except Exception:  # noqa: BLE001
+                    pass
+            if fh is not None:
+                try:
+                    await asyncio.to_thread(fh.close)
+                except Exception:  # noqa: BLE001
+                    pass
+                fh = None
+            if await asyncio.to_thread(os.path.exists, partial_path):
+                try:
+                    await asyncio.to_thread(os.remove, partial_path)
+                except OSError:
+                    pass
+            await key_lock.__aexit__(None, None, None)
+            await fg_guard.__aexit__(None, None, None)
+
+        locks_handed_off = True
+        _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
+        headers = _build_media_headers(key, dl, "origin-cut-through")
+        headers.pop("Accept-Ranges", None)
+
+        async def _cut_through_body():
+            nonlocal fh
+            started = time.perf_counter()
+            write_failed = False
+            write_buf = bytearray()
+            total_bytes = 0
+            try:
+                try:
+                    await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+                    fh = await asyncio.to_thread(open, partial_path, "wb")
+                except OSError as err:
+                    log.warning("telegram.cache_write_failed_init", path=partial_path, error=str(err))
+                    write_failed = True
+
+                async def _flush_buf() -> None:
+                    nonlocal write_failed, fh
+                    if write_failed or fh is None or not write_buf:
+                        write_buf.clear()
+                        return
+                    payload_batch = bytes(write_buf)
+                    write_buf.clear()
+                    try:
+                        await asyncio.to_thread(fh.write, payload_batch)
+                    except OSError as err:
+                        log.warning("telegram.cache_write_failed", path=partial_path, error=str(err))
+                        write_failed = True
+                        try:
+                            await asyncio.to_thread(fh.close)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        fh = None
+
+                if first_chunk:
+                    yield first_chunk
+                    total_bytes += len(first_chunk)
+                    if not write_failed and fh is not None:
+                        write_buf.extend(first_chunk)
+                        if len(write_buf) >= _DISK_WRITE_BATCH_BYTES:
+                            await _flush_buf()
+
+                async for chunk in stream_iter:
+                    if not chunk:
+                        continue
+                    if await should_abort():
+                        log.debug(
+                            "telegram.segment_cut_through_aborted_midstream",
+                            key=key,
+                            bytes_sent=total_bytes,
+                        )
+                        return
+                    yield chunk
+                    total_bytes += len(chunk)
+                    if not write_failed and fh is not None:
+                        write_buf.extend(chunk)
+                        if len(write_buf) >= _DISK_WRITE_BATCH_BYTES:
+                            await _flush_buf()
+
+                await _flush_buf()
+                if fh is not None:
+                    await asyncio.to_thread(fh.close)
+                    fh = None
+
+                if obj.size_bytes > 0 and total_bytes != obj.size_bytes:
+                    tg_size = (
+                        store.client.known_file_size(obj.file_id)
+                        if refresh_used_on_win and hasattr(store.client, "known_file_size")
+                        else None
+                    )
+                    if tg_size is not None and total_bytes == tg_size and total_bytes > 0:
+                        log.warning(
+                            "telegram.segment_size_reconciled",
+                            key=key,
+                            db_size=obj.size_bytes,
+                            telegram_size=total_bytes,
+                        )
+                        obj.size_bytes = total_bytes
+                        _persist_size_bytes_bg(obj, total_bytes)
+                    else:
+                        raise _SegmentSizeMismatchError(
+                            f"incomplete cut-through segment ({total_bytes}/{obj.size_bytes} bytes)"
+                        )
+
+                if not write_failed and await asyncio.to_thread(os.path.exists, partial_path):
+                    await _finalize_cache_file(partial_path, cache_path, store, settings)
+                    log.info(
+                        "playback.cache_fill_complete",
+                        key=key,
+                        source="telegram_cut_through",
+                        size_bytes=total_bytes,
+                        duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                    )
+            finally:
+                await _release_stream_resources()
+
+        return StreamingResponse(
+            _cut_through_body(),
+            headers=headers,
+            media_type=media_type,
+            background=BackgroundTask(_release_stream_resources),
+        )
+    finally:
+        if not locks_handed_off:
+            await key_lock.__aexit__(None, None, None)
+
+
 async def serve_media_telegram(
     store: TelegramStorage, key: str, exp: str, sig: str, dl: int, p: int,
     request: Request | None = None,
@@ -2389,6 +2714,27 @@ async def serve_media_telegram(
                     return bool(await request.is_disconnected())
                 except Exception:  # noqa: BLE001
                     return False
+
+            want_progressive = (
+                is_hls_seg
+                and not range_header
+                and not dl
+                and request is not None
+                and (request.headers.get("x-sk-progressive") or "").strip() == "1"
+            )
+            if want_progressive:
+                return await _serve_cold_hls_cut_through(
+                    store=store,
+                    key=key,
+                    obj=obj,
+                    cache_path=cache_path,
+                    settings=settings,
+                    dl=dl,
+                    media_type=media_type,
+                    seg_range=seg_range,
+                    request=request,
+                    should_abort=_should_abort_cold_download,
+                )
 
             # Resolve file_path first: if the file lives on the shared local Bot API volume,
             # stream directly via FileResponse without synchronously copying to tg_cache first.

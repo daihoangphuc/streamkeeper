@@ -37,7 +37,12 @@ import {
   matchBillingWebhookProvider,
 } from "./worker-billing-queue";
 import { type GeoEnv, checkEdgeGeoAccess, signOriginGeoBypassToken } from "./worker-geo";
-import { type R2AssetsEnv, tryServeSignedR2Asset } from "./worker-r2";
+import {
+  type R2AssetsEnv,
+  extractCleanMediaKey,
+  tryServeSignedR2Asset,
+  verifySignedMediaAtEdge,
+} from "./worker-r2";
 import {
   type SeoEnv,
   enhancePublicSeoHtmlResponse,
@@ -65,6 +70,20 @@ const PROXY_PATH =
 
 const IMMUTABLE_MEDIA_PATH =
   /^\/media\/(?:.+\.(?:ts|m4s|webp|jpg|jpeg|png)|.+\/init(?:_\d{5,8})?\.mp4)$/i;
+const HLS_SEGMENT_MEDIA_PATH = /^\/media\/.+\.(?:ts|m4s)$/i;
+const IMMUTABLE_EDGE_CACHE_TTL_SECONDS = 604_800;
+
+function buildCanonicalImmutableMediaCacheKey(url: URL): Request {
+  // Strip per-session capability params (exp, sig, p, r, m) ONLY after HMAC
+  // verification at the Edge so renewed URLs and multiple viewers share one
+  // immutable PoP cache entry for 7 days. Keep dl=1 distinct for attachment headers.
+  const canonical = new URL(url.origin + url.pathname);
+  const dl = url.searchParams.get("dl");
+  if (dl === "1" || dl === "true") {
+    canonical.searchParams.set("dl", "1");
+  }
+  return new Request(canonical.toString(), { method: "GET" });
+}
 
 const HOP_BY_HOP_HEADERS = [
   "host",
@@ -127,9 +146,10 @@ export function streamWithCancelAwareEdgeCache(
   ttlSeconds: number,
   edgeCache: Cache,
   ctx?: ExecutionContextLike,
+  browserTtlSeconds: number = ttlSeconds,
 ): Response {
   const cacheHeaders = buildEdgeCacheHeaders(upstream.headers, ttlSeconds);
-  const clientHeaders = buildBrowserMediaHeaders(upstream.headers, ttlSeconds, "MISS");
+  const clientHeaders = buildBrowserMediaHeaders(upstream.headers, browserTtlSeconds, "MISS");
 
   const rawLength = upstream.headers.get("content-length");
   const parsedLength = rawLength ? Number(rawLength) : Number.NaN;
@@ -165,6 +185,7 @@ export function streamWithCancelAwareEdgeCache(
   let cacheCtrl: ReadableStreamDefaultController<Uint8Array> | null = null;
   let cacheClosed = false;
   let clientAborted = false;
+  let streamedBytes = 0;
 
   const closeCache = () => {
     if (cacheClosed || !cacheCtrl) return;
@@ -220,9 +241,12 @@ export function streamWithCancelAwareEdgeCache(
           return;
         }
         if (value) {
+          streamedBytes += value.byteLength;
           clientCtrl.enqueue(value);
           if (!cacheClosed && cacheCtrl) {
-            if (cacheCtrl.desiredSize !== null && cacheCtrl.desiredSize < -16) {
+            if (streamedBytes > MAX_EDGE_CACHE_BODY_BYTES) {
+              failCache(new Error("edge cache body exceeded size limit"));
+            } else if (cacheCtrl.desiredSize !== null && cacheCtrl.desiredSize < -16) {
               // Edge cache consumer stalled; drop cache copy instead of buffering in Worker RAM.
               failCache(new Error("edge cache backpressure overflow"));
             } else {
@@ -464,20 +488,40 @@ export default {
     const isImmutableVodManifest =
       isSignedManifest &&
       (url.searchParams.get("vod") === "1" || url.searchParams.get("vod") === "true");
-    const cacheableImmutableMedia =
+    const isBinaryImmutableMedia =
       request.method === "GET" &&
-      (IMMUTABLE_MEDIA_PATH.test(url.pathname) || isImmutableVodManifest) &&
+      IMMUTABLE_MEDIA_PATH.test(url.pathname) &&
       !request.headers.has("range") &&
       mediaEdgeTtl > 0;
+    const cacheableImmutableMedia =
+      isBinaryImmutableMedia ||
+      (request.method === "GET" &&
+        isImmutableVodManifest &&
+        !request.headers.has("range") &&
+        mediaEdgeTtl > 0);
     const edgeCacheLookupEligible = cacheableImmutableMedia || isSignedManifest;
 
     const edgeCache =
       typeof caches !== "undefined"
         ? (caches as unknown as { default?: Cache }).default
         : undefined;
-    const cacheKey = edgeCacheLookupEligible
-      ? new Request(url.toString(), { method: "GET" })
-      : null;
+    const mediaSecret = env.MEDIA_SIGNING_SECRET?.trim() || "";
+    let edgeHmacVerified = false;
+    let edgeStoreTtl = mediaEdgeTtl;
+    let cacheKey: Request | null = null;
+
+    if (isBinaryImmutableMedia && mediaSecret) {
+      const cleanKey = extractCleanMediaKey(url.pathname);
+      edgeHmacVerified = cleanKey
+        ? await verifySignedMediaAtEdge(url, cleanKey, mediaSecret)
+        : false;
+      if (edgeHmacVerified) {
+        cacheKey = buildCanonicalImmutableMediaCacheKey(url);
+        edgeStoreTtl = IMMUTABLE_EDGE_CACHE_TTL_SECONDS;
+      }
+    } else if (edgeCacheLookupEligible) {
+      cacheKey = new Request(url.toString(), { method: "GET" });
+    }
 
     if (edgeCache && cacheKey) {
       try {
@@ -495,10 +539,19 @@ export default {
       }
     }
 
-    const r2Response = await tryServeSignedR2Asset(request, url, env);
+    const r2Response = await tryServeSignedR2Asset(request, url, env, {
+      alreadyVerified: edgeHmacVerified,
+    });
     if (r2Response) {
       if (cacheableImmutableMedia && r2Response.status === 200 && edgeCache && cacheKey) {
-        return streamWithCancelAwareEdgeCache(r2Response, cacheKey, mediaEdgeTtl, edgeCache, ctx);
+        return streamWithCancelAwareEdgeCache(
+          r2Response,
+          cacheKey,
+          edgeStoreTtl,
+          edgeCache,
+          ctx,
+          mediaEdgeTtl,
+        );
       }
       return r2Response;
     }
@@ -517,6 +570,18 @@ export default {
       // Signed /media/* requests authenticate via query HMAC (exp/sig), never cookies.
       // Removing residual browser cookies allows Cloudflare Edge Cache & Tunnel reuse.
       headers.delete("cookie");
+    }
+    const dlQuery = url.searchParams.get("dl");
+    if (
+      request.method === "GET" &&
+      !request.headers.has("range") &&
+      HLS_SEGMENT_MEDIA_PATH.test(url.pathname) &&
+      dlQuery !== "1" &&
+      dlQuery !== "true"
+    ) {
+      headers.set("x-sk-progressive", "1");
+    } else {
+      headers.delete("x-sk-progressive");
     }
 
     // Pingora tin cf-connecting-ip / x-forwarded-for khi TRUST_PROXY_HEADERS=true.
@@ -587,14 +652,22 @@ export default {
 
       const isOriginVodManifest =
         isSignedManifest && upstream.headers.get("x-streamkeeper-vod") === "1";
-      const shouldStoreInEdgeCache =
+      if (
         (cacheableImmutableMedia || isOriginVodManifest) &&
         upstream.status === 200 &&
         edgeCache &&
-        cacheKey;
-      if (shouldStoreInEdgeCache) {
-        const storeTtl = isOriginVodManifest ? Math.min(mediaEdgeTtl, 3600) : mediaEdgeTtl;
-        return streamWithCancelAwareEdgeCache(upstream, cacheKey, storeTtl, edgeCache, ctx);
+        cacheKey
+      ) {
+        const storeTtl = isOriginVodManifest ? Math.min(mediaEdgeTtl, 3600) : edgeStoreTtl;
+        const browserTtl = isOriginVodManifest ? Math.min(mediaEdgeTtl, 3600) : mediaEdgeTtl;
+        return streamWithCancelAwareEdgeCache(
+          upstream,
+          cacheKey,
+          storeTtl,
+          edgeCache,
+          ctx,
+          browserTtl,
+        );
       }
 
       if (proxyAuth.setCookies.length > 0 || !upstream.headers.has("x-content-type-options")) {

@@ -15,8 +15,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi import Request
-from fastapi.responses import FileResponse
+from fastapi import HTTPException, Request
+from fastapi.responses import FileResponse, StreamingResponse
 
 from apps.api.routers import _telegram_media as tm
 from packages.core.settings import Settings
@@ -408,6 +408,191 @@ async def test_multi_video_switch_cancels_prior_tasks_and_upgrades_hover(monkeyp
             tm._cancel_stale_background_tasks("twitch/qoe/cleanup")
             gate.set()
             await asyncio.sleep(0.02)
+    finally:
+        await _settle_bg_tasks()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_cut_through_hls_streams_first_chunk_before_download_finishes_and_finalizes_cache():
+    """With x-sk-progressive: 1, chunk 1 streams to the browser BEFORE chunk 2 finishes
+    downloading from Telegram, and the full segment still materializes into tg_cache."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = TelegramStorage(_settings(tmpdir))
+            await store.ensure_bucket()
+
+            key = "twitch/qoe/cut-through/seg_00012.m4s"
+            chunk1 = b"A" * 16384
+            chunk2 = b"B" * 16384
+            payload = chunk1 + chunk2
+            await _seed_object(
+                storage_key=key,
+                file_id="tg_qoe_ct_12",
+                state="uploaded",
+                size_bytes=len(payload),
+                content_type="video/iso.segment",
+                file_path_cache="/nonexistent/bot-api/documents/file_ct_12.m4s",
+                file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+
+            allow_chunk2 = asyncio.Event()
+
+            async def staggered_stream(file_path, chunk_size=256 * 1024):
+                yield chunk1
+                await allow_chunk2.wait()
+                yield chunk2
+
+            store.client.stream_file = staggered_stream
+
+            req = Request(
+                scope={
+                    "type": "http",
+                    "method": "GET",
+                    "headers": [(b"x-sk-progressive", b"1")],
+                    "query_string": b"",
+                }
+            )
+
+            resp = await tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req)
+            assert isinstance(resp, StreamingResponse)
+            assert resp.headers.get("X-StreamKeeper-Media-Source") == "origin-cut-through"
+
+            # Chunk 1 must arrive immediately even though chunk 2 is still blocked on Telegram!
+            it = resp.body_iterator
+            got1 = await asyncio.wait_for(anext(it), timeout=1.0)
+            assert got1 == chunk1
+            assert not os.path.exists(store.cache_path_for(key))
+
+            # Release chunk 2 and drain iterator -> cache_path finalizes and locks release cleanly.
+            allow_chunk2.set()
+            got2 = await asyncio.wait_for(anext(it), timeout=1.0)
+            assert got2 == chunk2
+            with pytest.raises(StopAsyncIteration):
+                await anext(it)
+
+            cache_path = store.cache_path_for(key)
+            assert os.path.exists(cache_path)
+            with open(cache_path, "rb") as fh:
+                assert fh.read() == payload
+            assert tm._foreground_media_inflight == 0
+            assert tm._key_lock_waiter_count(key) == 0
+    finally:
+        await _settle_bg_tasks()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_cut_through_hls_retries_before_headers_and_returns_502_on_failure():
+    """Upstream errors before chunk 1 must retry and return HTTP 502 (never truncated 200)."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = TelegramStorage(_settings(tmpdir))
+            await store.ensure_bucket()
+
+            key = "twitch/qoe/cut-through-502/seg_00013.m4s"
+            await _seed_object(
+                storage_key=key,
+                file_id="tg_qoe_ct_13",
+                state="uploaded",
+                size_bytes=4096,
+                content_type="video/iso.segment",
+                file_path_cache="/nonexistent/bot-api/documents/file_ct_13.m4s",
+                file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+
+            calls = 0
+
+            async def failing_stream(_file_path, chunk_size=256 * 1024):
+                nonlocal calls
+                calls += 1
+                if False:
+                    yield b""
+                raise OSError("telegram reset before first chunk")
+
+            store.client.stream_file = failing_stream
+
+            req = Request(
+                scope={
+                    "type": "http",
+                    "method": "GET",
+                    "headers": [(b"x-sk-progressive", b"1")],
+                    "query_string": b"",
+                }
+            )
+
+            with pytest.raises(HTTPException) as exc:
+                await tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req)
+            assert exc.value.status_code == 502
+            assert calls == 3
+            assert tm._foreground_media_inflight == 0
+            assert tm._key_lock_waiter_count(key) == 0
+            assert not os.path.exists(store.cache_path_for(key))
+    finally:
+        await _settle_bg_tasks()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_cut_through_hls_cleans_partial_and_locks_on_midstream_abort():
+    """Closing a cut-through stream mid-way deletes .partial and releases all locks/guards."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = TelegramStorage(_settings(tmpdir))
+            await store.ensure_bucket()
+
+            key = "twitch/qoe/cut-through-abort/seg_00014.m4s"
+            chunk = b"Z" * 16384
+            await _seed_object(
+                storage_key=key,
+                file_id="tg_qoe_ct_14",
+                state="uploaded",
+                size_bytes=len(chunk) * 4,
+                content_type="video/iso.segment",
+                file_path_cache="/nonexistent/bot-api/documents/file_ct_14.m4s",
+                file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+
+            async def hanging_stream(_file_path, chunk_size=256 * 1024):
+                yield chunk
+                await asyncio.Event().wait()
+
+            store.client.stream_file = hanging_stream
+
+            req = Request(
+                scope={
+                    "type": "http",
+                    "method": "GET",
+                    "headers": [(b"x-sk-progressive", b"1")],
+                    "query_string": b"",
+                }
+            )
+
+            resp = await tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req)
+            assert isinstance(resp, StreamingResponse)
+            it = resp.body_iterator
+            assert await anext(it) == chunk
+            await it.aclose()
+
+            cache_path = store.cache_path_for(key)
+            assert not os.path.exists(cache_path)
+            cache_dir = os.path.dirname(cache_path)
+            if os.path.isdir(cache_dir):
+                assert not any(name.endswith(".partial") for name in os.listdir(cache_dir))
+            assert tm._foreground_media_inflight == 0
+            assert tm._key_lock_waiter_count(key) == 0
     finally:
         await _settle_bg_tasks()
         async with engine.begin() as conn:

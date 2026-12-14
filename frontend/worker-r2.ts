@@ -281,6 +281,7 @@ export async function tryServeSignedR2Asset(
   request: Request,
   url: URL,
   env: R2AssetsEnv,
+  opts?: { alreadyVerified?: boolean },
 ): Promise<Response | null> {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   const secret = env.MEDIA_SIGNING_SECRET?.trim();
@@ -295,7 +296,7 @@ export async function tryServeSignedR2Asset(
     if (pParam !== "1" && pParam !== "true") return null;
   }
 
-  const valid = await verifySignedMediaAtEdge(url, cleanKey, secret);
+  const valid = opts?.alreadyVerified ? true : await verifySignedMediaAtEdge(url, cleanKey, secret);
   if (!valid) {
     return new Response(JSON.stringify({ detail: "invalid or expired link" }), {
       status: 403,
