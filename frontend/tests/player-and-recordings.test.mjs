@@ -352,6 +352,25 @@ await test("player and recordings regressions", async () => {
       "playback-prefetch.ts must abort superseded in-flight card hover prefetches",
     );
 
+    const metadataSidebarSrc = fs.readFileSync(
+      path.resolve(root, "src/components/recordings/recording-metadata-sidebar.tsx"),
+      "utf8",
+    );
+    assert.match(
+      metadataSidebarSrc,
+      /<details[\s\S]*Recording session/,
+      "recording-metadata-sidebar.tsx must compact Metadata and Recording session into one collapsible panel",
+    );
+    const recordingDetailSrc = fs.readFileSync(
+      path.resolve(root, "src/routes/recordings.$id.tsx"),
+      "utf8",
+    );
+    assert.match(
+      recordingDetailSrc,
+      /<TargetRecordingsList[\s\S]*currentRecordingId=\{recording\.id\}/,
+      "recordings.$id.tsx must render TargetRecordingsList for the recording's username in the sidebar",
+    );
+
     // 8) Broadcast title resolution replaces raw UUID storage keys with friendly titles
     assert.equal(recDisplay.isUuidLikeLabel("b8cf22c7-2019-4b4b-b014-cfaf99f18fe7"), true);
     assert.equal(recDisplay.isUuidLikeLabel("luna.streams · 2026-07-20"), false);

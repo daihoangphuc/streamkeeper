@@ -21,6 +21,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LoadError } from "@/components/load-error";
 import { ExportJobPanel } from "@/components/recordings/recording-export-panel";
 import { RecordingMetadataSidebar } from "@/components/recordings/recording-metadata-sidebar";
+import { TargetRecordingsList } from "@/components/recordings/target-recordings-list";
 import { TargetAvatar } from "@/components/target-avatar";
 import { Button } from "@/components/ui/button";
 import { DeleteProgressBar } from "@/components/upload-progress";
@@ -242,6 +243,32 @@ function RecordingDetail() {
     refetchOnWindowFocus: false,
   });
   const target = targetQuery.data ?? null;
+
+  const targetRecordingsQuery = useQuery<RecordingOut[], Error>({
+    queryKey: qk.recordings({
+      target_id: targetId ?? "",
+      limit: 31,
+      user_id: inspectUserId ?? undefined,
+    }),
+    queryFn: () =>
+      targetId
+        ? recordingsRepository.list({
+            target_id: targetId,
+            limit: 31,
+            user_id: inspectUserId ?? undefined,
+          })
+        : Promise.resolve([]),
+    enabled: Boolean(targetId),
+    staleTime: 30_000,
+    gcTime: 600_000,
+    placeholderData: (prev) => prev,
+    refetchOnWindowFocus: false,
+  });
+  const targetRecordingsRaw = targetRecordingsQuery.data ?? [];
+  const hasMoreTargetRecordings = targetRecordingsRaw.length > 30;
+  const targetRecordings = hasMoreTargetRecordings
+    ? targetRecordingsRaw.slice(0, 30)
+    : targetRecordingsRaw;
 
   const deleteProgress = useDeleteProgress(id);
 
@@ -635,13 +662,7 @@ function RecordingDetail() {
               <div className="sk-shimmer h-9 w-16 rounded-md lg:h-7" />
             </div>
           </div>
-          <div
-            className={
-              isAdmin
-                ? "sk-fade-in grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
-                : "sk-fade-in mx-auto w-full max-w-5xl"
-            }
-          >
+          <div className="sk-fade-in grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
             <div className="panel overflow-hidden">
               <div className="relative aspect-video w-full overflow-hidden bg-black">
                 <div className="sk-shimmer absolute inset-0 opacity-30" />
@@ -667,20 +688,26 @@ function RecordingDetail() {
                 </div>
               </div>
             </div>
-            {isAdmin ? (
-              <div className="space-y-6">
-                <div className="panel space-y-2.5 p-4 sm:p-5">
-                  <div className="sk-shimmer h-3 w-20 rounded" />
-                  {Array.from({ length: 6 }).map((_, i) => (
-                    <div key={i} className="sk-shimmer h-4 w-full rounded" />
-                  ))}
+            <div className="space-y-4">
+              {isAdmin ? (
+                <div className="panel space-y-2 p-3.5">
+                  <div className="sk-shimmer h-3 w-24 rounded" />
+                  <div className="sk-shimmer h-3.5 w-full rounded" />
                 </div>
-                <div className="panel space-y-2.5 p-4 sm:p-5">
-                  <div className="sk-shimmer h-3 w-28 rounded" />
-                  <div className="sk-shimmer h-5 w-2/3 rounded" />
-                </div>
+              ) : null}
+              <div className="panel space-y-2.5 p-3.5">
+                <div className="sk-shimmer h-4 w-36 rounded" />
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="flex gap-2.5">
+                    <div className="sk-shimmer aspect-video w-28 shrink-0 rounded-md" />
+                    <div className="flex-1 space-y-1.5 py-0.5">
+                      <div className="sk-shimmer h-3.5 w-5/6 rounded" />
+                      <div className="sk-shimmer h-3 w-2/3 rounded" />
+                    </div>
+                  </div>
+                ))}
               </div>
-            ) : null}
+            </div>
           </div>
         </div>
       </>
@@ -703,6 +730,7 @@ function RecordingDetail() {
   const segmented = isSegmented(recording);
   const deleting = isDeleting(recording);
   const displayTitle = formatRecordingTitle({ recording, session, target, lang });
+  const hasSidebar = showAdminUi || Boolean(targetId);
 
   return (
     <>
@@ -947,8 +975,8 @@ function RecordingDetail() {
 
         <div
           className={
-            showAdminUi
-              ? "sk-fade-in grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
+            hasSidebar
+              ? "sk-fade-in grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]"
               : "sk-fade-in mx-auto w-full max-w-5xl"
           }
         >
@@ -1031,17 +1059,35 @@ function RecordingDetail() {
             </div>
           </section>
 
-          {showAdminUi ? (
-            <RecordingMetadataSidebar
-              recording={recording}
-              displayDurationSeconds={displayDurationSeconds}
-              session={session}
-            />
+          {hasSidebar ? (
+            <aside className="space-y-4">
+              {showAdminUi ? (
+                <RecordingMetadataSidebar
+                  recording={recording}
+                  displayDurationSeconds={displayDurationSeconds}
+                  session={session}
+                />
+              ) : null}
+              {targetId ? (
+                <TargetRecordingsList
+                  target={target}
+                  recordings={targetRecordings}
+                  currentRecordingId={recording.id}
+                  loading={
+                    targetRecordingsQuery.isPending && targetRecordingsQuery.data === undefined
+                  }
+                  hasMore={hasMoreTargetRecordings}
+                  inspectUserId={inspectUserId}
+                  inspectEmail={inspectEmail}
+                  isUserPreview={isUserPreview}
+                />
+              ) : null}
+            </aside>
           ) : null}
         </div>
 
         {!showAdminUi ? (
-          <div className="mx-auto w-full max-w-5xl">
+          <div className={hasSidebar ? "w-full" : "mx-auto w-full max-w-5xl"}>
             <AdSlot placement="player_below" hidden={showAdminUi} />
           </div>
         ) : null}
