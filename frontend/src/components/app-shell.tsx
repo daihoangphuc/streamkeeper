@@ -142,20 +142,9 @@ export function AppSidebar() {
         <Link
           to="/"
           aria-label="StreamKeeper"
-          className="inline-flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="group inline-flex items-center rounded-lg py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {collapsed ? (
-            <img
-              src="/logo-icon.svg"
-              alt="StreamKeeper"
-              width={36}
-              height={36}
-              decoding="async"
-              className="h-9 w-9"
-            />
-          ) : (
-            <BrandLogo alt="StreamKeeper" width={160} height={40} className="h-10 w-40" />
-          )}
+          {collapsed ? <BrandLogo variant="icon" size="md" /> : <BrandLogo size="md" />}
         </Link>
       </div>
 
@@ -233,13 +222,7 @@ export function MobileNavDrawer() {
       >
         <SheetTitle className="sr-only">{tr("shell.navTitle")}</SheetTitle>
         <div className="flex h-16 shrink-0 items-center border-b border-sidebar-border px-4 sm:h-20">
-          <BrandLogo
-            alt="StreamKeeper"
-            width={160}
-            height={40}
-            loading="lazy"
-            className="h-9 w-auto max-w-[180px]"
-          />
+          <BrandLogo alt="StreamKeeper" size="md" />
         </div>
 
         <SidebarNavList mobile onNavigate={() => setMobileNavOpen(false)} />

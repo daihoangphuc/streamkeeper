@@ -1,74 +1,184 @@
+import { useId } from "react";
 import { cn } from "@/lib/utils";
 
+type BrandLogoSize = "sm" | "md" | "lg";
+
 interface BrandLogoProps {
-  /** Wordmark sizing classes applied to the full horizontal logo. */
+  /** Render the full mark + wordmark lockup or the standalone square mark. */
+  variant?: "full" | "icon";
+  /** Optical size preset calibrated for footer (sm), header/sidebar (md), and login (lg). */
+  size?: BrandLogoSize;
+  /** Extra classes applied to the outer container. */
   className?: string;
-  /** Compact shield icon classes used below 480px when `compactOnMobile` is enabled. */
+  /** Extra classes applied to the square icon mark. */
   iconClassName?: string;
-  /** Intrinsic width of the full wordmark SVG. */
-  width?: number;
-  /** Intrinsic height of the full wordmark SVG. */
-  height?: number;
-  /** Alt text (use empty string when the wrapping link already carries `aria-label`). */
+  /** Accessible brand label. Leave empty when wrapped by a link with `aria-label="StreamKeeper"`. */
   alt?: string;
-  /** Render the 36x36 shield mark on narrow screens (<480px) so mobile header controls never collide. */
+  /** Collapse to the standalone icon mark below 480px so narrow mobile headers stay uncluttered. */
   compactOnMobile?: boolean;
-  loading?: "eager" | "lazy";
+}
+
+const SIZE_STYLES: Record<BrandLogoSize, { gap: string; mark: string; text: string }> = {
+  sm: {
+    gap: "gap-2",
+    mark: "h-7 w-7",
+    text: "text-[16px]",
+  },
+  md: {
+    gap: "gap-2.5",
+    mark: "h-8 w-8 sm:h-9 sm:w-9",
+    text: "text-[18px] sm:text-[19px]",
+  },
+  lg: {
+    gap: "gap-3",
+    mark: "h-9 w-9 sm:h-10 sm:w-10",
+    text: "text-[21px] sm:text-[22px]",
+  },
+};
+
+/**
+ * Precision broadcast mark — 45° chamfered Split-S ("Stream" amber ribbon +
+ * "Keeper" platinum archive half) paired with a corner tally LED on a machined
+ * graphite hardware tile. Uses unique per-instance gradient IDs so multiple
+ * mounted instances (header, footer, mobile drawer) never collide in the DOM.
+ */
+function BrandMark({ className }: { className?: string }) {
+  const uid = useId().replace(/:/g, "");
+  const bgId = `sk-bg-${uid}`;
+  const glowId = `sk-glow-${uid}`;
+  const rimId = `sk-rim-${uid}`;
+  const amberId = `sk-amb-${uid}`;
+  const platId = `sk-plt-${uid}`;
+
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+      className={cn(
+        "shrink-0 rounded-[8px] shadow-[0_1px_2px_rgba(12,18,30,0.2),0_2px_6px_rgba(12,18,30,0.08)] transition-transform duration-200 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100 dark:shadow-none",
+        className,
+      )}
+    >
+      <defs>
+        <linearGradient id={bgId} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#1c2331" />
+          <stop offset="100%" stopColor="#0d1118" />
+        </linearGradient>
+        <radialGradient id={glowId} cx="28%" cy="22%" r="72%">
+          <stop offset="0%" stopColor="#f5a84b" stopOpacity="0.14" />
+          <stop offset="100%" stopColor="#f5a84b" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={rimId} x1="0" y1="0" x2="0" y2="32" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.2" />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity="0.05" />
+        </linearGradient>
+        <linearGradient
+          id={amberId}
+          x1="6.5"
+          y1="6.5"
+          x2="19.5"
+          y2="18"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor="#ffc678" />
+          <stop offset="55%" stopColor="#f5a442" />
+          <stop offset="100%" stopColor="#de821b" />
+        </linearGradient>
+        <linearGradient
+          id={platId}
+          x1="12.5"
+          y1="14"
+          x2="25.5"
+          y2="25.5"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#c5cfe0" />
+        </linearGradient>
+      </defs>
+
+      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill={`url(#${bgId})`} />
+      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill={`url(#${glowId})`} />
+      <rect
+        x="0.5"
+        y="0.5"
+        width="31"
+        height="31"
+        rx="7.5"
+        stroke={`url(#${rimId})`}
+        strokeWidth="1"
+      />
+
+      {/* Upper S — Live stream ribbon (amber, exact 45° bevels) */}
+      <path
+        d="M18.4 6.5 H10.0 L6.5 10.0 V14.25 L10.0 17.75 H14.8 L18.3 14.25 H11.45 L10.0 12.8 V11.45 L11.45 10.0 H18.4 Z"
+        fill={`url(#${amberId})`}
+      />
+
+      {/* Lower S — Archival keeper half (platinum, mirrored 45° split) */}
+      <path
+        d="M17.2 14.25 L13.7 17.75 H20.55 L22.0 19.2 V20.55 L20.55 22.0 H6.5 V25.5 H22.0 L25.5 22.0 V17.75 L22.0 14.25 Z"
+        fill={`url(#${platId})`}
+      />
+
+      {/* Corner broadcast tally LED (optically aligned with upper bar & right edge) */}
+      <circle cx="23.25" cy="8.25" r="2.25" fill="#f04438" />
+    </svg>
+  );
 }
 
 /**
- * Theme-aware StreamKeeper logo switched purely via CSS `.dark` visibility so
- * light and dark themes never flash on first paint and dark mode stays identical
- * to the original `/logo.svg`.
+ * StreamKeeper brand lockup rendered with an inline vector mark and the app's
+ * self-hosted Chakra Petch display typeface — sharp at every DPI, zero extra
+ * network fetches, and zero theme-switch flash across light and dark modes.
  */
 export function BrandLogo({
-  className = "h-10 w-40",
-  iconClassName = "h-9 w-9",
-  width = 160,
-  height = 40,
+  variant = "full",
+  size = "md",
+  className,
+  iconClassName,
   alt = "",
   compactOnMobile = false,
-  loading,
 }: BrandLogoProps) {
-  const fullWordmark = (
-    <>
-      <img
-        src="/logo-light.svg"
-        alt={alt}
-        width={width}
-        height={height}
-        loading={loading}
-        decoding="async"
-        className={cn("block shrink-0 dark:hidden", className)}
-      />
-      <img
-        src="/logo.svg"
-        alt={alt}
-        width={width}
-        height={height}
-        loading={loading}
-        decoding="async"
-        className={cn("hidden shrink-0 dark:block", className)}
-      />
-    </>
-  );
+  const preset = SIZE_STYLES[size];
 
-  if (compactOnMobile) {
+  if (variant === "icon") {
     return (
-      <>
-        <img
-          src="/logo-icon.svg"
-          alt={alt}
-          width={36}
-          height={36}
-          loading={loading}
-          decoding="async"
-          className={cn("block shrink-0 min-[480px]:hidden", iconClassName)}
-        />
-        <span className="hidden items-center min-[480px]:inline-flex">{fullWordmark}</span>
-      </>
+      <span
+        className={cn("inline-flex shrink-0 items-center justify-center", className)}
+        role={alt ? "img" : undefined}
+        aria-label={alt || undefined}
+      >
+        <BrandMark className={cn(preset.mark, iconClassName)} />
+      </span>
     );
   }
 
-  return fullWordmark;
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 select-none items-center leading-none",
+        preset.gap,
+        className,
+      )}
+    >
+      <BrandMark className={cn(preset.mark, iconClassName)} />
+      <span
+        dir="ltr"
+        aria-hidden={alt ? undefined : true}
+        className={cn(
+          "font-display leading-none tracking-[-0.025em] whitespace-nowrap",
+          preset.text,
+          compactOnMobile ? "hidden min-[480px]:inline-flex" : "inline-flex",
+        )}
+      >
+        <span className="font-bold text-foreground">Stream</span>
+        <span className="font-medium text-foreground/74">Keeper</span>
+      </span>
+      {alt && compactOnMobile ? <span className="sr-only min-[480px]:hidden">{alt}</span> : null}
+    </span>
+  );
 }

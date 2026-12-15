@@ -1,75 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80" viewBox="0 0 320 80" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="36" viewBox="0 0 184 36" fill="none">
   <defs>
-    <linearGradient id="shield-grad-light" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#e08922"/>
-      <stop offset="100%" stop-color="#a24f00"/>
+    <linearGradient id="sk-bg-l" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1c2331"/>
+      <stop offset="100%" stop-color="#0d1118"/>
     </linearGradient>
-    <linearGradient id="shield-fill-light" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#fef3e2"/>
-      <stop offset="100%" stop-color="#fde4c1"/>
+    <radialGradient id="sk-glow-l" cx="28%" cy="22%" r="72%">
+      <stop offset="0%" stop-color="#f5a84b" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#f5a84b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sk-rim-l" x1="0" y1="0" x2="0" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="sk-amb-l" x1="6.5" y1="6.5" x2="19.5" y2="18" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffc678"/>
+      <stop offset="55%" stop-color="#f5a442"/>
+      <stop offset="100%" stop-color="#de821b"/>
+    </linearGradient>
+    <linearGradient id="sk-plt-l" x1="12.5" y1="14" x2="25.5" y2="25.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#c5cfe0"/>
     </linearGradient>
   </defs>
-
-  <!-- Icon mark — shield/hexagon with record dot (tuned for light canvas) -->
-  <g transform="translate(8, 8)">
-    <!-- Shield background -->
-    <path
-      d="M32 4 L56 14 L56 36 Q56 54 32 62 Q8 54 8 36 L8 14 Z"
-      fill="url(#shield-fill-light)"
-    />
-    <!-- Shield outline -->
-    <path
-      d="M32 4 L56 14 L56 36 Q56 54 32 62 Q8 54 8 36 L8 14 Z"
-      stroke="url(#shield-grad-light)"
-      stroke-width="1.75"
-      fill="none"
-    />
-    <!-- Waveform lines -->
-    <line x1="16" y1="33" x2="16" y2="33" stroke="#b85d00" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
-    <line x1="20" y1="29" x2="20" y2="37" stroke="#b85d00" stroke-width="2" stroke-linecap="round" opacity="0.72"/>
-    <line x1="24" y1="25" x2="24" y2="41" stroke="#b85d00" stroke-width="2" stroke-linecap="round" opacity="0.88"/>
-    <line x1="28" y1="30" x2="28" y2="36" stroke="#a24f00" stroke-width="2" stroke-linecap="round" opacity="0.95"/>
-    <!-- Record dot (red LIVE indicator) -->
-    <circle cx="36" cy="33" r="7" fill="#d92b24" opacity="0.18"/>
-    <circle cx="36" cy="33" r="5" fill="#d92b24"/>
-    <circle cx="36" cy="33" r="2.2" fill="#ff745c"/>
-    <!-- Waveform right -->
-    <line x1="44" y1="30" x2="44" y2="36" stroke="#a24f00" stroke-width="2" stroke-linecap="round" opacity="0.95"/>
-    <line x1="48" y1="27" x2="48" y2="39" stroke="#b85d00" stroke-width="2" stroke-linecap="round" opacity="0.78"/>
+  <g transform="translate(0 2)">
+    <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="url(#sk-bg-l)"/>
+    <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="url(#sk-glow-l)"/>
+    <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" stroke="url(#sk-rim-l)" stroke-width="1"/>
+    <path d="M18.4 6.5 H10.0 L6.5 10.0 V14.25 L10.0 17.75 H14.8 L18.3 14.25 H11.45 L10.0 12.8 V11.45 L11.45 10.0 H18.4 Z" fill="url(#sk-amb-l)"/>
+    <path d="M17.2 14.25 L13.7 17.75 H20.55 L22.0 19.2 V20.55 L20.55 22.0 H6.5 V25.5 H22.0 L25.5 22.0 V17.75 L22.0 14.25 Z" fill="url(#sk-plt-l)"/>
+    <circle cx="23.25" cy="8.25" r="2.25" fill="#f04438"/>
   </g>
-
-  <!-- Wordmark (single text element with tspans for clean kerning across fallback fonts) -->
   <text
-    x="82"
-    y="36"
-    font-family="'Chakra Petch', 'IBM Plex Sans', system-ui, sans-serif"
-    font-size="22"
-    font-weight="700"
+    x="42"
+    y="24.5"
+    font-family="'Chakra Petch', 'IBM Plex Sans', system-ui, -apple-system, sans-serif"
+    font-size="19"
     letter-spacing="-0.4"
-  ><tspan fill="#12181e">Stream</tspan><tspan fill="#9e4d00">Keeper</tspan></text>
-
-  <!-- Tagline -->
-  <text
-    x="83"
-    y="56"
-    font-family="'IBM Plex Mono', 'Courier New', monospace"
-    font-size="10"
-    font-weight="500"
-    letter-spacing="0.4"
-    fill="#515760"
-  >NEVER MISS A BROADCAST</text>
-
-  <!-- LIVE badge -->
-  <rect x="234" y="45" width="34" height="14" rx="3" fill="#fdecec"/>
-  <rect x="234" y="45" width="34" height="14" rx="3" stroke="#d92b24" stroke-opacity="0.45" stroke-width="0.9"/>
-  <circle cx="240" cy="52" r="2.5" fill="#c4191e"/>
-  <text
-    x="245"
-    y="56"
-    font-family="'IBM Plex Mono', 'Courier New', monospace"
-    font-size="8"
-    font-weight="600"
-    letter-spacing="1"
-    fill="#bc1a1f"
-  >LIVE</text>
+  ><tspan font-weight="700" fill="#121820">Stream</tspan><tspan font-weight="500" fill="#4c5563">Keeper</tspan></text>
 </svg>

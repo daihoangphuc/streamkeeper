@@ -155,9 +155,9 @@ function Login() {
           <Link
             to={defaultRedirect as "/"}
             aria-label="StreamKeeper"
-            className="inline-flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="group inline-flex items-center rounded-lg py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <BrandLogo alt="" width={160} height={40} className="h-10 w-auto" />
+            <BrandLogo size="lg" />
           </Link>
         </div>
 

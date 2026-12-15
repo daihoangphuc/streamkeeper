@@ -159,14 +159,9 @@ function PublicPageShellInner({
               <Link
                 to={homePath as "/"}
                 aria-label="StreamKeeper"
-                className="inline-flex shrink-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="group inline-flex shrink-0 items-center rounded-lg py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <BrandLogo
-                  compactOnMobile
-                  width={160}
-                  height={40}
-                  className="h-8 w-32 sm:h-10 sm:w-40"
-                />
+                <BrandLogo compactOnMobile size="md" />
               </Link>
 
               <nav
@@ -430,13 +425,7 @@ function PublicPageShellInner({
             )}
           >
             <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-              <BrandLogo
-                alt="StreamKeeper"
-                width={128}
-                height={32}
-                loading="lazy"
-                className="h-7 w-28"
-              />
+              <BrandLogo alt="StreamKeeper" size="sm" />
               <span>{tr("shell.footerTagline")}</span>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
