@@ -245,6 +245,17 @@ class Settings(BaseSettings):
     # once per token per this window; 0 restores the old write-every-request behaviour.
     node_token_last_used_flush_seconds: float = 60.0
 
+    # Smol Machines Cloud Auto-Wake & Active-Recording Keepalive (opt-in via API key)
+    smol_cloud_api_key: str = ""
+    smol_cloud_api_url: str = "https://api.smolmachines.com"
+    # Optional comma-separated machine names (empty = auto-discover all Tier-3 Smol WorkerNodes).
+    smol_cloud_machines: str = ""
+    smol_wake_overflow_age_seconds: float = 8.0
+    smol_keepalive_interval_seconds: float = 900.0
+    smol_idle_stop_seconds: float = 600.0
+    smol_wake_cooldown_seconds: float = 60.0
+    smol_credit_backoff_seconds: float = 3600.0
+
     # Recorder worker
     # RAM la tran that nhung tran do CAO HON nhieu so voi uoc luong cu.
     # Do thuc te tren VPS 1GB: 3 phien ghi song song = 143 MiB RSS tong cong,

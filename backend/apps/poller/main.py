@@ -252,6 +252,9 @@ async def _open_session(target_id, room_id: str | None, title: str | None = None
             return False
         raise exc
     log.info("session.opened", target_id=str(target_id))
+    from apps.worker.smol_autowake import notify_smol_wake_needed
+
+    notify_smol_wake_needed()
     return True
 
 

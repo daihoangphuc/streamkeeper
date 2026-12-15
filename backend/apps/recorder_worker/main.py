@@ -127,7 +127,17 @@ async def claim_session(session) -> uuid.UUID | None:
     # If edge workers are available, grant a 45-second grace window to let Edge Nodes claim all jobs first.
     # Edge nodes poll every 1.5s and take 4-6s to resolve streams. 45s ensures Edge Nodes absorb all live targets
     # across their combined pool (e.g. 30 slots) before Master VPS ever needs to record locally.
-    grace_seconds = 45 if edge_nodes_count > 0 else 0
+    # When all Tier 1+2 edge nodes are offline/full but Smol Auto-Wake has funded standby nodes, grant a
+    # short 15s wake window so Smol can cold-boot (<1s) + register + claim before Main VPS records locally.
+    if edge_nodes_count > 0:
+        grace_seconds = 45
+    else:
+        from apps.worker.smol_autowake import (
+            SMOL_STANDBY_WAKE_GRACE_SECONDS,
+            has_standby_smol_capacity,
+        )
+
+        grace_seconds = SMOL_STANDBY_WAKE_GRACE_SECONDS if has_standby_smol_capacity() else 0
     created_before = now - timedelta(seconds=grace_seconds)
 
     db_url = get_settings().database_url

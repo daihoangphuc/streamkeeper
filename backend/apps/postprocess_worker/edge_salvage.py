@@ -184,7 +184,11 @@ async def _spawn_continuation_session(
             )
             db.add(cont)
             await db.flush()
-            return cont.id
+            cont_id = cont.id
+        from apps.worker.smol_autowake import notify_smol_wake_needed
+
+        notify_smol_wake_needed()
+        return cont_id
     except IntegrityError:
         # Another active session already exists for this target (uq_recording_sessions_active_target).
         return None
