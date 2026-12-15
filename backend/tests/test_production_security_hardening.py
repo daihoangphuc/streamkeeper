@@ -714,7 +714,7 @@ async def test_f09_media_master_secret_disabled_in_prod_and_filename_sanitized(m
             )
             assert r.status_code == 403
             csp = r.headers.get("content-security-policy", "")
-            assert "'sha256-BKvBMIQa2FqDGzJPNTWmEu3mrynp9RBJ1DOrKpEnfHw='" in csp
+            assert "'sha256-45bz6PLH4lg2bQ4R1jojU3+ajHeI4X9B+7tHixF44AM='" in csp
             hsts = r.headers.get("strict-transport-security", "")
             assert "includeSubDomains" in hsts
     finally:

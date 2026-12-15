@@ -271,7 +271,7 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     assert!(r_br
         .headers
         .get("content-security-policy")
-        .is_some_and(|v| v.contains("'sha256-BKvBMIQa2FqDGzJPNTWmEu3mrynp9RBJ1DOrKpEnfHw='")));
+        .is_some_and(|v| v.contains("'sha256-45bz6PLH4lg2bQ4R1jojU3+ajHeI4X9B+7tHixF44AM='")));
     assert!(r_br
         .headers
         .get("strict-transport-security")
