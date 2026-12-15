@@ -37,3 +37,6 @@ edge-worker/target/
 
 # Cloudflare Wrangler local cache/state
 .wrangler/
+
+# Local full FE screenshot dump (keep curated WebP showcase in docs/screenshots/)
+fe-screenshots/

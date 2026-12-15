@@ -23,6 +23,7 @@
   ![i18n](https://img.shields.io/badge/i18n-VI%20%2F%20EN-blueviolet)
 
   <p>
+    <a href="#-screenshots">🖼️ Screenshots</a> ·
     <a href="#-quick-start">🚀 Quick Start</a> ·
     <a href="#-architecture">🏗️ Architecture</a> ·
     <a href="#-distributed-edge-nodes">🌐 Edge Nodes</a> ·
@@ -56,6 +57,24 @@
 2. **Claim & Record** — Unified worker trên Master hoặc **Distributed Rust Edge Worker** (`/nodes`) nhận session, kéo FLV/HLS qua **Native Rust Transmuxer** (tự fallback về FFmpeg khi cần) và cắt segment `.ts`.
 3. **Post-process & Store** — Finalize metadata, tạo thumbnail/storyboard, đẩy hot assets lên **Cloudflare R2**, lưu dài hạn lên **Telegram** (chunked, deduplicated) hoặc **S3 BYOS** của user.
 4. **Playback & Export** — Client xem HLS trực tiếp qua **R2 Edge Media** / **Pingora Gateway** (verify HMAC in-process) và ghép xuất MP4 ngay trên trình duyệt bằng **Client MP4 Remuxer** (hoặc server/distributed export).
+
+---
+
+## 🖼️ Screenshots
+
+Giao diện hỗ trợ đầy đủ **Dark mode & Light mode**, tách riêng **Public/User Workspace** (thanh điều hướng ngang gọn nhẹ) và **Admin Console** (sidebar quản trị đầy đủ):
+
+| Admin Overview — Dark Mode | Admin Overview — Light Mode |
+| :---: | :---: |
+| ![Admin Overview Dark](docs/screenshots/admin-dashboard-dark.webp) | ![Admin Overview Light](docs/screenshots/admin-dashboard-light.webp) |
+
+| Public Landing Page (Light) | User Recordings Library (Light) |
+| :---: | :---: |
+| ![Public Landing Light](docs/screenshots/landing-light.webp) | ![User Recordings Light](docs/screenshots/user-recordings-light.webp) |
+
+| Online Playback & MP4 Export (Dark) | Distributed Edge Nodes Fleet (Dark) |
+| :---: | :---: |
+| ![Recording Player Dark](docs/screenshots/user-player-dark.webp) | ![Edge Nodes Dark](docs/screenshots/admin-nodes-dark.webp) |
 
 ---
 
