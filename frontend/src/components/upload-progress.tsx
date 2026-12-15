@@ -89,7 +89,7 @@ export function UploadProgressBar({
         <div
           className={cn(
             "h-full w-full origin-left transition-transform duration-500 ease-smooth rtl:origin-right",
-            failed ? "bg-destructive" : done ? "bg-success" : "bg-primary",
+            failed ? "bg-destructive" : done ? "bg-success" : "bg-primary-fill",
           )}
           style={{ transform: `scaleX(${pct / 100})` }}
         />

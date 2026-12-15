@@ -39,7 +39,7 @@ export function TrendLegend(props: { lang?: Lang }) {
   return (
     <div className="flex items-center gap-3 data-label">
       <span className="flex items-center gap-1.5">
-        <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-primary/40 to-primary" />
+        <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-primary-fill/40 to-primary-fill" />
         storage
       </span>
       <span className="flex items-center gap-1.5">
@@ -187,10 +187,10 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
                 >
                   {d.bytes > 0 ? (
                     <div
-                      className={`w-full rounded-t-sm bg-gradient-to-t from-primary/30 via-primary/70 to-primary transition-opacity ${
+                      className={`w-full rounded-t-sm bg-gradient-to-t from-primary-fill/35 via-primary-fill/75 to-primary-fill transition-opacity ${
                         isHovered
                           ? "opacity-100 ring-2 ring-primary"
-                          : "opacity-80 group-hover:opacity-100"
+                          : "opacity-85 group-hover:opacity-100"
                       }`}
                       style={{ height: `${pct}%` }}
                     />
@@ -263,7 +263,7 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
             className="pointer-events-none fixed z-[9999] -translate-x-1/2 -translate-y-full"
             style={{ left: tooltip.x, top: tooltip.y - 8 }}
           >
-            <div className="rounded-md border border-primary/30 bg-popover px-3 py-2 font-mono text-xs tabular-nums shadow-xl ring-1 ring-border">
+            <div className="rounded-md border border-primary/30 bg-popover px-3 py-2 font-mono text-xs tabular-nums shadow-(--shadow-popover) ring-1 ring-border">
               <div className="mb-1 font-semibold text-foreground">{tooltip.day.dateStr}</div>
               <div className="space-y-0.5 text-muted-foreground">
                 <div>

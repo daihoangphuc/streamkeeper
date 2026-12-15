@@ -281,7 +281,7 @@ export function SystemStatusPanel() {
                         className="order-last h-1.5 w-full overflow-hidden rounded-full bg-surface-2 sm:order-none sm:flex-1"
                       >
                         <div
-                          className="h-full origin-left rounded-full bg-primary transition-transform duration-300"
+                          className="h-full origin-left rounded-full bg-primary-fill transition-transform duration-300"
                           style={{ transform: `scaleX(${ratio})` }}
                         />
                       </div>

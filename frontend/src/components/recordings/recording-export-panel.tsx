@@ -106,7 +106,7 @@ export function ExportJobPanel({
           className="mt-2 h-1.5 overflow-hidden rounded-full bg-background"
         >
           <div
-            className="h-full origin-left bg-primary transition-transform duration-300 rtl:origin-right"
+            className="h-full origin-left bg-primary-fill transition-transform duration-300 rtl:origin-right"
             style={{ transform: `scaleX(${percent / 100})` }}
           />
         </div>

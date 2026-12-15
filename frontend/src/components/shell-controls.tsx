@@ -161,7 +161,7 @@ export function LangToggle({ className }: { className?: string }) {
           id={menuId}
           role="menu"
           aria-labelledby={triggerId}
-          className="sk-fade-in absolute end-0 top-[calc(100%+0.5rem)] z-50 max-h-[min(78dvh,472px)] w-52 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+          className="sk-fade-in absolute end-0 top-[calc(100%+0.5rem)] z-50 max-h-[min(78dvh,472px)] w-52 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-(--shadow-popover)"
         >
           <div role="group" aria-label={tr("shell.langMenu")} className="space-y-0.5">
             {LANG_OPTIONS.map((option) => {
@@ -201,7 +201,10 @@ export function LangToggle({ className }: { className?: string }) {
                     </bdi>
                   </span>
                   {isActive ? (
-                    <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-primary" />
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 shrink-0 rounded-full bg-primary-fill"
+                    />
                   ) : null}
                 </button>
               );
@@ -239,6 +242,7 @@ export function ThemeToggle({ className }: { className?: string }) {
         }
         toggleThemeWithTransition();
       }}
+      aria-pressed={dark}
       aria-label={dark ? tr("shell.themeToLight") : tr("shell.themeToDark")}
       title={dark ? tr("shell.themeLight") : tr("shell.themeDark")}
       className={cn("touch-44 h-9 w-9 shrink-0 text-muted-foreground", className)}

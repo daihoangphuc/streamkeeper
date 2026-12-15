@@ -73,7 +73,7 @@ export function PlayerOverlays({
             controlsShown && "pb-11 sm:pb-12",
           )}
         >
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xl transition-transform group-hover/play:scale-110 group-active/play:scale-95 sm:h-16 sm:w-16">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-2xl transition-transform group-hover/play:scale-110 group-active/play:scale-95 sm:h-16 sm:w-16">
             <Play
               className="ml-0.5 h-6 w-6 fill-current sm:ml-1 sm:h-8 sm:w-8"
               aria-hidden="true"
@@ -96,7 +96,7 @@ export function PlayerOverlays({
           )}
         >
           <div className="flex flex-col items-center gap-2">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xl transition-transform group-hover/replay:scale-110 group-active/replay:scale-95 sm:h-16 sm:w-16">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-2xl transition-transform group-hover/replay:scale-110 group-active/replay:scale-95 sm:h-16 sm:w-16">
               <RotateCcw className="h-5 w-5 sm:h-7 sm:w-7" aria-hidden="true" />
             </div>
             <span className="rounded-full bg-black/70 px-3 py-0.5 text-xs font-medium text-white">
@@ -111,7 +111,7 @@ export function PlayerOverlays({
           <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
             <span
               aria-hidden="true"
-              className="sk-spinner inline-block h-4 w-4 rounded-full border-2 border-white/25 border-t-primary"
+              className="sk-spinner inline-block h-4 w-4 rounded-full border-2 border-white/25 border-t-primary-fill"
             />{" "}
             {labels.fetchingUrl}
           </div>
@@ -127,7 +127,7 @@ export function PlayerOverlays({
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/70 shadow-xl ring-1 ring-white/15">
             <span
               aria-hidden="true"
-              className="sk-spinner block h-7 w-7 rounded-full border-[3px] border-white/25 border-t-primary"
+              className="sk-spinner block h-7 w-7 rounded-full border-[3px] border-white/25 border-t-primary-fill"
             />
           </div>
         </div>
@@ -198,7 +198,7 @@ export function PlayerOverlays({
                 type="button"
                 disabled={retrying}
                 onClick={onRetry}
-                className="touch-44 rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
+                className="touch-44 rounded-full bg-primary-fill px-4 py-1.5 text-xs font-semibold text-primary-fill-foreground hover:bg-primary-fill-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {retrying ? labels.retrying : labels.retry}
               </button>

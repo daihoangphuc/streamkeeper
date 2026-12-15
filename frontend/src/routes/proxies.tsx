@@ -436,7 +436,7 @@ function ProxiesPage() {
                           </span>
                           <div className="h-1.5 w-12 overflow-hidden rounded-full bg-accent">
                             <div
-                              className="h-full origin-left bg-primary"
+                              className="h-full origin-left bg-primary-fill"
                               style={{ transform: `scaleX(${repRatio})` }}
                             />
                           </div>
@@ -498,7 +498,7 @@ function ProxiesPage() {
                   "https://user:pass@203.0.113.10:8080\nsocks5://198.51.100.20:1080\nhttps://proxy.example.com:3128…"
                 }
                 rows={6}
-                className="w-full rounded-lg border border-border bg-surface-2 p-3 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full rounded-lg border border-input bg-input-bg p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
               {addError ? (
                 <p role="alert" className="mt-2 text-xs text-destructive">

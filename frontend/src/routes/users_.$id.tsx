@@ -402,7 +402,7 @@ function UserWorkspacePage() {
               className={cn(
                 "inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors",
                 activeTab === "targets"
-                  ? "bg-primary text-primary-foreground"
+                  ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -420,7 +420,7 @@ function UserWorkspacePage() {
               className={cn(
                 "inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors",
                 activeTab === "recordings"
-                  ? "bg-primary text-primary-foreground"
+                  ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >

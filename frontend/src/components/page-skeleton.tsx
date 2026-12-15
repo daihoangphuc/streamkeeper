@@ -27,9 +27,9 @@ export function RouteProgressBar() {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-primary/15"
+      className="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-primary-fill/20"
     >
-      <div className="sk-route-bar h-full w-full bg-primary shadow-[0_0_8px_var(--color-primary)]" />
+      <div className="sk-route-bar h-full w-full bg-primary-fill shadow-[0_0_8px_var(--color-primary-fill)]" />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/re
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { KeyRound, Loader2 } from "lucide-react";
 import { markPendingPrivacyConsent } from "@/lib/privacy-consent";
+import { BrandLogo } from "@/components/brand-logo";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TurnstileWidget } from "@/components/turnstile-widget";
@@ -140,7 +141,7 @@ function Login() {
     <div className="grid-lines min-app-frame relative flex w-full items-center justify-center overflow-y-auto bg-background px-4 py-10">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+        className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary-fill focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-fill-foreground focus:outline-none focus:ring-2 focus:ring-ring"
       >
         {tr("shell.skipToContent")}
       </a>
@@ -156,7 +157,7 @@ function Login() {
             aria-label="StreamKeeper"
             className="inline-flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <img src="/logo.svg" alt="" width={160} height={40} className="h-10 w-auto" />
+            <BrandLogo alt="" width={160} height={40} className="h-10 w-auto" />
           </Link>
         </div>
 
@@ -292,7 +293,7 @@ function Login() {
                     if (error) setError("");
                   }}
                   placeholder={tr("page.login.placeholder")}
-                  className="w-full rounded-md border border-input bg-background px-3 py-2.5 font-mono text-sm transition-colors placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="w-full rounded-md border border-input bg-input-bg px-3 py-2.5 font-mono text-sm shadow-(--shadow-input) transition-colors hover:border-foreground/25 placeholder:text-muted-foreground focus-visible:border-ring/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
                 {error ? (
                   <p id="api-key-error" role="alert" className="text-xs text-destructive">

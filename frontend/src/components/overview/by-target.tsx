@@ -58,9 +58,9 @@ export function ByTarget({
                 {fmtBytes(bytes)} · {count}
               </span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-background">
+            <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
               <div
-                className="h-full origin-left bg-gradient-to-r from-primary/50 to-primary transition-transform duration-300"
+                className="h-full origin-left bg-gradient-to-r from-primary-fill/55 to-primary-fill transition-transform duration-300"
                 style={{ transform: `scaleX(${ratio})` }}
               />
             </div>

@@ -14,10 +14,10 @@ import { usePublicAuthState } from "@/lib/use-public-auth";
 import { cn } from "@/lib/utils";
 
 const PIPELINE_BADGE_CLASSES = [
-  "bg-live/15 text-live",
-  "bg-record/15 text-record",
-  "bg-signal/15 text-signal",
-  "bg-success/15 text-success",
+  "bg-live/12 text-live",
+  "bg-record/12 text-record",
+  "bg-signal/12 text-signal",
+  "bg-success/12 text-success",
 ] as const;
 
 const STEP_NUMS = ["01", "02", "03"] as const;
@@ -147,11 +147,11 @@ export function LandingPage() {
                 >
                   <div className="min-w-0">
                     <div className="truncate font-semibold text-foreground">{stage.title}</div>
-                    <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground sm:truncate">
                       {stage.subtitle}
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-3">
+                  <div className="flex shrink-0 items-center gap-2 sm:gap-3">
                     <span
                       className={cn(
                         "rounded px-2 py-0.5 text-[11px] font-semibold",
@@ -160,7 +160,7 @@ export function LandingPage() {
                     >
                       {stage.badge}
                     </span>
-                    <span className="w-20 text-end tabular-nums text-muted-foreground">
+                    <span className="w-auto min-w-[4.25rem] text-end tabular-nums text-muted-foreground sm:w-20">
                       {stage.metric}
                     </span>
                   </div>
@@ -334,7 +334,7 @@ export function LandingPage() {
             <p className="text-sm text-muted-foreground">{seoLocale.faqSubtitle}</p>
           </div>
 
-          <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+          <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card shadow-(--shadow-panel)">
             {seoLocale.faqs.map((item, idx) => (
               <details key={item.q} open={idx === 0} className="group">
                 <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-4 text-start text-sm font-semibold text-foreground transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
@@ -355,7 +355,7 @@ export function LandingPage() {
         {/* Crawlable 11-Language International Directory for Search Engine Discovery */}
         <nav
           aria-label="Languages"
-          className="cv-section flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border pt-6 text-xs text-muted-foreground"
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border pt-6 text-xs text-muted-foreground"
         >
           <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
             <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />

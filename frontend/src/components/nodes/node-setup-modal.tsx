@@ -452,7 +452,7 @@ export function NodeSetupModal({
                     }
                     value={draftNodeName}
                     onChange={(e) => setDraftNodeName(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full rounded-lg border border-input bg-input-bg px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 </div>
                 <div className="space-y-1">
@@ -471,7 +471,7 @@ export function NodeSetupModal({
                     placeholder="default (all channels)…"
                     value={draftRegion}
                     onChange={(e) => setDraftRegion(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full rounded-lg border border-input bg-input-bg px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 </div>
                 <div className="space-y-1">
@@ -494,7 +494,7 @@ export function NodeSetupModal({
                       setDraftMaxSlots(e.target.value);
                     }}
                     onBlur={() => setDraftMaxSlots(String(safeSlots))}
-                    className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full rounded-lg border border-input bg-input-bg px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 </div>
                 <p className="text-[11px] text-muted-foreground sm:col-span-3">
@@ -834,7 +834,7 @@ export function NodeSetupModal({
                     placeholder="auto"
                     value={draftPollInterval}
                     onChange={(e) => setDraftPollInterval(e.target.value)}
-                    className="w-16 rounded-md border border-border bg-background px-2 py-1 font-mono text-xs tabular-nums text-foreground placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-16 rounded-md border border-input bg-input-bg px-2 py-1 font-mono text-xs tabular-nums text-foreground placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                   {isCustomPollInterval ? (
                     <Button
@@ -952,7 +952,7 @@ export function NodeSetupModal({
                       name="smol_cpus"
                       value={draftSmolCpus}
                       onChange={(e) => setDraftSmolCpus(e.target.value)}
-                      className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="h-8 w-full rounded-md border border-input bg-input-bg px-2 font-mono text-xs text-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <option value="1">1 vCPU</option>
                       <option value="2">2 vCPU (Recommended)</option>
@@ -973,7 +973,7 @@ export function NodeSetupModal({
                       name="smol_memory"
                       value={draftSmolMemoryMib}
                       onChange={(e) => setDraftSmolMemoryMib(e.target.value)}
-                      className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="h-8 w-full rounded-md border border-input bg-input-bg px-2 font-mono text-xs text-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <option value="512">512 MiB</option>
                       <option value="1024">1024 MiB (1 GiB)</option>
@@ -1002,7 +1002,7 @@ export function NodeSetupModal({
                         placeholder="auto"
                         value={draftSmolPollInterval}
                         onChange={(e) => setDraftSmolPollInterval(e.target.value)}
-                        className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs tabular-nums text-foreground placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-8 w-full rounded-md border border-input bg-input-bg px-2 font-mono text-xs tabular-nums text-foreground placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       />
                       {isCustomSmolPoll ? (
                         <Button

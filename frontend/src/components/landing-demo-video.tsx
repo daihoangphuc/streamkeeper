@@ -74,7 +74,7 @@ export function LandingDemoVideo({ seoLocale }: { seoLocale: SeoLocaleEntry }) {
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
                 aria-hidden="true"
               >
-                <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xl ring-4 ring-black/25 transition-transform duration-200 group-hover/play:scale-110 group-active/play:scale-95 sm:h-20 sm:w-20">
+                <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-2xl ring-4 ring-black/25 transition-transform duration-200 group-hover/play:scale-110 group-active/play:scale-95 sm:h-20 sm:w-20">
                   <Play className="ml-1 h-7 w-7 fill-current sm:h-9 sm:w-9" />
                 </span>
               </span>

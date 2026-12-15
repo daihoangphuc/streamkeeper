@@ -309,7 +309,7 @@ export const NodeCard = memo(function NodeCard({
             >
               <div
                 className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
-                  cpuPct > 80 ? "bg-destructive" : cpuPct > 50 ? "bg-warn" : "bg-primary"
+                  cpuPct > 80 ? "bg-destructive" : cpuPct > 50 ? "bg-warn" : "bg-primary-fill"
                 }`}
                 style={{ transform: `scaleX(${Math.min(1, Math.max(0.02, cpuPct / 100))})` }}
               />

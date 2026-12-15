@@ -89,7 +89,7 @@ export default function LegalTocSheet({
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "absolute inset-y-2 start-0 w-0.5 rounded-e-full bg-primary transition-opacity",
+                    "absolute inset-y-2 start-0 w-0.5 rounded-e-full bg-primary-fill transition-opacity",
                     isActive ? "opacity-100" : "opacity-0",
                   )}
                 />

@@ -66,6 +66,10 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-fill: var(--primary-fill);
+  --color-primary-fill-hover: var(--primary-fill-hover);
+  --color-primary-fill-foreground: var(--primary-fill-foreground);
+  --color-primary-fill-border: var(--primary-fill-border);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -76,6 +80,13 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-bg: var(--input-bg);
+  --color-control-bg: var(--control-bg);
+  --color-checkbox-border: var(--checkbox-border);
+  --color-header-bg: var(--header-bg);
+  --color-header-bg-solid: var(--header-bg-solid);
+  --color-footer-bg: var(--footer-bg);
+  --color-overlay: var(--overlay);
   --color-ring: var(--ring);
 
   --color-live: var(--live);
@@ -106,62 +117,96 @@
 
 /*
  * Light theme (default when no .dark class on <html>).
- * Signal hues keep their meaning in both themes; only the surrounding
- * surface/foreground layers invert. See theme.ts for the source of truth.
+ * Derived from the broadcast-graphite dark identity: cool-slate tinted canvas,
+ * pure white panels with soft two-layer elevation, dual-role amber accent
+ * (bright warm amber for fills, deep accessible amber for text/links/focus),
+ * and WCAG AA status signals (>=5:1 even on tinted chips).
  */
 :root {
   --radius: 0.5rem;
 
-  --background: oklch(0.98 0.003 255);
-  --foreground: oklch(0.22 0.015 255);
+  --background: oklch(0.968 0.004 255);
+  --foreground: oklch(0.205 0.016 255);
   --surface: oklch(1 0 0);
-  --surface-2: oklch(0.965 0.005 255);
+  --surface-2: oklch(0.952 0.006 255);
+  --surface-terminal: oklch(0.952 0.006 255);
 
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.22 0.015 255);
+  --card-foreground: oklch(0.205 0.016 255);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.22 0.015 255);
+  --popover-foreground: oklch(0.205 0.016 255);
 
-  --primary: oklch(0.53 0.14 55);
+  /* Dual-role amber accent: --primary for text/links/chips (>=5.5:1 on white),
+     --primary-fill for primary CTAs, active tabs, checkboxes & progress bars. */
+  --primary: oklch(0.5 0.135 58);
   --primary-foreground: oklch(0.99 0.005 60);
-  --secondary: oklch(0.94 0.008 255);
-  --secondary-foreground: oklch(0.24 0.015 255);
-  --muted: oklch(0.95 0.006 255);
-  --muted-foreground: oklch(0.46 0.015 255);
-  --accent: oklch(0.93 0.01 255);
-  --accent-foreground: oklch(0.22 0.015 255);
-  --destructive: oklch(0.52 0.21 25);
+  --primary-fill: oklch(0.79 0.14 68);
+  --primary-fill-hover: oklch(0.745 0.145 65);
+  --primary-fill-foreground: oklch(0.16 0.02 60);
+  --primary-fill-border: transparent;
+
+  --secondary: oklch(0.94 0.006 255);
+  --secondary-foreground: oklch(0.22 0.016 255);
+  --muted: oklch(0.945 0.006 255);
+  --muted-foreground: oklch(0.455 0.016 255);
+  --accent: oklch(0.935 0.008 255);
+  --accent-foreground: oklch(0.205 0.016 255);
+  --destructive: oklch(0.485 0.205 25);
   --destructive-foreground: oklch(0.99 0.005 255);
 
-  --border: oklch(0.87 0.009 255);
-  --input: oklch(0.8 0.01 255);
-  --ring: oklch(0.53 0.14 55);
+  /* Silky translucent slate hairlines: blend smoothly on every light surface
+     without harsh wireframe edges. Interactive depth is reinforced by soft shadows. */
+  --border: oklch(0.2 0.02 255 / 0.09);
+  --input: oklch(0.2 0.02 255 / 0.15);
+  --input-bg: oklch(1 0 0);
+  --control-bg: oklch(1 0 0);
+  --checkbox-border: oklch(0.2 0.02 255 / 0.26);
+  --header-bg: oklch(1 0 0 / 0.88);
+  --header-bg-solid: oklch(1 0 0);
+  --footer-bg: oklch(1 0 0);
+  --overlay: oklch(0.16 0.02 255 / 0.42);
+  --grid-line: oklch(0.2 0.02 255 / 0.045);
+  --ring: oklch(0.52 0.14 58);
 
-  --live: oklch(0.54 0.21 27);
+  --shadow-panel:
+    0 1px 2px oklch(0.2 0.02 255 / 0.04), 0 6px 20px -8px oklch(0.2 0.02 255 / 0.07);
+  --shadow-control:
+    0 1px 2px oklch(0.2 0.02 255 / 0.05), 0 0 0 0.5px oklch(0.2 0.02 255 / 0.03);
+  --shadow-primary:
+    0 1px 2px oklch(0.45 0.12 58 / 0.18), inset 0 -1px 0 oklch(0.45 0.12 58 / 0.16);
+  --shadow-input: inset 0 1px 2px oklch(0.2 0.02 255 / 0.035);
+  --shadow-header: 0 1px 3px oklch(0.2 0.02 255 / 0.035);
+  --shadow-popover:
+    0 8px 24px -4px oklch(0.2 0.02 255 / 0.1), 0 2px 6px -1px oklch(0.2 0.02 255 / 0.05);
+
+  --live: oklch(0.49 0.205 26);
   --live-foreground: oklch(0.99 0.01 30);
-  --record: oklch(0.53 0.14 62);
+  --record: oklch(0.49 0.138 60);
   --record-foreground: oklch(0.99 0.005 68);
-  --signal: oklch(0.5 0.125 220);
+  --signal: oklch(0.455 0.12 222);
   --signal-foreground: oklch(0.99 0.005 240);
-  --success: oklch(0.5 0.135 155);
+  --success: oklch(0.455 0.13 155);
   --success-foreground: oklch(0.99 0.005 155);
-  --warn: oklch(0.52 0.13 85);
+  --warn: oklch(0.485 0.125 82);
   --warn-foreground: oklch(0.99 0.005 88);
 
-  --chart-1: oklch(0.54 0.21 27);
-  --chart-2: oklch(0.53 0.14 62);
-  --chart-3: oklch(0.5 0.125 220);
-  --chart-4: oklch(0.5 0.135 155);
-  --chart-5: oklch(0.52 0.17 300);
+  --chart-1: oklch(0.49 0.205 26);
+  --chart-2: oklch(0.49 0.138 60);
+  --chart-3: oklch(0.455 0.12 222);
+  --chart-4: oklch(0.455 0.13 155);
+  --chart-5: oklch(0.5 0.17 300);
 
-  --sidebar: oklch(0.97 0.004 255);
-  --sidebar-foreground: oklch(0.28 0.015 255);
-  --sidebar-primary: oklch(0.53 0.14 55);
+  --sidebar: oklch(0.985 0.003 255);
+  --sidebar-foreground: oklch(0.26 0.016 255);
+  --sidebar-primary: oklch(0.5 0.135 58);
   --sidebar-primary-foreground: oklch(0.99 0.005 60);
-  --sidebar-accent: oklch(0.93 0.01 255);
-  --sidebar-accent-foreground: oklch(0.22 0.015 255);
-  --sidebar-border: oklch(0.87 0.009 255);
-  --sidebar-ring: oklch(0.53 0.14 55);
+  --sidebar-accent: oklch(0.945 0.006 255);
+  --sidebar-accent-foreground: oklch(0.205 0.016 255);
+  --sidebar-border: oklch(0.2 0.02 255 / 0.09);
+  --sidebar-ring: oklch(0.52 0.14 58);
+
+  --scrollbar-thumb: oklch(0.68 0.012 255);
+  --scrollbar-track: oklch(0.945 0.006 255);
 
   --brand-tiktok-bg: #010101;
   --brand-tiktok-fg: #ffffff;
@@ -177,6 +222,7 @@
   --foreground: oklch(0.94 0.006 255);
   --surface: oklch(0.175 0.014 255);
   --surface-2: oklch(0.215 0.016 255);
+  --surface-terminal: color-mix(in oklab, var(--background) 92%, black);
 
   --card: oklch(0.175 0.014 255);
   --card-foreground: oklch(0.94 0.006 255);
@@ -185,6 +231,11 @@
 
   --primary: oklch(0.79 0.14 68); /* tally amber — main action */
   --primary-foreground: oklch(0.16 0.02 60);
+  --primary-fill: oklch(0.79 0.14 68);
+  --primary-fill-hover: color-mix(in oklab, oklch(0.79 0.14 68) 90%, transparent);
+  --primary-fill-foreground: oklch(0.16 0.02 60);
+  --primary-fill-border: transparent;
+
   --secondary: oklch(0.24 0.016 255);
   --secondary-foreground: oklch(0.94 0.006 255);
   --muted: oklch(0.22 0.014 255);
@@ -196,7 +247,22 @@
 
   --border: oklch(0.27 0.015 255);
   --input: oklch(0.34 0.016 255);
+  --input-bg: color-mix(in oklab, var(--background) 60%, transparent);
+  --control-bg: var(--background);
+  --checkbox-border: var(--primary);
+  --header-bg: color-mix(in oklab, var(--background) 85%, transparent);
+  --header-bg-solid: color-mix(in oklab, var(--background) 95%, transparent);
+  --footer-bg: color-mix(in oklab, var(--surface) 40%, transparent);
+  --overlay: oklch(0 0 0 / 0.78);
+  --grid-line: color-mix(in oklab, var(--border) 45%, transparent);
   --ring: oklch(0.79 0.14 68);
+
+  --shadow-panel: none;
+  --shadow-control: none;
+  --shadow-primary: none;
+  --shadow-input: none;
+  --shadow-header: none;
+  --shadow-popover: 0 10px 25px -5px oklch(0 0 0 / 0.55), 0 4px 10px -4px oklch(0 0 0 / 0.4);
 
   /* status signals — reserved for status only */
   --live: oklch(0.735 0.17 27);
@@ -225,6 +291,9 @@
   --sidebar-border: oklch(0.23 0.013 255);
   --sidebar-ring: oklch(0.79 0.14 68);
 
+  --scrollbar-thumb: oklch(0.36 0.014 255);
+  --scrollbar-track: oklch(0.16 0.012 255);
+
   --brand-tiktok-bg: #161823;
   --brand-tiktok-fg: #ffffff;
   --brand-tiktok-icon: #25f4ee;
@@ -243,6 +312,8 @@
   }
   html {
     color-scheme: light;
+    accent-color: var(--color-primary);
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
     background-color: var(--color-background);
     font-family: var(--font-sans);
     -webkit-text-size-adjust: 100%;
@@ -258,6 +329,20 @@
   }
   html.dark {
     color-scheme: dark;
+  }
+  @media (forced-colors: active) {
+    :root,
+    .dark {
+      --border: CanvasText;
+      --input: ButtonBorder;
+      --ring: Highlight;
+      --shadow-panel: none;
+      --shadow-control: none;
+      --shadow-primary: none;
+      --shadow-input: none;
+      --shadow-header: none;
+      --shadow-popover: none;
+    }
   }
   body {
     background-color: var(--color-background);
@@ -486,11 +571,12 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
-/* Instrument panel: flat, one hairline, no blanket shadow. */
+/* Instrument panel: flat in dark mode, hairline + whisper elevation in light mode. */
 @utility panel {
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel);
 }
 
 @utility panel-raised {
@@ -501,7 +587,7 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
 
 /* Terminal / log readout used by node diagnostics. */
 @utility terminal {
-  background-color: color-mix(in oklab, var(--color-background) 92%, black);
+  background-color: var(--surface-terminal);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   font-family: var(--font-mono);
@@ -513,16 +599,8 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
 
 @utility grid-lines {
   background-image:
-    linear-gradient(
-      to right,
-      color-mix(in oklab, var(--color-border) 45%, transparent) 1px,
-      transparent 1px
-    ),
-    linear-gradient(
-      to bottom,
-      color-mix(in oklab, var(--color-border) 45%, transparent) 1px,
-      transparent 1px
-    );
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
   background-size: 32px 32px;
 }
 

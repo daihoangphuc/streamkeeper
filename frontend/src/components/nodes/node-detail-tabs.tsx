@@ -562,7 +562,7 @@ export function NodeSettingsTab({
                 setEditStatus(e.target.value);
                 setIsFormDirty(true);
               }}
-              className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
+              className="h-10 w-full rounded-lg border border-input bg-input-bg px-3 py-2 text-xs font-medium text-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             >
               <option value="online" className="bg-popover text-popover-foreground">
                 🟢 Online (Accepting jobs)
@@ -596,7 +596,7 @@ export function NodeSettingsTab({
                 setIsFormDirty(true);
               }}
               placeholder="fr, us, sg, jp…"
-              className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono font-bold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
+              className="h-10 w-full rounded-lg border border-input bg-input-bg px-3 py-2 text-xs font-mono font-bold text-foreground placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             />
           </div>
 
@@ -630,7 +630,7 @@ export function NodeSettingsTab({
                 setEditMaxSlots(clamped);
                 setSlotsDraft(String(clamped));
               }}
-              className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono font-bold tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
+              className="h-10 w-full rounded-lg border border-input bg-input-bg px-3 py-2 text-xs font-mono font-bold tabular-nums text-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             />
           </div>
         </div>

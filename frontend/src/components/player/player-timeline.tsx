@@ -380,7 +380,7 @@ export function PlayerTimeline({
         ) : null}
         <div
           ref={playedBarRef}
-          className="pointer-events-none absolute inset-0 origin-left rounded-full bg-primary"
+          className="pointer-events-none absolute inset-0 origin-left rounded-full bg-primary-fill"
           style={{ transform: `scaleX(${clampedPlayedRatio.toFixed(5)})` }}
         />
         <div
@@ -390,7 +390,7 @@ export function PlayerTimeline({
         >
           <div
             className={cn(
-              "absolute left-0 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary shadow ring-2 ring-white/90 transition-transform duration-150 sm:h-3 sm:w-3",
+              "absolute left-0 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary-fill shadow ring-2 ring-white/90 transition-transform duration-150 sm:h-3 sm:w-3",
               isScrubbing
                 ? "scale-125 opacity-100"
                 : "scale-75 opacity-0 group-hover/scrub:scale-100 group-hover/scrub:opacity-100",

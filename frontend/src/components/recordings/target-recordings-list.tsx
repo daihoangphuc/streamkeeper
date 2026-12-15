@@ -147,7 +147,7 @@ export function TargetRecordingsList({
                   />
                   {isCurrent ? (
                     <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/45">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow">
                         <Play className="h-3 w-3 translate-x-0.5 fill-current" aria-hidden="true" />
                       </span>
                     </span>
@@ -161,7 +161,7 @@ export function TargetRecordingsList({
                   {watchedPct > 0 ? (
                     <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-white/20">
                       <span
-                        className="block h-full origin-left bg-primary"
+                        className="block h-full origin-left bg-primary-fill"
                         style={{
                           transform: `scaleX(${Math.min(1, Math.max(0, watchedPct / 100))})`,
                         }}

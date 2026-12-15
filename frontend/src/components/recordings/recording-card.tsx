@@ -114,7 +114,7 @@ export const RecordingCard = memo(function RecordingCard({
           {watchedPct > 0 ? (
             <span className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1 bg-white/20">
               <span
-                className="block h-full origin-left bg-primary"
+                className="block h-full origin-left bg-primary-fill"
                 style={{ transform: `scaleX(${Math.min(1, Math.max(0, watchedPct / 100))})` }}
               />
             </span>

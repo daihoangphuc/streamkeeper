@@ -495,7 +495,7 @@ function PricingPage() {
           <div
             role="group"
             aria-label={copy.chooseCycleAria}
-            className="inline-flex w-fit shrink-0 flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1"
+            className="inline-flex w-fit shrink-0 flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1 shadow-(--shadow-control)"
           >
             {cycles.map((item) => {
               const active = cycle === item.id;
@@ -514,7 +514,7 @@ function PricingPage() {
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:text-sm",
                     active
-                      ? "bg-primary text-primary-foreground"
+                      ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -525,7 +525,7 @@ function PricingPage() {
                       className={cn(
                         "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
                         active
-                          ? "bg-primary-foreground/20 text-primary-foreground"
+                          ? "bg-primary-fill-foreground/15 text-primary-fill-foreground"
                           : "bg-success/15 text-success",
                       )}
                     >

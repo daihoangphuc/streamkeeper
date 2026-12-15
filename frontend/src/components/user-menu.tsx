@@ -327,7 +327,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
             });
           }
         }}
-        className="touch-44 inline-flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full border border-border bg-surface px-0 text-sm transition-colors hover:border-primary/40 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-auto sm:justify-start sm:ps-1 sm:pe-2.5"
+        className="touch-44 inline-flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full border border-input bg-control-bg px-0 text-sm shadow-(--shadow-control) transition-colors hover:border-primary/40 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-auto sm:justify-start sm:ps-1 sm:pe-2.5"
       >
         <AccountAvatar
           name={name}
@@ -354,7 +354,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
           ref={menuRef}
           role="menu"
           aria-label={tr("userMenu.menuLabel")}
-          className="sk-fade-in absolute end-0 top-[calc(100%+0.5rem)] z-50 w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+          className="sk-fade-in absolute end-0 top-[calc(100%+0.5rem)] z-50 w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-(--shadow-popover)"
         >
           <div className="px-3 py-2.5">
             <div className="flex items-center gap-2.5">

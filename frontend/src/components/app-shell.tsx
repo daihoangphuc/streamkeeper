@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { BrandLogo } from "@/components/brand-logo";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { LangToggle, SidebarLogout, ThemeToggle, UserAccountMenu } from "@/components/user-menu";
@@ -96,7 +97,7 @@ function SidebarNavList({
                   ? "justify-center px-0 py-2"
                   : "px-3 py-2",
               active
-                ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground before:absolute before:top-1/2 before:left-0 before:h-5 before:w-0.5 before:-translate-y-1/2 before:bg-primary"
+                ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground before:absolute before:top-1/2 before:left-0 before:h-5 before:w-0.5 before:-translate-y-1/2 before:bg-primary-fill"
                 : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
             )}
           >
@@ -153,14 +154,7 @@ export function AppSidebar() {
               className="h-9 w-9"
             />
           ) : (
-            <img
-              src="/logo.svg"
-              alt="StreamKeeper"
-              width={160}
-              height={40}
-              decoding="async"
-              className="h-10 w-40"
-            />
+            <BrandLogo alt="StreamKeeper" width={160} height={40} className="h-10 w-40" />
           )}
         </Link>
       </div>
@@ -239,13 +233,11 @@ export function MobileNavDrawer() {
       >
         <SheetTitle className="sr-only">{tr("shell.navTitle")}</SheetTitle>
         <div className="flex h-16 shrink-0 items-center border-b border-sidebar-border px-4 sm:h-20">
-          <img
-            src="/logo.svg"
+          <BrandLogo
             alt="StreamKeeper"
             width={160}
             height={40}
             loading="lazy"
-            decoding="async"
             className="h-9 w-auto max-w-[180px]"
           />
         </div>
@@ -307,7 +299,7 @@ export function Topbar({
   return (
     // Mobile: 2 hàng — (Menu + Title + Lang/Theme) rồi (Actions).
     // Desktop (lg): vẫn 1 hàng như sidebar. `shrink-0` là BẮT BUỘC để không bị ép.
-    <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-background/95 px-4 py-2.5 sm:gap-x-4 sm:px-8 md:bg-background/85 md:backdrop-blur lg:h-20 lg:flex-nowrap lg:py-0">
+    <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-header-bg-solid px-4 py-2.5 shadow-(--shadow-header) sm:gap-x-4 sm:px-8 md:bg-header-bg md:backdrop-blur lg:h-20 lg:flex-nowrap lg:py-0">
       <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
         <MobileNavTrigger />
         <div className="min-w-0 flex-1">

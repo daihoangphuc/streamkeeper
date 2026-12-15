@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80" viewBox="0 0 320 80" fill="none">
+  <defs>
+    <linearGradient id="shield-grad-light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e08922"/>
+      <stop offset="100%" stop-color="#a24f00"/>
+    </linearGradient>
+    <linearGradient id="shield-fill-light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef3e2"/>
+      <stop offset="100%" stop-color="#fde4c1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Icon mark — shield/hexagon with record dot (tuned for light canvas) -->
+  <g transform="translate(8, 8)">
+    <!-- Shield background -->
+    <path
+      d="M32 4 L56 14 L56 36 Q56 54 32 62 Q8 54 8 36 L8 14 Z"
+      fill="url(#shield-fill-light)"
+    />
+    <!-- Shield outline -->
+    <path
+      d="M32 4 L56 14 L56 36 Q56 54 32 62 Q8 54 8 36 L8 14 Z"
+      stroke="url(#shield-grad-light)"
+      stroke-width="1.75"
+      fill="none"
+    />
+    <!-- Waveform lines -->
+    <line x1="16" y1="33" x2="16" y2="33" stroke="#b85d00" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+    <line x1="20" y1="29" x2="20" y2="37" stroke="#b85d00" stroke-width="2" stroke-linecap="round" opacity="0.72"/>
+    <line x1="24" y1="25" x2="24" y2="41" stroke="#b85d00" stroke-width="2" stroke-linecap="round" opacity="0.88"/>
+    <line x1="28" y1="30" x2="28" y2="36" stroke="#a24f00" stroke-width="2" stroke-linecap="round" opacity="0.95"/>
+    <!-- Record dot (red LIVE indicator) -->
+    <circle cx="36" cy="33" r="7" fill="#d92b24" opacity="0.18"/>
+    <circle cx="36" cy="33" r="5" fill="#d92b24"/>
+    <circle cx="36" cy="33" r="2.2" fill="#ff745c"/>
+    <!-- Waveform right -->
+    <line x1="44" y1="30" x2="44" y2="36" stroke="#a24f00" stroke-width="2" stroke-linecap="round" opacity="0.95"/>
+    <line x1="48" y1="27" x2="48" y2="39" stroke="#b85d00" stroke-width="2" stroke-linecap="round" opacity="0.78"/>
+  </g>
+
+  <!-- Wordmark (single text element with tspans for clean kerning across fallback fonts) -->
+  <text
+    x="82"
+    y="36"
+    font-family="'Chakra Petch', 'IBM Plex Sans', system-ui, sans-serif"
+    font-size="22"
+    font-weight="700"
+    letter-spacing="-0.4"
+  ><tspan fill="#12181e">Stream</tspan><tspan fill="#9e4d00">Keeper</tspan></text>
+
+  <!-- Tagline -->
+  <text
+    x="83"
+    y="56"
+    font-family="'IBM Plex Mono', 'Courier New', monospace"
+    font-size="10"
+    font-weight="500"
+    letter-spacing="0.4"
+    fill="#515760"
+  >NEVER MISS A BROADCAST</text>
+
+  <!-- LIVE badge -->
+  <rect x="234" y="45" width="34" height="14" rx="3" fill="#fdecec"/>
+  <rect x="234" y="45" width="34" height="14" rx="3" stroke="#d92b24" stroke-opacity="0.45" stroke-width="0.9"/>
+  <circle cx="240" cy="52" r="2.5" fill="#c4191e"/>
+  <text
+    x="245"
+    y="56"
+    font-family="'IBM Plex Mono', 'Courier New', monospace"
+    font-size="8"
+    font-weight="600"
+    letter-spacing="1"
+    fill="#bc1a1f"
+  >LIVE</text>
+</svg>

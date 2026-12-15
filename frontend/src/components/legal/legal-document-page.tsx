@@ -170,7 +170,7 @@ export function LegalDocumentPage({
             {/* Quick sibling legal document switcher */}
             <nav
               aria-label={tr("legal.documentsNav")}
-              className="inline-flex w-fit flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1 print:hidden"
+              className="inline-flex w-fit flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1 shadow-(--shadow-control) print:hidden"
             >
               <Link
                 to="/privacy"
@@ -178,7 +178,7 @@ export function LegalDocumentPage({
                 className={cn(
                   "inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold transition-colors",
                   docId === "privacy"
-                    ? "bg-primary text-primary-foreground"
+                    ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -190,7 +190,7 @@ export function LegalDocumentPage({
                 className={cn(
                   "inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold transition-colors",
                   docId === "terms"
-                    ? "bg-primary text-primary-foreground"
+                    ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -213,7 +213,10 @@ export function LegalDocumentPage({
             {highlights.map((item) => {
               const Icon = item.icon;
               return (
-                <div key={item.title} className="rounded-lg border border-border bg-surface p-4">
+                <div
+                  key={item.title}
+                  className="rounded-lg border border-border bg-surface p-4 shadow-(--shadow-panel)"
+                >
                   <div className="flex items-center gap-2.5">
                     <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
                       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
@@ -288,7 +291,7 @@ export function LegalDocumentPage({
               <div className="h-0.5 w-full shrink-0 bg-border/60" aria-hidden="true">
                 <div
                   ref={desktopProgressRef}
-                  className="h-full w-full origin-left bg-primary will-change-transform rtl:origin-right"
+                  className="h-full w-full origin-left bg-primary-fill will-change-transform rtl:origin-right"
                   style={{ transform: "scaleX(0)" }}
                 />
               </div>
@@ -320,7 +323,7 @@ export function LegalDocumentPage({
                           <span
                             aria-hidden="true"
                             className={cn(
-                              "absolute inset-y-1.5 -start-px w-0.5 rounded-full bg-primary transition-opacity",
+                              "absolute inset-y-1.5 -start-px w-0.5 rounded-full bg-primary-fill transition-opacity",
                               isActive ? "opacity-100" : "opacity-0",
                             )}
                           />
@@ -386,7 +389,7 @@ export function LegalDocumentPage({
                     <span
                       aria-hidden="true"
                       className={cn(
-                        "absolute inset-y-5 start-0 w-0.5 rounded-e-full bg-primary transition-opacity",
+                        "absolute inset-y-5 start-0 w-0.5 rounded-e-full bg-primary-fill transition-opacity",
                         isActive ? "opacity-100" : "opacity-0",
                       )}
                     />
@@ -528,7 +531,7 @@ export function LegalDocumentPage({
           >
             <div
               ref={mobileProgressRef}
-              className="h-full w-full origin-left bg-primary will-change-transform rtl:origin-right"
+              className="h-full w-full origin-left bg-primary-fill will-change-transform rtl:origin-right"
               style={{ transform: "scaleX(0)" }}
             />
           </div>

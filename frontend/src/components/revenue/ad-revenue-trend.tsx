@@ -177,8 +177,8 @@ export function AdRevenueTrend({
                       style={{ height: `${heightPct}%` }}
                       className={`w-full rounded-t-sm transition-opacity ${
                         active
-                          ? "bg-primary opacity-100"
-                          : "bg-gradient-to-t from-primary/45 to-primary/90 opacity-85 group-hover:opacity-100"
+                          ? "bg-primary-fill opacity-100"
+                          : "bg-gradient-to-t from-primary-fill/45 to-primary-fill/90 opacity-85 group-hover:opacity-100"
                       }`}
                     />
                   </button>
@@ -209,7 +209,7 @@ export function AdRevenueTrend({
                 top: `${tooltip.y - 10}px`,
                 transform: "translate(-50%, -100%)",
               }}
-              className="pointer-events-none fixed z-50 w-52 rounded-lg border border-border bg-popover p-2.5 text-xs text-popover-foreground shadow-lg"
+              className="pointer-events-none fixed z-50 w-52 rounded-lg border border-border bg-popover p-2.5 text-xs text-popover-foreground shadow-(--shadow-popover)"
             >
               <div className="font-semibold text-foreground">{tooltip.day.full}</div>
               <div className="mt-1.5 space-y-1 font-mono text-[11px] tabular-nums">

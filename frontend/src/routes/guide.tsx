@@ -189,21 +189,21 @@ function GuidePage() {
             </p>
 
             <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3 sm:gap-4 sm:pt-2">
-              <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
+              <div className="flex items-start gap-3 rounded-lg border border-border/70 bg-surface-2/50 p-3">
                 <Activity className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
                 <div>
                   <h3 className="text-xs font-semibold text-foreground">{t.feat1Title}</h3>
                   <p className="text-xs text-muted-foreground">{t.feat1Desc}</p>
                 </div>
               </div>
-              <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
+              <div className="flex items-start gap-3 rounded-lg border border-border/70 bg-surface-2/50 p-3">
                 <Globe className="mt-0.5 h-5 w-5 shrink-0 text-success" aria-hidden="true" />
                 <div>
                   <h3 className="text-xs font-semibold text-foreground">{t.feat2Title}</h3>
                   <p className="text-xs text-muted-foreground">{t.feat2Desc}</p>
                 </div>
               </div>
-              <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
+              <div className="flex items-start gap-3 rounded-lg border border-border/70 bg-surface-2/50 p-3">
                 <Cpu className="mt-0.5 h-5 w-5 shrink-0 text-signal" aria-hidden="true" />
                 <div>
                   <h3 className="text-xs font-semibold text-foreground">{t.feat3Title}</h3>
@@ -216,7 +216,7 @@ function GuidePage() {
 
         {/* Navigation Tabs */}
         <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4 sm:space-y-6">
-          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 border border-border bg-surface p-1 sm:grid-cols-4">
+          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 border border-border bg-muted p-1 sm:grid-cols-4">
             <TabsTrigger
               value="nodes"
               className="flex items-center justify-center gap-1.5 px-2 py-2 text-xs sm:py-2.5 sm:text-sm"
@@ -270,7 +270,7 @@ function GuidePage() {
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2">
-                  <div className="space-y-2 rounded-lg border border-border bg-surface/30 p-3 sm:p-4">
+                  <div className="space-y-2 rounded-lg border border-border bg-surface-2/40 p-3 sm:p-4">
                     <h4 className="flex items-center gap-2 text-xs font-medium text-foreground sm:text-sm">
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />{" "}
                       {t.nodes.allocTitle}
@@ -280,7 +280,7 @@ function GuidePage() {
                     </p>
                   </div>
 
-                  <div className="space-y-2 rounded-lg border border-border bg-surface/30 p-3 sm:p-4">
+                  <div className="space-y-2 rounded-lg border border-border bg-surface-2/40 p-3 sm:p-4">
                     <h4 className="flex items-center gap-2 text-xs font-medium text-foreground sm:text-sm">
                       <RefreshCw className="h-4 w-4 shrink-0 text-signal" aria-hidden="true" />{" "}
                       {t.nodes.heartbeatTitle}
@@ -357,17 +357,17 @@ function GuidePage() {
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 md:grid-cols-3">
-                  <div className="space-y-1 rounded-lg border border-border bg-surface/30 p-3 sm:space-y-2 sm:p-4">
+                  <div className="space-y-1 rounded-lg border border-border bg-surface-2/40 p-3 sm:space-y-2 sm:p-4">
                     <h4 className="text-xs font-semibold text-foreground">{t.proxies.p1Title}</h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p1Desc}</p>
                   </div>
 
-                  <div className="space-y-1 rounded-lg border border-border bg-surface/30 p-3 sm:space-y-2 sm:p-4">
+                  <div className="space-y-1 rounded-lg border border-border bg-surface-2/40 p-3 sm:space-y-2 sm:p-4">
                     <h4 className="text-xs font-semibold text-foreground">{t.proxies.p2Title}</h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p2Desc}</p>
                   </div>
 
-                  <div className="space-y-1 rounded-lg border border-border bg-surface/30 p-3 sm:space-y-2 sm:p-4">
+                  <div className="space-y-1 rounded-lg border border-border bg-surface-2/40 p-3 sm:space-y-2 sm:p-4">
                     <h4 className="text-xs font-semibold text-foreground">{t.proxies.p3Title}</h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p3Desc}</p>
                   </div>
@@ -427,7 +427,7 @@ function GuidePage() {
                 <div className="space-y-2 sm:space-y-3">
                   <h4 className="font-medium text-foreground">{t.webhooks.eventsTitle}</h4>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3">
-                    <div className="rounded-lg border border-border bg-surface/40 p-3">
+                    <div className="rounded-lg border border-border bg-surface-2/40 p-3">
                       <Badge
                         variant="outline"
                         className="mb-1 border-success/30 font-mono text-[10px] text-success"
@@ -436,7 +436,7 @@ function GuidePage() {
                       </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evLiveStarted}</p>
                     </div>
-                    <div className="rounded-lg border border-border bg-surface/40 p-3">
+                    <div className="rounded-lg border border-border bg-surface-2/40 p-3">
                       <Badge
                         variant="outline"
                         className="mb-1 border-signal/30 font-mono text-[10px] text-signal"
@@ -445,7 +445,7 @@ function GuidePage() {
                       </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evRecCompleted}</p>
                     </div>
-                    <div className="rounded-lg border border-border bg-surface/40 p-3">
+                    <div className="rounded-lg border border-border bg-surface-2/40 p-3">
                       <Badge
                         variant="outline"
                         className="mb-1 border-destructive/30 font-mono text-[10px] text-destructive"
@@ -454,7 +454,7 @@ function GuidePage() {
                       </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evRecFailed}</p>
                     </div>
-                    <div className="rounded-lg border border-border bg-surface/40 p-3">
+                    <div className="rounded-lg border border-border bg-surface-2/40 p-3">
                       <Badge
                         variant="outline"
                         className="mb-1 border-warn/30 font-mono text-[10px] text-warn"
@@ -505,7 +505,7 @@ function GuidePage() {
               <CardContent className="space-y-5 p-4 pt-0 text-xs sm:space-y-6 sm:p-6 sm:pt-0 sm:text-sm">
                 <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
                   {/* Discovery Column */}
-                  <div className="space-y-3 rounded-xl border border-border bg-surface/50 p-4 sm:space-y-4 sm:p-5">
+                  <div className="space-y-3 rounded-xl border border-border bg-surface-2/40 p-4 sm:space-y-4 sm:p-5">
                     <div className="flex items-center gap-2 text-base font-bold text-primary sm:text-lg">
                       <Compass className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
                       <span>{t.workflow.discoveryTitle}</span>
@@ -529,7 +529,7 @@ function GuidePage() {
                   </div>
 
                   {/* Targets Column */}
-                  <div className="space-y-3 rounded-xl border border-border bg-surface/50 p-4 sm:space-y-4 sm:p-5">
+                  <div className="space-y-3 rounded-xl border border-border bg-surface-2/40 p-4 sm:space-y-4 sm:p-5">
                     <div className="flex items-center gap-2 text-base font-bold text-success sm:text-lg">
                       <Radio className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
                       <span>{t.workflow.targetsTitle}</span>

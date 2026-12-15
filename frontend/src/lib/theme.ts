@@ -47,7 +47,7 @@ function syncMeta(theme: Theme) {
   if (colorSchemeMeta) colorSchemeMeta.setAttribute("content", theme);
   const themeColorMeta = document.querySelector('meta[name="theme-color"]');
   if (themeColorMeta) {
-    themeColorMeta.setAttribute("content", theme === "dark" ? "#06080d" : "#f7f8fa");
+    themeColorMeta.setAttribute("content", theme === "dark" ? "#06080d" : "#f4f6f8");
   }
 }
 
@@ -195,6 +195,26 @@ if (isBrowser()) {
     apply(current);
     listeners.forEach((l) => l());
   });
+
+  // Follow OS prefers-color-scheme changes automatically only when the user has
+  // not stored an explicit light/dark override (never clear a pinned preference).
+  if (typeof window.matchMedia === "function") {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onSchemeChange = () => {
+      try {
+        const stored = window.localStorage.getItem(STORAGE_KEY);
+        if (stored === "light" || stored === "dark") return;
+      } catch {
+        /* ignore */
+      }
+      const next: Theme = mq.matches ? "dark" : "light";
+      if (next === current) return;
+      current = next;
+      apply(current);
+      listeners.forEach((l) => l());
+    };
+    mq.addEventListener("change", onSchemeChange);
+  }
 }
 
 export const themeStore = {

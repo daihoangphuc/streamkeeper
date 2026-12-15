@@ -107,7 +107,7 @@ export function SystemLogsView({
             title="DEBUG entries appear only when the server runs with LOG_LEVEL=DEBUG (default INFO)"
             value={level}
             onChange={(e) => onLevelChange(e.target.value)}
-            className="h-10 rounded-md border border-border bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9"
+            className="h-10 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9"
           >
             {levels.map((l) => (
               <option key={l} value={l} className="bg-popover text-popover-foreground">

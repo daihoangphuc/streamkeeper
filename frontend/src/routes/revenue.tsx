@@ -157,7 +157,7 @@ function AdRevenuePage() {
                   onClick={() => setDays(d)}
                   className={`rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
                     days === d
-                      ? "bg-primary text-primary-foreground"
+                      ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -444,7 +444,7 @@ function AdRevenuePage() {
                       style={{
                         width: `${Math.min(100, Math.max(0, data.summary.payoutProgressPct))}%`,
                       }}
-                      className="h-full rounded-full bg-primary transition-all duration-300"
+                      className="h-full rounded-full bg-primary-fill transition-all duration-300"
                     />
                   </div>
                 </div>
@@ -547,7 +547,7 @@ function AdRevenuePage() {
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
                           <div
                             style={{ width: `${Math.min(100, barPct)}%` }}
-                            className="h-full rounded-full bg-primary"
+                            className="h-full rounded-full bg-primary-fill"
                           />
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-muted-foreground">

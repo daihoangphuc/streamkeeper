@@ -74,7 +74,7 @@ export function LiveBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded border border-live/40 bg-live/10 px-1.5 py-0.5 text-[10px] font-semibold text-live",
+        "inline-flex items-center gap-1 rounded border border-live/25 bg-live/10 px-1.5 py-0.5 text-[10px] font-semibold text-live",
         !friendly && "font-mono font-medium",
         className,
       )}
@@ -105,17 +105,17 @@ const STATUS_STYLES: Record<string, string> = {
   idle: "border-border bg-surface-2 text-muted-foreground",
   paused: "border-border bg-surface-2 text-muted-foreground",
   pending: "border-border bg-surface-2 text-muted-foreground",
-  claimed: "border-signal/40 bg-signal/10 text-signal",
-  finalizing: "border-signal/40 bg-signal/10 text-signal",
-  finished: "border-success/40 bg-success/10 text-success",
-  orphaned: "border-warn/40 bg-warn/10 text-warn",
-  recording: "border-record/40 bg-record/10 text-record",
-  stopping: "border-signal/40 bg-signal/10 text-signal",
-  completed: "border-success/40 bg-success/10 text-success",
-  active: "border-success/40 bg-success/10 text-success",
-  failed: "border-destructive/40 bg-destructive/10 text-destructive",
-  error: "border-destructive/40 bg-destructive/10 text-destructive",
-  deleting: "border-destructive/40 bg-destructive/10 text-destructive",
+  claimed: "border-signal/25 bg-signal/10 text-signal",
+  finalizing: "border-signal/25 bg-signal/10 text-signal",
+  finished: "border-success/25 bg-success/10 text-success",
+  orphaned: "border-warn/25 bg-warn/10 text-warn",
+  recording: "border-record/25 bg-record/10 text-record",
+  stopping: "border-signal/25 bg-signal/10 text-signal",
+  completed: "border-success/25 bg-success/10 text-success",
+  active: "border-success/25 bg-success/10 text-success",
+  failed: "border-destructive/25 bg-destructive/10 text-destructive",
+  error: "border-destructive/25 bg-destructive/10 text-destructive",
+  deleting: "border-destructive/25 bg-destructive/10 text-destructive",
 };
 
 export function StatusPill({

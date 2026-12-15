@@ -409,7 +409,7 @@ export function BulkAddTargetDialog({
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 placeholder={tr("targets.bulkPlaceholder")}
-                className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full rounded-md border border-input bg-input-bg px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
               <p className="text-[11px] tabular-nums text-muted-foreground">
                 {isAdmin

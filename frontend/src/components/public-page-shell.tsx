@@ -1,6 +1,7 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Suspense, lazy, useContext, useState, type ReactNode } from "react";
 
+import { BrandLogo } from "@/components/brand-logo";
 import { LangToggle, ThemeToggle } from "@/components/shell-controls";
 import { Button } from "@/components/ui/button";
 import { openAdPreferences } from "@/lib/ad-consent";
@@ -143,11 +144,11 @@ function PublicPageShellInner({
       <div className="min-app-frame relative flex w-full flex-col overflow-x-clip bg-background text-foreground">
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+          className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary-fill focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-fill-foreground focus:outline-none focus:ring-2 focus:ring-ring"
         >
           {tr("shell.skipToContent")}
         </a>
-        <header className="sticky top-0 z-30 border-b border-border bg-background/95 md:bg-background/85 md:backdrop-blur">
+        <header className="sticky top-0 z-30 border-b border-border bg-header-bg-solid shadow-(--shadow-header) md:bg-header-bg md:backdrop-blur">
           <div
             className={cn(
               "mx-auto flex h-16 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:h-20",
@@ -160,12 +161,10 @@ function PublicPageShellInner({
                 aria-label="StreamKeeper"
                 className="inline-flex shrink-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <img
-                  src="/logo.svg"
-                  alt=""
+                <BrandLogo
+                  compactOnMobile
                   width={160}
                   height={40}
-                  decoding="async"
                   className="h-8 w-32 sm:h-10 sm:w-40"
                 />
               </Link>
@@ -184,7 +183,7 @@ function PublicPageShellInner({
                       className={cn(
                         "relative whitespace-nowrap rounded-md px-2.5 py-2 text-sm font-medium transition-colors",
                         active
-                          ? "bg-muted text-foreground before:absolute before:inset-x-2.5 before:-bottom-[1px] before:h-0.5 before:bg-primary"
+                          ? "bg-muted text-foreground before:absolute before:inset-x-2.5 before:-bottom-[1px] before:h-0.5 before:bg-primary-fill"
                           : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                       )}
                     >
@@ -297,7 +296,7 @@ function PublicPageShellInner({
           </div>
 
           {/* Mobile & tablet sub-navigation bar */}
-          <div className="border-t border-border bg-surface/60 lg:hidden">
+          <div className="border-t border-border bg-footer-bg lg:hidden">
             <nav
               aria-label={tr("shell.mobileNav")}
               className="scroll-x mx-auto flex items-center gap-1 px-4 py-1.5 sm:px-6"
@@ -312,7 +311,7 @@ function PublicPageShellInner({
                     className={cn(
                       "inline-flex min-h-9 shrink-0 items-center rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
                       active
-                        ? "bg-primary text-primary-foreground"
+                        ? "border border-primary-fill-border bg-primary-fill font-semibold text-primary-fill-foreground shadow-(--shadow-control)"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
                     )}
                   >
@@ -423,7 +422,7 @@ function PublicPageShellInner({
           </div>
         </main>
 
-        <footer className="cv-footer border-t border-border bg-surface/40">
+        <footer className="cv-footer border-t border-border bg-footer-bg">
           <div
             className={cn(
               "mx-auto flex w-full flex-col items-start justify-between gap-4 px-4 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:px-6",
@@ -431,13 +430,11 @@ function PublicPageShellInner({
             )}
           >
             <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-              <img
-                src="/logo.svg"
+              <BrandLogo
                 alt="StreamKeeper"
                 width={128}
                 height={32}
                 loading="lazy"
-                decoding="async"
                 className="h-7 w-28"
               />
               <span>{tr("shell.footerTagline")}</span>
