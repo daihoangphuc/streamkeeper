@@ -455,3 +455,120 @@ jobs:
           if [ "$failed" -gt 0 ]; then
             exit 1
           fi
+
+      - name: Auto-redeploy Smol Machines Edge Nodes
+        env:
+          ENV_SMOL: ${{ secrets.ENV_SMOL }}
+          IMAGE_REPO: ${{ steps.prep.outputs.image_repo }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ENV_SMOL:-}" ]; then
+            echo "ENV_SMOL secret is not set; skipping Smol Machines auto-redeploy."
+            exit 0
+          fi
+
+          curl -fsSL https://raw.githubusercontent.com/smol-machines/smol/main/scripts/install.sh \
+            | SMOL_NO_MODIFY_PATH=1 bash
+          export PATH="$HOME/.local/bin:$PATH"
+
+          IMAGE_REF="${IMAGE_REPO}/streamkeeper-edge-worker:${COMMIT_SHA}"
+          NODE_RE='^[a-z0-9][a-z0-9-]{0,62}$'
+          REGION_RE='^[A-Za-z0-9._-]{1,32}$'
+          INT_RE='^[0-9]+$'
+
+          succeeded=0
+          skipped_credit=0
+          failed=0
+          line_no=0
+
+          while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+            line_no=$((line_no + 1))
+            line="${raw_line%$'\r'}"
+            line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [ -z "$line" ] && continue
+            case "$line" in
+              \#*) continue ;;
+            esac
+
+            IFS='|' read -r raw_node raw_worker_token raw_smol_key raw_master raw_region raw_slots raw_cpus raw_mem <<< "$line"
+            NODE_NAME="$(printf '%s' "${raw_node:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')"
+            WORKER_TOKEN="$(printf '%s' "${raw_worker_token:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            SMOL_KEY="$(printf '%s' "${raw_smol_key:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            MASTER_URL="$(printf '%s' "${raw_master:-https://origin.streamkeeper.dpdns.org}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s:/*$::')"
+            REGION="$(printf '%s' "${raw_region:-default}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            SLOTS="$(printf '%s' "${raw_slots:-8}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            CPUS="$(printf '%s' "${raw_cpus:-2}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            MEMORY="$(printf '%s' "${raw_mem:-2048}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+            [ -n "$WORKER_TOKEN" ] && echo "::add-mask::${WORKER_TOKEN}"
+            [ -n "$SMOL_KEY" ] && echo "::add-mask::${SMOL_KEY}"
+
+            if [ -z "$NODE_NAME" ] || [ -z "$WORKER_TOKEN" ] || [ -z "$SMOL_KEY" ]; then
+              echo "::error::ENV_SMOL line ${line_no} is malformed (expected: node_name|worker_auth_token|smol_api_key)."
+              failed=$((failed + 1))
+              continue
+            fi
+
+            if ! [[ "$NODE_NAME" =~ $NODE_RE ]]; then
+              echo "::error::ENV_SMOL line ${line_no} has invalid node_name '${NODE_NAME}'."
+              failed=$((failed + 1))
+              continue
+            fi
+
+            if ! [[ "$MASTER_URL" == https://* ]] || ! [[ "$REGION" =~ $REGION_RE ]] || ! [[ "$SLOTS" =~ $INT_RE ]] || ! [[ "$CPUS" =~ $INT_RE ]] || ! [[ "$MEMORY" =~ $INT_RE ]]; then
+              echo "::error::ENV_SMOL line ${line_no} has invalid optional parameters (master_url/region/slots/cpus/memory)."
+              failed=$((failed + 1))
+              continue
+            fi
+
+            if [ "$SLOTS" -lt 1 ] || [ "$SLOTS" -gt 100 ] || [ "$CPUS" -lt 1 ] || [ "$CPUS" -gt 8 ] || [ "$MEMORY" -lt 512 ] || [ "$MEMORY" -gt 16384 ]; then
+              echo "::error::ENV_SMOL line ${line_no} numeric bounds exceeded (slots 1..100, cpus 1..8, memory 512..16384)."
+              failed=$((failed + 1))
+              continue
+            fi
+
+            echo "Redeploying ${IMAGE_REF} -> Smol Machines (${NODE_NAME}, ${CPUS} vCPU, ${MEMORY} MiB, ${SLOTS} slots)..."
+            SMOL_CLOUD_TOKEN="$SMOL_KEY" \
+            SMOL_CLOUD_URL="https://api.smolmachines.com" \
+              smol cloud rm --name "$NODE_NAME" >/dev/null 2>&1 || true
+
+            set +e
+            DEPLOY_OUT="$(
+              SMOL_CLOUD_TOKEN="$SMOL_KEY" \
+              SMOL_CLOUD_URL="https://api.smolmachines.com" \
+              WORKER_AUTH_TOKEN="$WORKER_TOKEN" \
+              smol cloud deploy \
+                --name "$NODE_NAME" \
+                --cpus "$CPUS" \
+                --memory "$MEMORY" \
+                --network \
+                --disk-durability deferred \
+                -e "MASTER_API_URL=${MASTER_URL}" \
+                -e "NODE_NAME=${NODE_NAME}" \
+                -e "NODE_REGION=${REGION}" \
+                -e "MAX_CONCURRENT_SLOTS=${SLOTS}" \
+                -e "CLAIM_POLL_INTERVAL=auto" \
+                -e "ENABLE_DISTRIBUTED_EXPORT=false" \
+                --secret-env WORKER_AUTH_TOKEN=WORKER_AUTH_TOKEN \
+                "$IMAGE_REF" 2>&1
+            )"
+            RC=$?
+            set -e
+
+            if [ "$RC" -eq 0 ]; then
+              echo "Deployed Smol node ${NODE_NAME} successfully."
+              succeeded=$((succeeded + 1))
+            elif printf '%s' "$DEPLOY_OUT" | grep -qiE '402|insufficient|credit|balance|payment'; then
+              echo "::warning::Smol node ${NODE_NAME} skipped (credit balance depleted or 402 Payment Required)."
+              skipped_credit=$((skipped_credit + 1))
+            else
+              echo "::error::Smol deploy failed for ${NODE_NAME} (exit ${RC}): $(printf '%s' "$DEPLOY_OUT" | tail -n 5 | tr '\n' ' ')"
+              failed=$((failed + 1))
+            fi
+          done <<< "$ENV_SMOL"
+
+          echo "Smol Machines auto-redeploy summary: ${succeeded} succeeded, ${skipped_credit} skipped (no credit), ${failed} failed (image: ${IMAGE_REF})" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" -gt 0 ]; then
+            exit 1
+          fi

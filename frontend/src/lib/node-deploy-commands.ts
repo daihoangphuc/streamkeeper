@@ -540,3 +540,50 @@ export function buildSmolOpsCommands(nodeName?: string): SmolOpsCommands {
     remove: `smol cloud rm --name ${machine}`,
   };
 }
+
+export interface SmolAutoDeployOptions {
+  nodeName?: string;
+  workerAuthToken?: string;
+  masterApiUrl?: string;
+  region?: string;
+  maxSlots?: number;
+  cpus?: number;
+  memoryMib?: number;
+  maskToken?: boolean;
+}
+
+/**
+ * Template for the single `ENV_SMOL` GitHub Actions secret consumed by
+ * `.github/workflows/edge-worker.yml` to auto-redeploy Smol Machines nodes on push.
+ */
+export function buildSmolAutoDeploySnippet(opts: SmolAutoDeployOptions = {}): string {
+  const machine = sanitizeSmolMachineName(opts.nodeName || "edge-smol-01");
+  const trimmedToken = (opts.workerAuthToken ?? "").trim();
+  const shownToken = trimmedToken
+    ? opts.maskToken
+      ? maskWorkerToken(trimmedToken)
+      : trimmedToken
+    : "<WORKER_AUTH_TOKEN>";
+  const masterApiUrl = stripTrailingSlashes(
+    (opts.masterApiUrl ?? "").trim() || "https://origin.streamkeeper.dpdns.org",
+  );
+  const region = (opts.region ?? "").trim() || "default";
+  const slots = clampSlots(opts.maxSlots ?? SMOL_RECOMMENDED_MAX_SLOTS);
+  const cpus = clampSmolCpus(opts.cpus);
+  const memoryMib = clampSmolMemoryMib(opts.memoryMib);
+
+  const isAllDefaults =
+    masterApiUrl === "https://origin.streamkeeper.dpdns.org" &&
+    region === "default" &&
+    slots === SMOL_RECOMMENDED_MAX_SLOTS &&
+    cpus === SMOL_DEFAULT_CPUS &&
+    memoryMib === SMOL_DEFAULT_MEMORY_MIB;
+
+  const entry = isAllDefaults
+    ? `${machine}|${shownToken}|<SMOL_API_KEY>`
+    : `${machine}|${shownToken}|<SMOL_API_KEY>|${masterApiUrl}|${region}|${slots}|${cpus}|${memoryMib}`;
+
+  return ["# Format: node_name|worker_auth_token|smol_api_key (1 line per Smol node)", entry].join(
+    "\n",
+  );
+}

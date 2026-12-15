@@ -12,6 +12,7 @@ import {
   buildLinuxOpsCommands,
   buildNorthflankAutoDeploySnippet,
   buildPaasEnvSnippet,
+  buildSmolAutoDeploySnippet,
   buildSmolCliInstallSnippet,
   buildSmolHostCleanSnippet,
   buildSmolOneShotCommand,
@@ -233,6 +234,26 @@ export function NodeSetupModal({
   const smolCliInstallCmd = buildSmolCliInstallSnippet();
   const smolHostCleanCmd = buildSmolHostCleanSnippet(smolNodeName);
   const smolOps = buildSmolOpsCommands(smolNodeName);
+  const smolAutoDeployCopy = buildSmolAutoDeploySnippet({
+    nodeName: smolNodeName,
+    workerAuthToken: trimmedToken,
+    masterApiUrl: nodeApiOrigin,
+    region: dockerRegionArg,
+    maxSlots: smolSlots,
+    cpus: effectiveSmolCpus,
+    memoryMib: effectiveSmolMemory,
+    maskToken: false,
+  });
+  const smolAutoDeployDisplay = buildSmolAutoDeploySnippet({
+    nodeName: smolNodeName,
+    workerAuthToken: trimmedToken,
+    masterApiUrl: nodeApiOrigin,
+    region: dockerRegionArg,
+    maxSlots: smolSlots,
+    cpus: effectiveSmolCpus,
+    memoryMib: effectiveSmolMemory,
+    maskToken: !showPlainToken,
+  });
 
   const copySnippet = (key: string, text: string, okMessage: string) => {
     void navigator.clipboard
@@ -1093,6 +1114,36 @@ export function NodeSetupModal({
                     </Button>
                   ))}
                 </div>
+              </div>
+
+              <div className="terminal p-4 text-signal">
+                <div className="data-label flex items-center justify-between pb-2">
+                  <span>3. Auto-Redeploy 24/7 via GitHub Actions (ENV_SMOL Secret)</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() =>
+                      copySnippet(
+                        "smol-autodeploy",
+                        smolAutoDeployCopy,
+                        "Copied ENV_SMOL template!",
+                      )
+                    }
+                    className="font-semibold text-primary hover:underline"
+                  >
+                    {renderCopyIcon("smol-autodeploy")} Copy Template
+                  </Button>
+                </div>
+                <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
+                  {smolAutoDeployDisplay}
+                </pre>
+                <p className="mt-2 text-[10px] text-muted-foreground">
+                  Store as a single GitHub Secret named ENV_SMOL (replace &lt;SMOL_API_KEY&gt; with
+                  your smk_... key from smolmachines.com/console/keys; see
+                  edge-worker/smol.env.example). Auto-skips gracefully on HTTP 402 when free credit
+                  runs out.
+                </p>
               </div>
 
               <details className="rounded-xl border border-border bg-surface-2/50 px-3.5 py-2.5 text-xs">

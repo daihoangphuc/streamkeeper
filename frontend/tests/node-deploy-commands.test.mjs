@@ -325,6 +325,30 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.equal(smolOps.stop, "smol cloud stop --name 'edge-13614299'");
     assert.equal(smolOps.start, "smol cloud start --name 'edge-13614299'");
     assert.equal(smolOps.remove, "smol cloud rm --name 'edge-13614299'");
+
+    const smolAutoDefault = mod.buildSmolAutoDeploySnippet({
+      nodeName: "edge-smol-01",
+      workerAuthToken: token,
+      maskToken: false,
+    });
+    assert.match(smolAutoDefault, /^# Format: node_name\|worker_auth_token\|smol_api_key/m);
+    assert.match(smolAutoDefault, new RegExp(`^edge-smol-01\\|${token}\\|<SMOL_API_KEY>$`, "m"));
+
+    const smolAutoMaskedCustom = mod.buildSmolAutoDeploySnippet({
+      nodeName: "edge-smol-02",
+      workerAuthToken: token,
+      masterApiUrl: "https://custom.example.com/",
+      region: "us",
+      maxSlots: 6,
+      cpus: 4,
+      memoryMib: 4096,
+      maskToken: true,
+    });
+    assert.equal(smolAutoMaskedCustom.includes(token), false);
+    assert.match(
+      smolAutoMaskedCustom,
+      /^edge-smol-02\|tok_abcd…123456\|<SMOL_API_KEY>\|https:\/\/custom\.example\.com\|us\|6\|4\|4096$/m,
+    );
   } finally {
     fs.rmSync(outFile, { force: true });
   }
@@ -436,6 +460,11 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     /buildSmolHostCleanSnippet\(/,
     "NodeSetupModal must expose full host smol CLI uninstall snippet",
   );
+  assert.match(
+    setupModalSrc,
+    /buildSmolAutoDeploySnippet\(/,
+    "NodeSetupModal must expose ENV_SMOL auto-redeploy template in Smol tab",
+  );
   const tokenIdx = setupModalSrc.indexOf('id="setup-worker-token"');
   const dockerTabIdx = setupModalSrc.indexOf('<TabsContent value="docker"');
   assert.ok(
@@ -460,6 +489,17 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     edgeWorkflow,
     /https:\/\/api\.northflank\.com\/v1\/projects\/\$\{PROJECT_ID\}\/services\/\$\{SID\}\/deployment/,
   );
+
+  const smolExamplePath = path.resolve(repoRoot, "edge-worker/smol.env.example");
+  assert.equal(fs.existsSync(smolExamplePath), true, "edge-worker/smol.env.example must exist");
+  const smolExample = fs.readFileSync(smolExamplePath, "utf8");
+  assert.match(smolExample, /ENV_SMOL/);
+  assert.match(smolExample, /edge-smol-01\|<WORKER_AUTH_TOKEN>\|<SMOL_API_KEY>/);
+  assert.match(edgeWorkflow, /ENV_SMOL:\s*\$\{\{\s*secrets\.ENV_SMOL\s*\}\}/);
+  assert.match(edgeWorkflow, /::add-mask::\$\{SMOL_KEY\}/);
+  assert.match(edgeWorkflow, /::add-mask::\$\{WORKER_TOKEN\}/);
+  assert.match(edgeWorkflow, /SMOL_CLOUD_TOKEN="\$SMOL_KEY"/);
+  assert.match(edgeWorkflow, /--secret-env WORKER_AUTH_TOKEN=WORKER_AUTH_TOKEN/);
 
   const detailTabsSrc = fs.readFileSync(
     path.resolve(root, "src/components/nodes/node-detail-tabs.tsx"),
