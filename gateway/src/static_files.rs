@@ -236,7 +236,7 @@ pub fn apply_security_headers(header: &mut ResponseHeader, strict_csp: bool) -> 
     if strict_csp {
         header.insert_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'sha256-BKvBMIQa2FqDGzJPNTWmEu3mrynp9RBJ1DOrKpEnfHw=' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://cloudflareinsights.com; font-src 'self' data:; frame-src 'self' https://challenges.cloudflare.com https://ad.a-ads.com https://acceptable.a-ads.com https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "default-src 'self'; script-src 'self' 'sha256-45bz6PLH4lg2bQ4R1jojU3+ajHeI4X9B+7tHixF44AM=' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://cloudflareinsights.com; font-src 'self' data:; frame-src 'self' https://challenges.cloudflare.com https://ad.a-ads.com https://acceptable.a-ads.com https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         )?;
     }
     header.insert_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")?;

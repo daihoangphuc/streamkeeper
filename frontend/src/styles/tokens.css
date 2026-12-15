@@ -1,0 +1,371 @@
+/*
+ * StreamKeeper Unified Design System Tokens
+ *
+ * Brand Anchors:
+ *   - Obsidian Canvas : #02070A
+ *   - Royal Cobalt    : #09318D
+ *   - Vibrant Coral   : #FC734D
+ *
+ * Architecture:
+ *   - `:root` defines the harmonized Light Mode tokens.
+ *   - `.dark` defines the primary Obsidian/Cobalt/Coral Dark Mode tokens (default).
+ *   - Defined at root level (outside @layer) per Tailwind CSS v4 specification.
+ */
+
+:root {
+  --radius: 0.75rem;
+
+  /* ── Brand Core Anchors ──────────────────────────────────────────────────── */
+  --brand-obsidian: #02070a;
+  --brand-cobalt: #09318d;
+  --brand-coral: #fc734d;
+
+  /* ── Semantic Surface & Text Tokens (Light Mode — Cool Mist) ─────────────── */
+  --bg-canvas: #f4f7fc;
+  --bg-surface-1: #ffffff;
+  --bg-surface-2: #eef3fb;
+  --bg-glass: rgba(255, 255, 255, 0.78);
+  --bg-glass-strong: rgba(255, 255, 255, 0.9);
+  --bg-sheet-mobile: rgba(255, 255, 255, 0.88);
+  --surface-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(244, 247, 252, 0.55) 100%
+  );
+  --surface-terminal: #eef3fb;
+
+  --border-subtle: rgba(9, 49, 141, 0.11);
+  --border-hover: rgba(9, 49, 141, 0.24);
+  --border-accent-coral: rgba(240, 94, 54, 0.42);
+  --border-accent-blue: rgba(9, 49, 141, 0.3);
+
+  --text-primary: #02070a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  /* Dual-role coral accent:
+     - --accent-primary (#C2411D, 4.81:1 on #F4F7FC / 5.16:1 on #FFFFFF) for readable inline text & links
+     - --accent-primary-display (#E35229) for large headlines & decorative numerals
+     - --accent-primary-fill (#FC734D) with bold #02070A text (7.42:1 AAA) for primary CTAs */
+  --accent-primary: #c2411d;
+  --accent-primary-display: #e35229;
+  --accent-primary-fill: #fc734d;
+  --accent-primary-hover: #f05e36;
+  --accent-primary-fg: #02070a;
+  --accent-secondary: #09318d;
+  --accent-secondary-soft: rgba(9, 49, 141, 0.08);
+  --accent-secondary-border: rgba(9, 49, 141, 0.2);
+  --accent-secondary-text: #09318d;
+  --accent-coral-soft: rgba(240, 94, 54, 0.1);
+  --accent-coral-border: rgba(240, 94, 54, 0.26);
+  --accent-coral-text: #c2411d;
+
+  /* Semantic Status (WCAG AA compliant on light surfaces) */
+  --status-live: #059669;
+  --status-live-soft: rgba(16, 185, 129, 0.12);
+  --status-live-border: rgba(5, 150, 105, 0.26);
+  --status-live-text: #047857;
+  --status-warn: #d97706;
+  --status-warn-soft: rgba(245, 158, 11, 0.12);
+  --status-warn-border: rgba(217, 119, 6, 0.28);
+  --status-error: #dc2626;
+  --status-error-soft: rgba(239, 68, 68, 0.11);
+  --status-error-border: rgba(220, 38, 38, 0.26);
+
+  /* Aurora Ambient Blobs (restrained opacity for pristine light readability) */
+  --aurora-coral-opacity: 0.14;
+  --aurora-cobalt-opacity: 0.12;
+  --aurora-workspace-coral: 0.08;
+  --aurora-workspace-cobalt: 0.08;
+
+  /* ── Compatibility Tokens (Tailwind & shadcn/Radix Primitives — direct values
+     so Blink/WebKit always invalidates live Dark <-> Light toggles with zero stale vars) ── */
+  --background: #f4f7fc;
+  --foreground: #02070a;
+  --surface: #ffffff;
+  --surface-2: #eef3fb;
+
+  --card: #ffffff;
+  --card-foreground: #02070a;
+  --popover: rgba(255, 255, 255, 0.94);
+  --popover-foreground: #02070a;
+
+  --primary: #c2411d;
+  --primary-foreground: #ffffff;
+  --primary-fill: #fc734d;
+  --primary-fill-hover: #f05e36;
+  --primary-fill-foreground: #02070a;
+  --primary-fill-border: transparent;
+
+  --secondary: #e7eef9;
+  --secondary-foreground: #09318d;
+  --muted: #eaf0f8;
+  --muted-foreground: #475569;
+  --accent: #e5edf9;
+  --accent-foreground: #02070a;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+
+  --border: rgba(9, 49, 141, 0.11);
+  --input: rgba(9, 49, 141, 0.16);
+  --input-bg: #ffffff;
+  --control-bg: rgba(255, 255, 255, 0.86);
+  --checkbox-border: rgba(9, 49, 141, 0.3);
+  --header-bg: rgba(255, 255, 255, 0.78);
+  --header-bg-solid: rgba(255, 255, 255, 0.96);
+  --footer-bg: rgba(255, 255, 255, 0.84);
+  --overlay: rgba(2, 7, 10, 0.44);
+  --grid-line: rgba(9, 49, 141, 0.06);
+  --ring: #f05e36;
+
+  /* Elevation & Glow Shadows (Light) */
+  --shadow-panel: 0 1px 2px rgba(9, 49, 141, 0.05), 0 10px 28px -12px rgba(9, 49, 141, 0.11);
+  --shadow-control: 0 1px 2px rgba(9, 49, 141, 0.06), 0 0 0 0.5px rgba(9, 49, 141, 0.04);
+  --shadow-primary: 0 6px 18px -4px rgba(240, 94, 54, 0.34);
+  --shadow-primary-hover: 0 10px 26px -4px rgba(240, 94, 54, 0.48);
+  --shadow-input: inset 0 1px 2px rgba(9, 49, 141, 0.04);
+  --shadow-header: 0 1px 0 rgba(9, 49, 141, 0.08), 0 6px 20px -12px rgba(9, 49, 141, 0.08);
+  --shadow-popover: 0 16px 40px -8px rgba(9, 49, 141, 0.16), 0 4px 12px -2px rgba(9, 49, 141, 0.08);
+
+  /* Broadcast & Telemetry Semantic Signals */
+  --live: #dc2626;
+  --live-foreground: #ffffff;
+  --record: #c2411d;
+  --record-foreground: #ffffff;
+  --signal: #09318d;
+  --signal-foreground: #ffffff;
+  --success: #047857;
+  --success-foreground: #ffffff;
+  --warn: #b45309;
+  --warn-foreground: #ffffff;
+
+  /* Charts (Coral primary, Royal Cobalt / Blue secondary, Emerald positive) */
+  --chart-1: #f05e36;
+  --chart-2: #09318d;
+  --chart-3: #2563eb;
+  --chart-4: #059669;
+  --chart-5: #d97706;
+  --chart-grid: rgba(9, 49, 141, 0.11);
+
+  /* Admin Sidebar (Light) */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #334155;
+  --sidebar-primary: #c2411d;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: rgba(9, 49, 141, 0.09);
+  --sidebar-accent-foreground: #09318d;
+  --sidebar-border: rgba(9, 49, 141, 0.11);
+  --sidebar-ring: #f05e36;
+
+  /* Mobile Carousel Pill (Light) */
+  --mobile-nav-fill-top: rgba(255, 255, 255, 0.9);
+  --mobile-nav-fill-bottom: rgba(238, 243, 251, 0.95);
+  --mobile-nav-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(238, 243, 251, 0.96) 100%
+  );
+  --mobile-nav-border: rgba(9, 49, 141, 0.17);
+  --mobile-nav-drop-shadow: drop-shadow(0 12px 26px rgba(9, 49, 141, 0.18))
+    drop-shadow(0 3px 8px rgba(2, 7, 10, 0.08));
+  --mobile-nav-label-muted: #475569;
+  --mobile-nav-label-active: #02070a;
+
+  /* Featured Dual-Tone Card (Light) */
+  --featured-bg: linear-gradient(
+    165deg,
+    rgba(252, 115, 77, 0.11) 0%,
+    rgba(255, 255, 255, 0.98) 46%,
+    rgba(9, 49, 141, 0.1) 100%
+  );
+  --featured-border-grad: linear-gradient(
+    180deg,
+    rgba(240, 94, 54, 0.58) 0%,
+    rgba(9, 49, 141, 0.22) 52%,
+    rgba(9, 49, 141, 0.55) 100%
+  );
+  --featured-shadow:
+    0 18px 40px -16px rgba(240, 94, 54, 0.25), 0 10px 28px -14px rgba(9, 49, 141, 0.16);
+
+  --scrollbar-thumb: rgba(9, 49, 141, 0.25);
+  --scrollbar-track: #eef3fb;
+
+  --brand-tiktok-bg: #02070a;
+  --brand-tiktok-fg: #ffffff;
+  --brand-tiktok-icon: #25f4ee;
+  --brand-tiktok-glow: #fe2c55;
+  --brand-dark-bg: #060d1a;
+  --brand-dark-fg: #f8fafc;
+}
+
+/* ── Dark Mode (Default — Obsidian Canvas + Royal Cobalt + Vibrant Coral) ───── */
+.dark {
+  --bg-canvas: #02070a;
+  --bg-surface-1: #060d1a;
+  --bg-surface-2: #0b1528;
+  --bg-glass: rgba(7, 17, 36, 0.72);
+  --bg-glass-strong: rgba(7, 17, 36, 0.88);
+  --bg-sheet-mobile: rgba(7, 17, 36, 0.92);
+  --surface-sheen: linear-gradient(
+    180deg,
+    rgba(16, 36, 74, 0.32) 0%,
+    rgba(6, 13, 26, 0.95) 55%,
+    rgba(6, 13, 26, 1) 100%
+  );
+  --surface-terminal: #030912;
+
+  --border-subtle: rgba(148, 163, 184, 0.13);
+  --border-hover: rgba(148, 163, 184, 0.28);
+  --border-accent-coral: rgba(252, 115, 77, 0.45);
+  --border-accent-blue: rgba(9, 49, 141, 0.65);
+
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  --accent-primary: #fc734d;
+  --accent-primary-display: #fc734d;
+  --accent-primary-fill: #fc734d;
+  --accent-primary-hover: #ff8663;
+  --accent-primary-fg: #02070a;
+  --accent-secondary: #09318d;
+  --accent-secondary-soft: rgba(9, 49, 141, 0.3);
+  --accent-secondary-border: rgba(59, 130, 246, 0.28);
+  --accent-secondary-text: #bfdbfe;
+  --accent-coral-soft: rgba(252, 115, 77, 0.12);
+  --accent-coral-border: rgba(252, 115, 77, 0.28);
+  --accent-coral-text: #fda48a;
+
+  /* Semantic Status (Dark) */
+  --status-live: #10b981;
+  --status-live-soft: rgba(16, 185, 129, 0.12);
+  --status-live-border: rgba(16, 185, 129, 0.28);
+  --status-live-text: #34d399;
+  --status-warn: #f59e0b;
+  --status-warn-soft: rgba(245, 158, 11, 0.14);
+  --status-warn-border: rgba(245, 158, 11, 0.3);
+  --status-error: #ef4444;
+  --status-error-soft: rgba(239, 68, 68, 0.14);
+  --status-error-border: rgba(239, 68, 68, 0.32);
+
+  /* Aurora Ambient Blobs (Dark — vivid hero / restrained workspace) */
+  --aurora-coral-opacity: 1;
+  --aurora-cobalt-opacity: 1;
+  --aurora-workspace-coral: 0.16;
+  --aurora-workspace-cobalt: 0.18;
+
+  /* ── Compatibility Tokens (Dark — direct values for instant live repaint) ─ */
+  --background: #02070a;
+  --foreground: #f8fafc;
+  --surface: #060d1a;
+  --surface-2: #0b1528;
+
+  --card: #060d1a;
+  --card-foreground: #f8fafc;
+  --popover: rgba(11, 21, 40, 0.94);
+  --popover-foreground: #f8fafc;
+
+  --primary: #fc734d;
+  --primary-foreground: #02070a;
+  --primary-fill: #fc734d;
+  --primary-fill-hover: #ff8663;
+  --primary-fill-foreground: #02070a;
+  --primary-fill-border: transparent;
+
+  --secondary: rgba(9, 49, 141, 0.28);
+  --secondary-foreground: #bfdbfe;
+  --muted: #0b1528;
+  --muted-foreground: #94a3b8;
+  --accent: rgba(148, 163, 184, 0.1);
+  --accent-foreground: #f8fafc;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+
+  --border: rgba(148, 163, 184, 0.13);
+  --input: rgba(148, 163, 184, 0.2);
+  --input-bg: #0b1528;
+  --control-bg: rgba(255, 255, 255, 0.04);
+  --checkbox-border: rgba(148, 163, 184, 0.38);
+  --header-bg: rgba(7, 17, 36, 0.72);
+  --header-bg-solid: rgba(6, 13, 26, 0.95);
+  --footer-bg: rgba(6, 13, 26, 0.72);
+  --overlay: rgba(2, 7, 10, 0.76);
+  --grid-line: rgba(148, 163, 184, 0.08);
+  --ring: #fc734d;
+
+  /* Elevation & Glow Shadows (Dark) */
+  --shadow-panel: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 40px -24px rgba(2, 7, 10, 0.85);
+  --shadow-control: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+  --shadow-primary: 0 4px 16px -4px rgba(252, 115, 77, 0.35);
+  --shadow-primary-hover: 0 8px 24px -4px rgba(252, 115, 77, 0.5);
+  --shadow-input: inset 0 1px 2px rgba(2, 7, 10, 0.45);
+  --shadow-header: 0 1px 0 rgba(148, 163, 184, 0.1);
+  --shadow-popover: 0 20px 44px -10px rgba(2, 7, 10, 0.85), 0 0 0 1px rgba(148, 163, 184, 0.12);
+
+  /* Broadcast & Telemetry Semantic Signals (Dark) */
+  --live: #fb7185;
+  --live-foreground: #02070a;
+  --record: #fc734d;
+  --record-foreground: #02070a;
+  --signal: #60a5fa;
+  --signal-foreground: #02070a;
+  --success: #34d399;
+  --success-foreground: #02070a;
+  --warn: #fbbf24;
+  --warn-foreground: #02070a;
+
+  /* Charts (Coral primary, Blue/Cobalt secondary, Emerald live/positive) */
+  --chart-1: #fc734d;
+  --chart-2: #3b82f6;
+  --chart-3: #09318d;
+  --chart-4: #10b981;
+  --chart-5: #f59e0b;
+  --chart-grid: rgba(148, 163, 184, 0.14);
+
+  /* Deep Obsidian Admin Sidebar */
+  --sidebar: #050b16;
+  --sidebar-foreground: #94a3b8;
+  --sidebar-primary: #fc734d;
+  --sidebar-primary-foreground: #02070a;
+  --sidebar-accent: rgba(9, 49, 141, 0.34);
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-border: rgba(148, 163, 184, 0.12);
+  --sidebar-ring: #fc734d;
+
+  /* Mobile Carousel Pill (Dark) */
+  --mobile-nav-fill-top: rgba(13, 30, 68, 0.84);
+  --mobile-nav-fill-bottom: rgba(5, 13, 28, 0.94);
+  --mobile-nav-bg: linear-gradient(180deg, rgba(13, 30, 68, 0.84) 0%, rgba(5, 13, 28, 0.94) 100%);
+  --mobile-nav-border: rgba(255, 255, 255, 0.16);
+  --mobile-nav-drop-shadow: drop-shadow(0 14px 30px rgba(2, 7, 10, 0.72));
+  --mobile-nav-label-muted: #cbd5e1;
+  --mobile-nav-label-active: #ffffff;
+
+  /* Featured Dual-Tone Card (Dark — Coral top -> Obsidian -> Royal Cobalt bottom) */
+  --featured-bg: linear-gradient(
+    168deg,
+    rgba(252, 115, 77, 0.18) 0%,
+    rgba(6, 13, 26, 0.94) 44%,
+    rgba(9, 49, 141, 0.28) 100%
+  );
+  --featured-border-grad: linear-gradient(
+    180deg,
+    rgba(252, 115, 77, 0.52) 0%,
+    rgba(148, 163, 184, 0.16) 48%,
+    rgba(59, 130, 246, 0.5) 100%
+  );
+  --featured-shadow:
+    0 24px 56px -18px rgba(252, 115, 77, 0.22), 0 18px 42px -18px rgba(9, 49, 141, 0.45);
+
+  --scrollbar-thumb: rgba(148, 163, 184, 0.28);
+  --scrollbar-track: #060d1a;
+
+  --brand-tiktok-bg: #0b1528;
+  --brand-tiktok-fg: #f8fafc;
+  --brand-tiktok-icon: #25f4ee;
+  --brand-tiktok-glow: #fe2c55;
+  --brand-dark-bg: #060d1a;
+  --brand-dark-fg: #f8fafc;
+
+  color-scheme: dark;
+}

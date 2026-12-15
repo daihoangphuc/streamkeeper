@@ -5,6 +5,7 @@ import { lazyToast as toast } from "@/lib/lazy-toast";
 import { Topbar } from "@/components/app-shell";
 import { AdSlot } from "@/components/ads/ad-slot";
 import { LiveBadge, PlatformDot } from "@/components/badges";
+import { MobileCurvedSheet } from "@/components/mobile-curved-sheet";
 import { TargetAvatar } from "@/components/target-avatar";
 import { LoadError } from "@/components/load-error";
 import { describeApiError } from "@/lib/api-client";
@@ -144,22 +145,29 @@ function DiscoveryPage() {
       <Topbar title={tr("page.discovery.title")} subtitle={tr("page.discovery.subtitle")} />
 
       <div className="page-container">
-        <section className="panel grid-lines relative overflow-hidden">
-          <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-transparent to-signal/5" />
+        <section className="panel-glass relative overflow-hidden">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-coral-soft blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-cobalt-soft blur-3xl"
+          />
           <div className="relative p-5 sm:p-8">
             <div className="mx-auto max-w-2xl">
-              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
+              <h2 className="font-display text-2xl font-bold tracking-[-0.025em] sm:text-3xl">
                 {tr("page.discovery.heading")}
               </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
+              <p className="mt-1.5 text-sm text-muted-foreground">
                 {tr("page.discovery.description")}
               </p>
-              <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+              <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
                 {isAdmin || enabledPlatforms.length > 1 ? (
                   <Select value={platform} onValueChange={setPlatform}>
                     <SelectTrigger
                       aria-label={tr("page.discovery.platformLabel")}
-                      className="w-full bg-surface sm:w-[140px]"
+                      className="h-10 w-full bg-input-bg sm:w-[144px]"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -177,7 +185,7 @@ function DiscoveryPage() {
                 ) : null}
                 <div className="relative flex-1">
                   <Search
-                    className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                    className="pointer-events-none absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                     aria-hidden="true"
                   />
                   <Input
@@ -196,7 +204,7 @@ function DiscoveryPage() {
                       }
                     }}
                     placeholder={tr("page.discovery.inputPlaceholder")}
-                    className="h-10 bg-surface ps-9 pe-10 font-mono"
+                    className="h-10 bg-input-bg ps-10 pe-10 font-mono"
                     aria-label={tr("page.discovery.queryAria")}
                   />
                   {searchState.loading ? (
@@ -257,56 +265,58 @@ function DiscoveryPage() {
           </div>
         </section>
 
-        {!activeQuery ? (
-          <div className="panel p-14 text-center text-sm text-muted-foreground">
-            {q.trim().length === 1 ? tr("page.discovery.minChars") : tr("page.discovery.empty")}
-          </div>
-        ) : searchState.loading && !result ? (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="panel sk-shimmer h-[188px] bg-surface-2/40" />
-            ))}
-          </div>
-        ) : searchState.error ? (
-          <div className="panel">
-            <LoadError error={searchState.error} onRetry={searchState.refetch} />
-          </div>
-        ) : !result || !result.results || result.results.length === 0 ? (
-          result?.degraded ? (
-            <div className="panel flex flex-col items-center gap-3 p-14 text-center">
-              <p className="text-sm text-warn">{tr("page.discovery.degradedHint")}</p>
-              <Button type="button" variant="outline" size="sm" onClick={searchState.refetch}>
-                {tr("common.retry")}
-              </Button>
-            </div>
-          ) : (
+        <MobileCurvedSheet className="space-y-4">
+          {!activeQuery ? (
             <div className="panel p-14 text-center text-sm text-muted-foreground">
-              {tr("page.discovery.notFound").replace("{q}", activeQuery)}
+              {q.trim().length === 1 ? tr("page.discovery.minChars") : tr("page.discovery.empty")}
             </div>
-          )
-        ) : (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>
-                {tr("page.discovery.foundResults", {
-                  n: result.results.length,
-                  q: activeQuery,
-                })}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {(result.results ?? []).map((p) => (
-                <SuggestionCard
-                  key={`${p.platform}:${p.username}`}
-                  suggestion={p}
-                  tracked={tracked.has(`${p.platform}:${p.username}`)}
-                  isAdmin={isAdmin}
-                  onTracked={targetsState.refetch}
-                />
+          ) : searchState.loading && !result ? (
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="panel sk-shimmer h-[196px] bg-surface-2/40" />
               ))}
             </div>
-          </div>
-        )}
+          ) : searchState.error ? (
+            <div className="panel">
+              <LoadError error={searchState.error} onRetry={searchState.refetch} />
+            </div>
+          ) : !result || !result.results || result.results.length === 0 ? (
+            result?.degraded ? (
+              <div className="panel flex flex-col items-center gap-3 p-14 text-center">
+                <p className="text-sm text-warn">{tr("page.discovery.degradedHint")}</p>
+                <Button type="button" variant="outline" size="sm" onClick={searchState.refetch}>
+                  {tr("common.retry")}
+                </Button>
+              </div>
+            ) : (
+              <div className="panel p-14 text-center text-sm text-muted-foreground">
+                {tr("page.discovery.notFound").replace("{q}", activeQuery)}
+              </div>
+            )
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>
+                  {tr("page.discovery.foundResults", {
+                    n: result.results.length,
+                    q: activeQuery,
+                  })}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {(result.results ?? []).map((p) => (
+                  <SuggestionCard
+                    key={`${p.platform}:${p.username}`}
+                    suggestion={p}
+                    tracked={tracked.has(`${p.platform}:${p.username}`)}
+                    isAdmin={isAdmin}
+                    onTracked={targetsState.refetch}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </MobileCurvedSheet>
         <AdSlot placement="discovery_bottom" hidden={isAdmin} eager />
       </div>
     </>
@@ -357,7 +367,7 @@ function SuggestionCard({
   }
 
   return (
-    <div className="panel flex flex-col gap-3 p-4 transition-colors hover:border-primary/40">
+    <div className="panel flex flex-col gap-3 p-4 transition-colors duration-150 hover:border-border-accent-coral">
       <div className="flex items-center gap-3">
         <TargetAvatar
           username={p.username}

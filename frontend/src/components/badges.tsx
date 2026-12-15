@@ -74,12 +74,15 @@ export function LiveBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded border border-live/25 bg-live/10 px-1.5 py-0.5 text-[10px] font-semibold text-live",
+        "inline-flex items-center gap-1.5 rounded-full border border-status-live-border bg-status-live-soft px-2 py-0.5 text-[10px] font-semibold text-status-live-text",
         !friendly && "font-mono font-medium",
         className,
       )}
     >
-      <span className="pulse-live h-1.5 w-1.5 rounded-full bg-live" aria-hidden="true" />
+      <span
+        className="pulse-live h-1.5 w-1.5 rounded-full bg-status-live text-status-live"
+        aria-hidden="true"
+      />
       {friendly ? tr("badge.live") : "live"}
     </span>
   );
@@ -102,20 +105,20 @@ const FRIENDLY_STATUS_KEYS: Record<string, I18nKey> = {
 };
 
 const STATUS_STYLES: Record<string, string> = {
-  idle: "border-border bg-surface-2 text-muted-foreground",
-  paused: "border-border bg-surface-2 text-muted-foreground",
-  pending: "border-border bg-surface-2 text-muted-foreground",
-  claimed: "border-signal/25 bg-signal/10 text-signal",
-  finalizing: "border-signal/25 bg-signal/10 text-signal",
-  finished: "border-success/25 bg-success/10 text-success",
-  orphaned: "border-warn/25 bg-warn/10 text-warn",
-  recording: "border-record/25 bg-record/10 text-record",
-  stopping: "border-signal/25 bg-signal/10 text-signal",
-  completed: "border-success/25 bg-success/10 text-success",
-  active: "border-success/25 bg-success/10 text-success",
-  failed: "border-destructive/25 bg-destructive/10 text-destructive",
-  error: "border-destructive/25 bg-destructive/10 text-destructive",
-  deleting: "border-destructive/25 bg-destructive/10 text-destructive",
+  idle: "border-border-subtle bg-surface-2 text-muted-foreground",
+  paused: "border-border-subtle bg-surface-2 text-muted-foreground",
+  pending: "border-border-subtle bg-surface-2 text-muted-foreground",
+  claimed: "border-cobalt-border bg-cobalt-soft text-cobalt-text",
+  finalizing: "border-cobalt-border bg-cobalt-soft text-cobalt-text",
+  finished: "border-status-live-border bg-status-live-soft text-status-live-text",
+  orphaned: "border-warn/30 bg-warn/12 text-warn",
+  recording: "border-coral-border bg-coral-soft text-coral-text",
+  stopping: "border-cobalt-border bg-cobalt-soft text-cobalt-text",
+  completed: "border-status-live-border bg-status-live-soft text-status-live-text",
+  active: "border-status-live-border bg-status-live-soft text-status-live-text",
+  failed: "border-destructive/30 bg-destructive/12 text-destructive",
+  error: "border-destructive/30 bg-destructive/12 text-destructive",
+  deleting: "border-destructive/30 bg-destructive/12 text-destructive",
 };
 
 export function StatusPill({
@@ -133,9 +136,9 @@ export function StatusPill({
   return (
     <span
       className={cn(
-        "inline-flex w-fit items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+        "inline-flex w-fit items-center rounded-lg border px-2 py-0.5 text-[11px] font-semibold",
         !friendly && "font-mono",
-        STATUS_STYLES[status] ?? "border-border bg-surface-2 text-muted-foreground",
+        STATUS_STYLES[status] ?? "border-border-subtle bg-surface-2 text-muted-foreground",
         className,
       )}
     >

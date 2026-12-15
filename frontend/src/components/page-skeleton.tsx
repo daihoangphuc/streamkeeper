@@ -1,28 +1,26 @@
 import { useRouterState } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
- * Thanh tiến độ mảnh trên cùng màn hình mỗi khi chuyển menu hoặc nạp lazy chunk.
- * Kết hợp trạng thái pending của TanStack Router + hiệu ứng lướt ngắn khi đổi pathname.
+ * Thanh tiến độ mảnh trên cùng màn hình chỉ hiển thị khi thực sự đang chờ tải
+ * lazy chunk chậm (>120ms), tránh nháy thanh chạy trên các lần chuyển trang tức thì.
  */
 export function RouteProgressBar() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isPending = useRouterState({
     select: (s) => s.isLoading || s.status === "pending",
   });
-  const prevPathRef = useRef(pathname);
-  const [navPulse, setNavPulse] = useState(false);
+  const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    if (prevPathRef.current === pathname) return;
-    prevPathRef.current = pathname;
-    setNavPulse(true);
-    const timer = window.setTimeout(() => setNavPulse(false), 260);
+    if (!isPending) {
+      setVisible(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setVisible(true), 120);
     return () => window.clearTimeout(timer);
-  }, [pathname]);
+  }, [isPending]);
 
-  const active = isPending || navPulse;
-  if (!active) return null;
+  if (!visible) return null;
 
   return (
     <div

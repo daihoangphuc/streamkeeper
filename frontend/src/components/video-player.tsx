@@ -113,13 +113,13 @@ export function RecordingPlayer({
         }
       }}
       className={cn(
-        "relative flex w-full flex-col overflow-hidden bg-black",
+        "relative flex w-full flex-col overflow-hidden bg-brand-obsidian",
         ui.isFullscreen && "fixed inset-0 z-50 h-dvh w-screen",
       )}
     >
       <div
         className={cn(
-          "relative flex w-full items-center justify-center overflow-hidden bg-black",
+          "relative flex w-full items-center justify-center overflow-hidden bg-brand-obsidian",
           ui.isFullscreen ? "min-h-0 flex-1" : "aspect-video",
           player.isPlaying && !ui.showControls && "cursor-none",
           className,
@@ -139,7 +139,7 @@ export function RecordingPlayer({
           onPointerCancel={ui.handleVideoPointerEnd}
           onClick={ui.handleVideoClick}
           onDoubleClick={ui.handleVideoDoubleClick}
-          className="m-auto block h-full max-h-full w-full max-w-full bg-black object-contain"
+          className="m-auto block h-full max-h-full w-full max-w-full bg-brand-obsidian object-contain"
         />
 
         {!player.hasStarted && !player.error && player.posterUrl ? (

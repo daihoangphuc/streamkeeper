@@ -4,6 +4,7 @@ import { memo, type RefObject } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import type { SystemLogEvent } from "@/lib/system-api";
 import { cn } from "@/lib/utils";
 
@@ -84,20 +85,31 @@ export function SystemLogsView({
 }) {
   return (
     <section className="panel">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-4 py-3.5 sm:px-5">
         <div className="flex items-center gap-3">
-          <span className="grid h-7 w-7 place-items-center rounded-md bg-surface-2 text-primary">
+          <span className="grid h-8 w-8 place-items-center rounded-xl border border-coral-border bg-coral-soft text-coral-text">
             <Terminal className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
             <div className="data-label">SSE · API process</div>
-            <h2 className="text-sm font-semibold">Live Application Logs</h2>
+            <h2 className="font-display text-sm font-semibold">Live Application Logs</h2>
           </div>
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <Badge variant={connected ? "default" : "destructive"} className="gap-1">
+          <Badge
+            variant="outline"
+            className={cn(
+              "gap-1.5 rounded-full px-2.5 py-0.5 text-[11px]",
+              connected
+                ? "border-status-live-border bg-status-live-soft text-status-live-text"
+                : "border-destructive/30 bg-destructive/12 text-destructive",
+            )}
+          >
             <span
-              className={cn("h-1.5 w-1.5 rounded-full", connected ? "bg-success" : "bg-live")}
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                connected ? "bg-status-live" : "bg-destructive",
+              )}
               aria-hidden="true"
             />
             {connected ? "connected" : paused ? "paused" : "connecting"}
@@ -142,16 +154,21 @@ export function SystemLogsView({
       </div>
 
       <div className="p-4 sm:p-5">
-        <label className="mb-3 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-          <input
-            type="checkbox"
+        <div className="mb-3 flex items-center gap-2.5 text-xs text-muted-foreground">
+          <Switch
+            id="system-logs-autoscroll"
             checked={autoScroll}
-            onChange={(e) => onAutoScrollChange(e.target.checked)}
-            className="accent-primary"
+            onCheckedChange={onAutoScrollChange}
+            aria-label="Auto-scroll"
           />
-          Auto-scroll
+          <label
+            htmlFor="system-logs-autoscroll"
+            className="cursor-pointer select-none font-medium text-foreground"
+          >
+            Auto-scroll
+          </label>
           <span className="ml-auto font-mono tabular-nums">{visible.length} lines</span>
-        </label>
+        </div>
 
         {error ? (
           <div

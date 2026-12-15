@@ -85,7 +85,7 @@ export function AdminRefundDialog({
         </DialogHeader>
 
         <form noValidate onSubmit={handleSubmit} className="space-y-4 py-2">
-          <div className="space-y-3 rounded-md border border-border bg-surface-2/40 p-3 text-xs">
+          <div className="space-y-3 rounded-xl border border-border-subtle bg-surface-2/60 p-3.5 text-xs">
             {target.hasPaidOrder ? (
               <label className="flex cursor-pointer items-start gap-2.5">
                 <Checkbox
@@ -171,7 +171,7 @@ export function AdminRefundDialog({
             />
           </div>
 
-          <div className="flex items-start gap-2 rounded-md border border-warn/35 bg-warn/10 p-3 text-xs text-warn">
+          <div className="flex items-start gap-2 rounded-xl border border-warn/35 bg-warn/10 p-3 text-xs text-warn">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
               Account immediately reverts to Free and excess active channels above the new cap (or

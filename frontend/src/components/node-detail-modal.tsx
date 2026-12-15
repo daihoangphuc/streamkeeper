@@ -230,10 +230,10 @@ docker run -d --name streamkeeper-edge \\
         if (!next) onClose();
       }}
     >
-      <DialogContent className="safe-bottom flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-4xl flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-surface p-0 shadow-2xl [&>button:last-child]:hidden">
-        <div className="flex items-center justify-between gap-3 border-b border-border bg-surface-2/50 px-4 py-3 sm:px-5 sm:py-4">
+      <DialogContent className="panel-glass safe-bottom flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-4xl flex-col gap-0 overflow-hidden rounded-2xl border border-border-hover p-0 shadow-2xl [&>button:last-child]:hidden">
+        <div className="flex items-center justify-between gap-3 border-b border-border-subtle bg-surface-2/60 px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-coral-border bg-coral-soft text-coral-text">
               <Server className="h-6 w-6" aria-hidden="true" />
             </div>
             <div className="min-w-0">
@@ -244,15 +244,15 @@ docker run -d --name streamkeeper-edge \\
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                     node.is_online
-                      ? "border border-success/25 bg-success/15 text-success"
-                      : "border border-destructive/25 bg-destructive/15 text-destructive"
+                      ? "border border-status-live-border bg-status-live-soft text-status-live-text"
+                      : "border border-destructive/30 bg-destructive/15 text-destructive"
                   }`}
                 >
                   {node.is_online ? (
                     <>
                       <span className="relative flex h-2 w-2" aria-hidden="true">
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-75" />
-                        <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-status-live opacity-75" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-status-live" />
                       </span>
                       Online
                     </>
@@ -263,12 +263,12 @@ docker run -d --name streamkeeper-edge \\
                     </>
                   )}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded border border-border/50 bg-accent px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-accent-foreground">
+                <span className="inline-flex items-center gap-1 rounded-md border border-cobalt-border bg-cobalt-soft px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-cobalt-text">
                   <span aria-hidden="true">{regBadge.flag}</span>
                   <span>{regBadge.label}</span>
                 </span>
                 {os?.cloud_provider ? (
-                  <span className="rounded border border-primary/20 bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                  <span className="rounded-md border border-coral-border bg-coral-soft px-2 py-0.5 text-[11px] font-semibold text-coral-text">
                     {os.cloud_provider}
                   </span>
                 ) : null}
@@ -326,7 +326,7 @@ docker run -d --name streamkeeper-edge \\
         >
           <TabsList
             aria-label="Node details"
-            className="scroll-x flex h-auto w-full shrink-0 justify-start gap-1 rounded-none border-b border-border bg-background/50 px-4 py-0 sm:px-5"
+            className="scroll-x flex h-auto w-full shrink-0 justify-start gap-1 rounded-none border-b border-border-subtle bg-surface/60 px-4 py-0 sm:px-5"
           >
             {[
               {
@@ -345,7 +345,7 @@ docker run -d --name streamkeeper-edge \\
               <TabsTrigger
                 key={tab.id}
                 value={tab.id}
-                className="touch-44 whitespace-nowrap rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs font-medium text-muted-foreground hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary"
+                className="touch-44 whitespace-nowrap rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs font-medium text-muted-foreground hover:text-foreground data-[state=active]:border-primary-fill data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary"
               >
                 {tab.label}
               </TabsTrigger>
@@ -395,7 +395,7 @@ docker run -d --name streamkeeper-edge \\
           </div>
         </Tabs>
 
-        <div className="flex items-center justify-between border-t border-border bg-surface-2/40 px-5 py-3">
+        <div className="flex items-center justify-between border-t border-border-subtle bg-surface-2/50 px-5 py-3">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Clock className="h-3.5 w-3.5" aria-hidden="true" />
             <span>

@@ -58,30 +58,32 @@ function OverviewEventStreamPanel() {
       {error ? (
         <div
           role="alert"
-          className="border-b border-border bg-destructive/10 px-4 py-2 font-mono text-[10px] text-destructive sm:px-5"
+          className="border-b border-border-subtle bg-destructive/10 px-4 py-2 font-mono text-[10px] text-destructive sm:px-5"
         >
           {error}
         </div>
       ) : (
-        <div className="border-b border-border bg-surface-2/40 px-4 py-2 font-mono text-[10px] text-muted-foreground sm:px-5">
+        <div className="border-b border-border-subtle bg-surface-2/45 px-4 py-2 font-mono text-[10px] text-muted-foreground sm:px-5">
           {tr("overview.streamLive").replace("{status}", status)}
         </div>
       )}
       <div className="relative">
         <span
-          className="pointer-events-none absolute bottom-3 left-[22px] top-4 w-px bg-border sm:left-[26px]"
+          className="pointer-events-none absolute bottom-3 left-[22px] top-4 w-px bg-border-subtle sm:left-[26px]"
           aria-hidden="true"
         />
         <ol className="relative max-h-[420px] space-y-3 overflow-y-auto px-4 pb-5 pt-3 sm:px-5">
           {events.slice(0, 20).map((e) => (
             <li key={e.id} className="relative flex gap-3">
-              <span className="mt-1 grid h-3 w-3 shrink-0 place-items-center rounded-full border border-border bg-surface">
+              <span className="mt-1 grid h-3 w-3 shrink-0 place-items-center rounded-full border border-border-subtle bg-surface">
                 <span className={`h-1.5 w-1.5 rounded-full ${eventColor(e.type)}`} />
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-xs">
                   <span className="data-label tabular-nums">{fmtTime(e.at)}</span>
-                  <span className="font-mono text-[10px] text-primary">{e.type}</span>
+                  <span className="rounded-md border border-coral-border bg-coral-soft px-1.5 py-px font-mono text-[10px] font-medium text-coral-text">
+                    {e.type}
+                  </span>
                 </div>
                 <div className="mt-0.5 truncate text-xs">
                   {e.target ? <span className="font-medium">@{e.target.username}</span> : null}
@@ -136,11 +138,14 @@ export function OverviewLivePanels({
             ))}
           </div>
         ) : (
-          <div className="max-h-[420px] divide-y divide-border overflow-y-auto">
+          <div className="max-h-[420px] divide-y divide-border-subtle overflow-y-auto">
             {liveTargets.map((t) => {
               const sess = sessionByTarget.get(t.id);
               return (
-                <div key={t.id} className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
+                <div
+                  key={t.id}
+                  className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-surface-2/50 sm:px-5"
+                >
                   <TargetAvatar
                     username={t.username}
                     displayName={t.display_name}
@@ -165,7 +170,7 @@ export function OverviewLivePanels({
                     to="/targets/$id"
                     params={{ id: t.id }}
                     aria-label={`View @${t.username}`}
-                    className="touch-expand grid h-8 w-8 shrink-0 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="touch-expand grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-border-subtle bg-surface-2/50 text-muted-foreground transition-colors hover:border-border-accent-coral hover:bg-coral-soft hover:text-coral-text"
                   >
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
                   </Link>
@@ -187,7 +192,10 @@ export function OverviewLivePanels({
           {activeSessions.map((s) => {
             const t = targetById.get(s.target_id);
             return (
-              <div key={s.id} className="panel-raised p-3">
+              <div
+                key={s.id}
+                className="panel-raised p-3.5 transition-colors hover:border-border-accent-coral"
+              >
                 <div className="flex items-center gap-2">
                   {t ? <PlatformDot platform={t.platform} /> : null}
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">

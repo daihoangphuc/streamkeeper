@@ -118,7 +118,7 @@ export function FreeRenewalDialog({ open, onOpenChange, onRenewed }: FreeRenewal
           </DialogDescription>
         </DialogHeader>
 
-        <ul className="space-y-1.5 rounded-lg border border-border bg-surface-2/60 p-3 text-xs leading-relaxed text-muted-foreground">
+        <ul className="space-y-1.5 rounded-xl border border-border-subtle bg-surface-2/60 p-3.5 text-xs leading-relaxed text-muted-foreground">
           <li className="flex items-start gap-2">
             <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
             <span>{tr("checkin.bulletFreeForever")}</span>
@@ -130,7 +130,7 @@ export function FreeRenewalDialog({ open, onOpenChange, onRenewed }: FreeRenewal
         </ul>
 
         {!canRenewFree ? (
-          <div className="flex items-start gap-2 rounded-lg border border-border bg-surface p-3 text-xs text-muted-foreground">
+          <div className="flex items-start gap-2 rounded-xl border border-border-subtle bg-surface-2/40 p-3 text-xs text-muted-foreground">
             <Clock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
             <span>
               {nextFreeCheckinAt
@@ -151,7 +151,7 @@ export function FreeRenewalDialog({ open, onOpenChange, onRenewed }: FreeRenewal
           </p>
         ) : null}
 
-        <DialogFooter className="mt-3 gap-2 border-t border-border/70 pt-5">
+        <DialogFooter className="mt-3 gap-2 border-t border-border-subtle pt-5">
           <Button
             type="button"
             variant="outline"

@@ -19,11 +19,12 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast:
-            "group toast group-[.toaster]:bg-popover group-[.toaster]:text-popover-foreground group-[.toaster]:border-border group-[.toaster]:shadow-(--shadow-popover)",
+            "group toast group-[.toaster]:rounded-xl group-[.toaster]:bg-popover group-[.toaster]:backdrop-blur-xl group-[.toaster]:text-popover-foreground group-[.toaster]:border-border-hover group-[.toaster]:shadow-(--shadow-popover)",
           description: "group-[.toast]:text-muted-foreground",
           actionButton:
-            "group-[.toast]:bg-primary-fill group-[.toast]:text-primary-fill-foreground",
-          cancelButton: "group-[.toast]:bg-muted group-[.toast]:text-muted-foreground",
+            "group-[.toast]:rounded-lg group-[.toast]:bg-primary-fill group-[.toast]:font-semibold group-[.toast]:text-primary-fill-foreground",
+          cancelButton:
+            "group-[.toast]:rounded-lg group-[.toast]:bg-surface-2 group-[.toast]:text-muted-foreground",
         },
       }}
       {...props}

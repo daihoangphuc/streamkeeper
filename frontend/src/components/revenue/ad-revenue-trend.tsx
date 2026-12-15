@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { TrendStat } from "@/components/overview/kpi";
+import { CHART_CLASSES } from "@/lib/chart-theme";
 import type { AdRevenueDayItem } from "@/lib/repositories/ad-revenue";
 
 function fmtUsd(value: number, minDecimals = 2, maxDecimals = 2): string {
@@ -125,10 +126,10 @@ export function AdRevenueTrend({
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 inset-y-2 flex flex-col justify-between"
             >
-              <div className="border-t border-border/50" />
-              <div className="border-t border-border/40" />
-              <div className="border-t border-border/40" />
-              <div className="border-t border-border/70" />
+              <div className={CHART_CLASSES.gridLine} />
+              <div className={CHART_CLASSES.gridLine} />
+              <div className={CHART_CLASSES.gridLine} />
+              <div className="border-t border-border-subtle" />
             </div>
 
             {/* Impressions SVG trend overlay */}
@@ -145,7 +146,7 @@ export function AdRevenueTrend({
                   stroke="currentColor"
                   strokeWidth={1.6}
                   vectorEffect="non-scaling-stroke"
-                  className="text-signal/80"
+                  className={CHART_CLASSES.secondaryStroke}
                 />
               </svg>
             ) : null}
@@ -175,10 +176,10 @@ export function AdRevenueTrend({
                   >
                     <span
                       style={{ height: `${heightPct}%` }}
-                      className={`w-full rounded-t-sm transition-opacity ${
+                      className={`w-full rounded-t-md transition-opacity ${
                         active
-                          ? "bg-primary-fill opacity-100"
-                          : "bg-gradient-to-t from-primary-fill/45 to-primary-fill/90 opacity-85 group-hover:opacity-100"
+                          ? CHART_CLASSES.primaryBarActive
+                          : `${CHART_CLASSES.primaryBar} opacity-85 group-hover:opacity-100`
                       }`}
                     />
                   </button>
@@ -209,7 +210,7 @@ export function AdRevenueTrend({
                 top: `${tooltip.y - 10}px`,
                 transform: "translate(-50%, -100%)",
               }}
-              className="pointer-events-none fixed z-50 w-52 rounded-lg border border-border bg-popover p-2.5 text-xs text-popover-foreground shadow-(--shadow-popover)"
+              className={`pointer-events-none fixed z-50 w-52 ${CHART_CLASSES.tooltipSurface}`}
             >
               <div className="font-semibold text-foreground">{tooltip.day.full}</div>
               <div className="mt-1.5 space-y-1 font-mono text-[11px] tabular-nums">

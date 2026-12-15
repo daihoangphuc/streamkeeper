@@ -168,11 +168,12 @@ function NodesPage() {
       <div className="page-container">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <KpiCard
+            featured
             label="Online Nodes"
             icon={<Server className="h-4 w-4" />}
             value={onlineNodes.length}
             note={`out of ${nodes.length} nodes`}
-            accent="success"
+            accent="live"
           />
           <KpiCard
             label="Active Stream Slots"
@@ -228,7 +229,7 @@ function NodesPage() {
               ))}
             </div>
           ) : nodes.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border bg-surface/50 p-10 text-center sm:p-12">
+            <div className="rounded-2xl border border-dashed border-border-subtle bg-surface/65 p-10 text-center sm:p-12">
               <Server className="mx-auto h-12 w-12 text-muted-foreground/50" aria-hidden="true" />
               <h3 className="mt-4 text-base font-semibold">No Edge Worker Nodes connected</h3>
               <p className="mt-1 text-sm text-muted-foreground">

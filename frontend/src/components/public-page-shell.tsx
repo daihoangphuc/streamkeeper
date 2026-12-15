@@ -1,6 +1,7 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Suspense, lazy, useContext, useState, type ReactNode } from "react";
 
+import { AuroraBackground } from "@/components/aurora-background";
 import { BrandLogo } from "@/components/brand-logo";
 import { LangToggle, ThemeToggle } from "@/components/shell-controls";
 import { Button } from "@/components/ui/button";
@@ -139,23 +140,27 @@ function PublicPageShellInner({
         ? pathname === item.to || pathname.startsWith(`${item.to}/`)
         : pathname === item.to;
 
+  const isHeroRoute = resolveSeoLandingPath(pathname) !== null;
+  const auroraVariant = isHeroRoute ? "hero" : workspace ? "workspace" : "subtle";
+
   return (
     <UserShellContext.Provider value={true}>
       <div className="min-app-frame relative flex w-full flex-col overflow-x-clip bg-background text-foreground">
+        <AuroraBackground variant={auroraVariant} />
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary-fill focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-fill-foreground focus:outline-none focus:ring-2 focus:ring-ring"
         >
           {tr("shell.skipToContent")}
         </a>
-        <header className="sticky top-0 z-30 border-b border-border bg-header-bg-solid shadow-(--shadow-header) md:bg-header-bg md:backdrop-blur">
+        <header className="sticky top-0 z-30 border-b border-border-subtle bg-header-bg shadow-(--shadow-header) backdrop-blur-xl">
           <div
             className={cn(
-              "mx-auto flex h-16 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:h-20",
+              "mx-auto flex h-16 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:h-[74px]",
               maxWidthClass,
             )}
           >
-            <div className="flex min-w-0 items-center gap-4 xl:gap-7">
+            <div className="flex min-w-0 items-center gap-4 xl:gap-8">
               <Link
                 to={homePath as "/"}
                 aria-label="StreamKeeper"
@@ -166,7 +171,7 @@ function PublicPageShellInner({
 
               <nav
                 aria-label={tr("shell.primaryNav")}
-                className="hidden items-center gap-1 lg:flex"
+                className="hidden items-center gap-1 md:flex"
               >
                 {navLinks.map((item) => {
                   const active = isActiveLink(item);
@@ -176,10 +181,10 @@ function PublicPageShellInner({
                       to={(item.to === "/" ? homePath : item.to) as "/"}
                       aria-current={active ? "page" : undefined}
                       className={cn(
-                        "relative whitespace-nowrap rounded-md px-2.5 py-2 text-sm font-medium transition-colors",
+                        "relative whitespace-nowrap rounded-[10px] px-3 py-2 text-sm font-medium transition-colors",
                         active
-                          ? "bg-muted text-foreground before:absolute before:inset-x-2.5 before:-bottom-[1px] before:h-0.5 before:bg-primary-fill"
-                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                          ? "bg-cobalt-soft font-semibold text-foreground ring-1 ring-cobalt-border before:absolute before:inset-x-3 before:-bottom-px before:h-0.5 before:rounded-full before:bg-primary-fill"
+                          : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
                       )}
                     >
                       {item.label}
@@ -289,33 +294,6 @@ function PublicPageShellInner({
               )}
             </div>
           </div>
-
-          {/* Mobile & tablet sub-navigation bar */}
-          <div className="border-t border-border bg-footer-bg lg:hidden">
-            <nav
-              aria-label={tr("shell.mobileNav")}
-              className="scroll-x mx-auto flex items-center gap-1 px-4 py-1.5 sm:px-6"
-            >
-              {navLinks.map((item) => {
-                const active = isActiveLink(item);
-                return (
-                  <Link
-                    key={item.to}
-                    to={(item.to === "/" ? homePath : item.to) as "/"}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "inline-flex min-h-9 shrink-0 items-center rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-                      active
-                        ? "border border-primary-fill-border bg-primary-fill font-semibold text-primary-fill-foreground shadow-(--shadow-control)"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                    )}
-                  >
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
         </header>
 
         {showExpiredBanner ? (
@@ -403,13 +381,14 @@ function PublicPageShellInner({
         <main
           id="main-content"
           tabIndex={-1}
-          className="flex-1 focus:outline-none"
+          className="relative z-10 flex-1 focus:outline-none"
           data-user-shell={workspace ? "true" : undefined}
         >
           <div
+            key={pathname}
             className={cn(
-              "mx-auto w-full px-4 sm:px-6",
-              workspace ? "py-6 sm:py-8" : "py-8 sm:py-12",
+              "sk-page-enter mx-auto w-full px-4 sm:px-6",
+              workspace ? "py-6 sm:py-8" : "pt-6 pb-8 sm:py-12",
               maxWidthClass,
             )}
           >
@@ -417,7 +396,7 @@ function PublicPageShellInner({
           </div>
         </main>
 
-        <footer className="cv-footer border-t border-border bg-footer-bg">
+        <footer className="cv-footer mobile-nav-safe-pad relative z-10 border-t border-border-subtle bg-footer-bg backdrop-blur-md md:pb-0">
           <div
             className={cn(
               "mx-auto flex w-full flex-col items-start justify-between gap-4 px-4 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:px-6",

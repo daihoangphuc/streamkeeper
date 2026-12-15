@@ -23,21 +23,21 @@ import type { Lang } from "@/lib/i18n";
 function NodeStatusBadge({ node }: { node: WorkerNodeWithInfo }) {
   if (!node.is_online) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
+      <span className="inline-flex items-center gap-1 rounded-full border border-destructive/30 bg-destructive/12 px-2.5 py-0.5 text-xs font-medium text-destructive">
         <XCircle className="h-3 w-3" aria-hidden="true" /> Offline
       </span>
     );
   }
   if (node.status === "paused" || node.status === "draining") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-warn/10 px-2 py-0.5 text-xs font-medium text-warn">
+      <span className="inline-flex items-center gap-1 rounded-full border border-warn/30 bg-warn/12 px-2.5 py-0.5 text-xs font-medium text-warn">
         <PauseCircle className="h-3 w-3" aria-hidden="true" />
         {node.status === "paused" ? "Paused" : "Draining"}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
+    <span className="inline-flex items-center gap-1 rounded-full border border-status-live-border bg-status-live-soft px-2.5 py-0.5 text-xs font-medium text-status-live-text">
       <CheckCircle2 className="h-3 w-3" aria-hidden="true" /> Online
     </span>
   );
@@ -90,7 +90,7 @@ export const NodeCard = memo(function NodeCard({
         : null;
 
   return (
-    <div className="panel flex flex-col justify-between p-4 transition-colors hover:border-primary/40 sm:p-5">
+    <div className="panel flex flex-col justify-between p-4 transition-colors hover:border-border-accent-coral sm:p-5">
       <div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
@@ -98,31 +98,31 @@ export const NodeCard = memo(function NodeCard({
               <button
                 type="button"
                 onClick={() => onSelectDetail(node)}
-                className="touch-expand rounded text-left font-semibold text-foreground transition-colors hover:text-primary"
+                className="touch-expand rounded text-left font-display font-semibold text-foreground transition-colors hover:text-primary"
                 title="View full configuration"
               >
                 {node.node_name}
               </button>
               <NodeStatusBadge node={node} />
-              <span className="inline-flex items-center gap-1 rounded border border-border/50 bg-accent px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-accent-foreground">
+              <span className="inline-flex items-center gap-1 rounded-md border border-cobalt-border bg-cobalt-soft px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-cobalt-text">
                 <span>{reg.flag}</span>
                 <span>{reg.label}</span>
               </span>
               {node.system_info?.os?.cloud_provider ? (
-                <span className="hidden rounded border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary sm:inline-flex">
+                <span className="hidden rounded-md border border-coral-border bg-coral-soft px-1.5 py-0.5 text-[10px] font-semibold text-coral-text sm:inline-flex">
                   {node.system_info.os.cloud_provider}
                 </span>
               ) : null}
               {node.scheduler ? (
                 <span
-                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
                     node.scheduler.health_multiplier < 0.85
-                      ? "border-warn/30 bg-warn/10 text-warn"
+                      ? "border-warn/30 bg-warn/12 text-warn"
                       : node.scheduler.tier === 1
-                        ? "border-success/25 bg-success/10 text-success"
+                        ? "border-status-live-border bg-status-live-soft text-status-live-text"
                         : node.scheduler.tier === 2
-                          ? "border-signal/25 bg-signal/10 text-signal"
-                          : "border-primary/25 bg-primary/10 text-primary"
+                          ? "border-cobalt-border bg-cobalt-soft text-cobalt-text"
+                          : "border-coral-border bg-coral-soft text-coral-text"
                   }`}
                   title={`Tier ${node.scheduler.tier} (${node.scheduler.tier_label}) • Weight ${node.scheduler.effective_weight} (HW ${node.scheduler.hardware_weight} × Health ${Math.round(node.scheduler.health_multiplier * 100)}%) • Target share in tier: ${node.scheduler.tier_share_pct}%`}
                 >
@@ -157,7 +157,7 @@ export const NodeCard = memo(function NodeCard({
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
                 {node.system_info.cpu?.model ? (
                   <span
-                    className="inline-flex items-center gap-1 rounded border border-border/50 bg-accent/70 px-2 py-0.5 font-semibold text-foreground"
+                    className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface-2/80 px-2 py-0.5 font-semibold text-foreground"
                     title={node.system_info.cpu.model}
                   >
                     <Cpu className="h-3 w-3 text-primary" aria-hidden="true" />
@@ -171,7 +171,7 @@ export const NodeCard = memo(function NodeCard({
                   </span>
                 ) : null}
                 {node.system_info.memory?.total_gb ? (
-                  <span className="inline-flex items-center gap-1 rounded border border-border/50 bg-accent/70 px-2 py-0.5 text-foreground">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface-2/80 px-2 py-0.5 text-foreground">
                     <span>RAM:</span>
                     <strong className="font-bold text-success">
                       {node.system_info.memory.total_gb}G
@@ -184,9 +184,9 @@ export const NodeCard = memo(function NodeCard({
                   </span>
                 ) : null}
                 {node.system_info.disk?.total_gb ? (
-                  <span className="inline-flex items-center gap-1 rounded border border-border/50 bg-accent/70 px-2 py-0.5 text-foreground">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface-2/80 px-2 py-0.5 text-foreground">
                     <span>Disk:</span>
-                    <strong className="font-bold text-signal">
+                    <strong className="font-bold text-cobalt-text">
                       {node.system_info.disk.total_gb}G
                     </strong>
                     <span className="text-[10px] text-muted-foreground">
@@ -196,7 +196,7 @@ export const NodeCard = memo(function NodeCard({
                 ) : null}
                 {node.system_info.os?.host_os ? (
                   <span
-                    className="hidden items-center gap-1 rounded border border-border/50 bg-accent/70 px-2 py-0.5 text-muted-foreground md:inline-flex"
+                    className="hidden items-center gap-1 rounded-md border border-border-subtle bg-surface-2/80 px-2 py-0.5 text-muted-foreground md:inline-flex"
                     title={node.system_info.os.distro}
                   >
                     <span className="max-w-[140px] truncate">{node.system_info.os.host_os}</span>
@@ -204,7 +204,7 @@ export const NodeCard = memo(function NodeCard({
                 ) : null}
                 {node.system_info.runtime?.uptime_human ? (
                   <span
-                    className="inline-flex items-center gap-1 rounded border border-primary/20 bg-primary/10 px-2 py-0.5 font-bold text-primary"
+                    className="inline-flex items-center gap-1 rounded-md border border-coral-border bg-coral-soft px-2 py-0.5 font-bold text-coral-text"
                     title={
                       node.system_info.runtime.uptime_scope === "worker"
                         ? "Edge Worker / Container uptime"
@@ -293,7 +293,7 @@ export const NodeCard = memo(function NodeCard({
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 border-t border-border-subtle pt-3 sm:grid-cols-3">
           <div>
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>CPU</span>
@@ -305,10 +305,10 @@ export const NodeCard = memo(function NodeCard({
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(cpuPct)}
-              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent"
+              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-2"
             >
               <div
-                className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
+                className={`h-full w-full origin-left rounded-full transition-[transform,background-color] duration-300 ease-smooth ${
                   cpuPct > 80 ? "bg-destructive" : cpuPct > 50 ? "bg-warn" : "bg-primary-fill"
                 }`}
                 style={{ transform: `scaleX(${Math.min(1, Math.max(0.02, cpuPct / 100))})` }}
@@ -332,10 +332,10 @@ export const NodeCard = memo(function NodeCard({
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(memPct)}
-              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent"
+              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-2"
             >
               <div
-                className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
+                className={`h-full w-full origin-left rounded-full transition-[transform,background-color] duration-300 ease-smooth ${
                   memPct > 80 ? "bg-destructive" : memPct > 50 ? "bg-warn" : "bg-success"
                 }`}
                 style={{ transform: `scaleX(${Math.min(1, Math.max(0.02, memPct / 100))})` }}
@@ -357,12 +357,12 @@ export const NodeCard = memo(function NodeCard({
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={diskPct ?? 0}
-              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent"
+              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-2"
             >
               {diskPct !== undefined ? (
                 <div
-                  className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
-                    diskPct > 85 ? "bg-destructive" : "bg-signal"
+                  className={`h-full w-full origin-left rounded-full transition-[transform,background-color] duration-300 ease-smooth ${
+                    diskPct > 85 ? "bg-destructive" : "bg-chart-2"
                   }`}
                   style={{ transform: `scaleX(${Math.min(1, Math.max(0.02, diskPct / 100))})` }}
                 />
@@ -372,7 +372,7 @@ export const NodeCard = memo(function NodeCard({
         </div>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3 text-xs text-muted-foreground">
         <div className="flex items-center gap-1.5">
           <Activity className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           <span>Active slots: </span>

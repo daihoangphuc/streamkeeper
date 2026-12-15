@@ -21,11 +21,6 @@ function isBrowser() {
   return typeof window !== "undefined" && typeof document !== "undefined";
 }
 
-function prefersDark(): boolean {
-  if (!isBrowser() || typeof window.matchMedia !== "function") return true;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches;
-}
-
 function read(): Theme {
   if (!isBrowser()) return "dark";
   try {
@@ -34,7 +29,7 @@ function read(): Theme {
   } catch {
     /* private mode */
   }
-  return prefersDark() ? "dark" : "light";
+  return "dark";
 }
 
 let current: Theme | null = null;
@@ -47,13 +42,15 @@ function syncMeta(theme: Theme) {
   if (colorSchemeMeta) colorSchemeMeta.setAttribute("content", theme);
   const themeColorMeta = document.querySelector('meta[name="theme-color"]');
   if (themeColorMeta) {
-    themeColorMeta.setAttribute("content", theme === "dark" ? "#06080d" : "#f4f6f8");
+    themeColorMeta.setAttribute("content", theme === "dark" ? "#02070a" : "#f4f7fc");
   }
 }
 
 function apply(theme: Theme, deferMeta = false) {
   if (!isBrowser()) return;
-  document.documentElement.classList.toggle("dark", theme === "dark");
+  const root = document.documentElement;
+  root.classList.toggle("dark", theme === "dark");
+  root.style.colorScheme = theme;
   if (!deferMeta) {
     syncMeta(theme);
   }

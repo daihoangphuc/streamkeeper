@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/re
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { KeyRound, Loader2 } from "lucide-react";
 import { markPendingPrivacyConsent } from "@/lib/privacy-consent";
+import { AuroraBackground } from "@/components/aurora-background";
 import { BrandLogo } from "@/components/brand-logo";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -138,20 +139,25 @@ function Login() {
   }
 
   return (
-    <div className="grid-lines min-app-frame relative flex w-full items-center justify-center overflow-y-auto bg-background px-4 py-10">
+    <div className="min-app-frame mobile-nav-safe-pad relative flex w-full items-center justify-center overflow-x-clip bg-background px-4 py-12 md:pb-12">
+      <AuroraBackground variant="hero" />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary-fill focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-fill-foreground focus:outline-none focus:ring-2 focus:ring-ring"
       >
         {tr("shell.skipToContent")}
       </a>
-      <div className="absolute end-4 top-4 flex items-center gap-2">
+      <div className="absolute end-4 top-4 z-20 flex items-center gap-2">
         <LangToggle />
         <ThemeToggle />
       </div>
 
-      <main id="main-content" tabIndex={-1} className="w-full max-w-md focus:outline-none">
-        <div className="mb-6 flex items-center justify-between">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="sk-page-enter relative z-10 w-full max-w-md focus:outline-none"
+      >
+        <div className="mb-6 flex items-center justify-center sm:justify-start">
           <Link
             to={defaultRedirect as "/"}
             aria-label="StreamKeeper"
@@ -161,12 +167,12 @@ function Login() {
           </Link>
         </div>
 
-        <div className="panel space-y-5 p-6 sm:p-8">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight">
+        <div className="panel-glass space-y-5 p-6 sm:p-8">
+          <div className="space-y-1.5">
+            <h1 className="font-display text-2xl font-bold tracking-[-0.025em] text-foreground">
               {isRegister ? tr("page.login.registerTitle") : tr("page.login.title")}
             </h1>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="text-sm leading-relaxed text-muted-foreground">
               {isRegister ? tr("page.login.registerSubtitle") : tr("page.login.subtitle")}
             </p>
           </div>
@@ -199,8 +205,8 @@ function Login() {
           ) : null}
 
           {showGoogleButton ? (
-            <div className="space-y-3">
-              <div className="flex items-start gap-2.5 rounded-lg border border-border bg-surface-2/50 p-3">
+            <div className="space-y-3.5">
+              <div className="flex items-start gap-2.5 rounded-xl border border-border-subtle bg-surface-2/65 p-3.5">
                 <Checkbox
                   id={consentCheckboxId}
                   checked={privacyConsent}
@@ -293,7 +299,7 @@ function Login() {
                     if (error) setError("");
                   }}
                   placeholder={tr("page.login.placeholder")}
-                  className="w-full rounded-md border border-input bg-input-bg px-3 py-2.5 font-mono text-sm shadow-(--shadow-input) transition-colors hover:border-foreground/25 placeholder:text-muted-foreground focus-visible:border-ring/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="w-full rounded-[10px] border border-input bg-input-bg px-3.5 py-2.5 font-mono text-sm text-foreground shadow-(--shadow-input) transition-colors hover:border-border-hover placeholder:text-text-muted focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
                 />
                 {error ? (
                   <p id="api-key-error" role="alert" className="text-xs text-destructive">

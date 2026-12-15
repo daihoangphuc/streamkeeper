@@ -109,16 +109,16 @@ function Section({
 }) {
   return (
     <section className="panel">
-      <div className="flex items-center gap-3 border-b border-border px-5 py-3">
+      <div className="flex items-center gap-3 border-b border-border-subtle px-5 py-3.5">
         <span
           aria-hidden="true"
-          className="grid h-7 w-7 place-items-center rounded-md bg-surface-2 text-primary"
+          className="grid h-8 w-8 place-items-center rounded-xl border border-coral-border bg-coral-soft text-coral-text"
         >
           {icon}
         </span>
         <div>
           <div className="data-label">{eyebrow}</div>
-          <h2 className="text-sm font-semibold">{title}</h2>
+          <h2 className="font-display text-sm font-semibold">{title}</h2>
         </div>
       </div>
       <div className="p-5">{children}</div>
@@ -145,7 +145,7 @@ function AdminAccountPanel() {
       </p>
 
       <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
-        <div className="rounded-md border border-border bg-surface-2/40 p-3">
+        <div className="panel-raised p-3.5">
           <div className="data-label flex items-center gap-1.5">
             <User className="h-3 w-3 text-primary" aria-hidden="true" />
             Admin Email
@@ -155,7 +155,7 @@ function AdminAccountPanel() {
           </div>
         </div>
 
-        <div className="rounded-md border border-border bg-surface-2/40 p-3">
+        <div className="panel-raised p-3.5">
           <div className="data-label flex items-center gap-1.5">
             <ShieldCheck className="h-3 w-3 text-primary" aria-hidden="true" />
             Role
@@ -167,19 +167,19 @@ function AdminAccountPanel() {
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-md border border-border bg-surface-2/40 p-3">
+        <div className="panel-raised p-3.5">
           <div className="data-label">Plan Tier</div>
           <div className="mt-1 font-mono text-sm font-semibold uppercase text-foreground">
             {isLoading ? loadingText : planTier}
           </div>
         </div>
-        <div className="rounded-md border border-border bg-surface-2/40 p-3">
+        <div className="panel-raised p-3.5">
           <div className="data-label">Targets Quota</div>
           <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
             {isLoading ? loadingText : `${targetsUsed} / ${isUnlimited ? "∞" : maxTargets}`}
           </div>
         </div>
-        <div className="rounded-md border border-border bg-surface-2/40 p-3">
+        <div className="panel-raised p-3.5">
           <div className="data-label">MP4 Export</div>
           <div className="mt-1 font-mono text-sm font-semibold text-foreground">
             {isLoading ? loadingText : canExportMp4 ? "Unlocked" : "Locked (Pro+)"}
@@ -187,7 +187,7 @@ function AdminAccountPanel() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-surface-2/20 p-3 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cobalt-border bg-cobalt-soft/50 p-3 text-xs text-muted-foreground">
         <span>Token Storage:</span>
         <span className="font-mono font-medium text-foreground">
           {bff.enabled
@@ -319,7 +319,7 @@ function BackendDiagnosticsPanel() {
   return (
     <div className="space-y-4">
       {/* Base URL (env-driven, read-only) */}
-      <div className="rounded-md border border-border bg-surface-2/40 px-3 py-2">
+      <div className="panel-raised px-3.5 py-2.5">
         <div className="data-label">base url</div>
         <div className="mt-0.5 flex items-center gap-2">
           <span
@@ -357,9 +357,9 @@ function BackendDiagnosticsPanel() {
       {test.phase === "ok" && (
         <div
           role="status"
-          className="space-y-2 rounded-md border border-success/30 bg-success/5 p-3"
+          className="space-y-2 rounded-xl border border-status-live-border bg-status-live-soft p-3.5"
         >
-          <div className="flex items-center gap-2 text-xs font-semibold text-success">
+          <div className="flex items-center gap-2 text-xs font-semibold text-status-live-text">
             <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             Backend is online and healthy
           </div>
@@ -528,8 +528,8 @@ function S3ByosArchivePanel() {
       </p>
 
       {stored?.configured ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-success/30 bg-success/5 px-3 py-2 text-xs">
-          <div className="flex items-center gap-2 font-medium text-success">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-status-live-border bg-status-live-soft px-3.5 py-2.5 text-xs">
+          <div className="flex items-center gap-2 font-medium text-status-live-text">
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
               Archiving to <span className="font-mono">{stored.bucket}</span>

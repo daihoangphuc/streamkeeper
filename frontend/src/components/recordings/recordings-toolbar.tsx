@@ -75,7 +75,7 @@ export function RecordingsToolbar({
               ? tr("page.recordings.filterPlaceholder")
               : tr("recordings.searchUserPlaceholder")
           }
-          className="bg-surface ps-9 font-mono"
+          className="bg-input-bg ps-9 font-mono"
         />
       </div>
 
@@ -91,7 +91,7 @@ export function RecordingsToolbar({
             <SelectTrigger
               id="rec-filter-target"
               aria-label={isAdmin ? "Target" : tr("recordings.channelLabel")}
-              className="bg-surface"
+              className="bg-input-bg"
             >
               <SelectValue
                 placeholder={
@@ -128,7 +128,7 @@ export function RecordingsToolbar({
             value={from}
             max={to || undefined}
             onChange={(e) => onFromChange(e.target.value)}
-            className="bg-surface font-mono"
+            className="bg-input-bg font-mono"
           />
         </div>
 
@@ -142,7 +142,7 @@ export function RecordingsToolbar({
             value={to}
             min={from || undefined}
             onChange={(e) => onToChange(e.target.value)}
-            className="bg-surface font-mono"
+            className="bg-input-bg font-mono"
           />
         </div>
       </div>
@@ -159,7 +159,7 @@ export function RecordingsToolbar({
             <SelectTrigger
               id="rec-filter-limit"
               aria-label={tr("recordings.perPage")}
-              className="bg-surface"
+              className="bg-input-bg"
             >
               <SelectValue />
             </SelectTrigger>

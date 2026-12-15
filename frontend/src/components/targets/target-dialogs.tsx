@@ -103,11 +103,11 @@ export function AddTargetDialog({
             <DialogTitle>{isAdmin ? "Add target" : tr("targetDialog.addChannelTitle")}</DialogTitle>
             <DialogDescription>{tr("targetDialog.addDesc")}</DialogDescription>
           </DialogHeader>
-          <div className="flex items-center justify-between gap-2 rounded-md border border-primary/20 bg-primary/5 p-2.5 text-[11px] text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-coral-border bg-coral-soft p-3 text-xs text-muted-foreground">
             <span>{tr("targetDialog.unsureHandle")}</span>
             <Link
               to="/discovery"
-              className="flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
+              className="flex shrink-0 items-center gap-1 font-semibold text-coral-text hover:underline"
               onClick={() => setOpen(false)}
             >
               <span>{tr("targetDialog.openDiscovery")}</span>
@@ -409,7 +409,7 @@ export function BulkAddTargetDialog({
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 placeholder={tr("targets.bulkPlaceholder")}
-                className="w-full rounded-md border border-input bg-input-bg px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full rounded-[10px] border border-input bg-input-bg px-3.5 py-2.5 font-mono text-xs text-foreground shadow-(--shadow-input) placeholder:text-text-muted hover:border-border-hover focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
               />
               <p className="text-[11px] tabular-nums text-muted-foreground">
                 {isAdmin

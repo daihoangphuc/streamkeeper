@@ -2,11 +2,16 @@ import * as React from "react";
 
 import { cn } from "@/lib/utils";
 
-function Card({ className, ...props }: React.ComponentProps<"div">) {
+export interface CardProps extends React.ComponentProps<"div"> {
+  variant?: "default" | "glass" | "featured";
+}
+
+function Card({ className, variant = "default", ...props }: CardProps) {
   return (
     <div
       className={cn(
-        "rounded-lg border bg-card text-card-foreground shadow-(--shadow-panel)",
+        "text-card-foreground",
+        variant === "featured" ? "card-featured" : variant === "glass" ? "panel-glass" : "panel",
         className,
       )}
       {...props}
@@ -19,7 +24,12 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
-  return <div className={cn("font-semibold leading-none tracking-tight", className)} {...props} />;
+  return (
+    <div
+      className={cn("font-display font-bold leading-none tracking-[-0.02em]", className)}
+      {...props}
+    />
+  );
 }
 
 function CardDescription({ className, ...props }: React.ComponentProps<"div">) {

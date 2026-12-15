@@ -109,7 +109,7 @@ function WebhooksPage() {
               {tr("page.webhooks.empty")}
             </div>
           ) : (
-            <div className="divide-y divide-border">
+            <div className="divide-y divide-border-subtle">
               {webhooks.map((w) => (
                 <WebhookRow
                   key={w.id}
@@ -183,7 +183,7 @@ function WebhookRow({
   }
 
   return (
-    <div className="flex items-start gap-4 px-5 py-4">
+    <div className="flex items-start gap-4 px-5 py-4 transition-colors hover:bg-surface-2/45">
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
@@ -196,30 +196,40 @@ function WebhookRow({
       />
       <span
         aria-hidden="true"
-        className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-md bg-surface-2 text-primary"
+        className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-coral-border bg-coral-soft text-coral-text"
       >
         <WebhookIcon className="h-4 w-4" />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="break-all font-mono text-xs">{webhook.url}</div>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
+        <div className="break-all font-mono text-xs font-medium text-foreground">{webhook.url}</div>
+        <div className="mt-2 flex flex-wrap gap-1.5">
           {webhook.event_types.map((event) => (
             <span
               key={event}
-              className="rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+              className="rounded-md border border-cobalt-border bg-cobalt-soft px-2 py-0.5 font-mono text-[10px] font-medium text-cobalt-text"
             >
               {event}
             </span>
           ))}
         </div>
-        <div className="mt-1.5 font-mono text-[11px] text-muted-foreground">
-          {webhook.target_id
-            ? tr("page.webhooks.scope.target").replace(
-                "{username}",
-                String(targetUsername ?? webhook.target_id),
-              )
-            : tr("page.webhooks.scope.all")}{" "}
-          · {webhook.is_enabled ? tr("page.webhooks.enabled") : tr("page.webhooks.disabled")}
+        <div className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
+          <span>
+            {webhook.target_id
+              ? tr("page.webhooks.scope.target").replace(
+                  "{username}",
+                  String(targetUsername ?? webhook.target_id),
+                )
+              : tr("page.webhooks.scope.all")}
+          </span>
+          <span
+            className={`inline-flex rounded-full border px-2 py-px text-[10px] font-semibold ${
+              webhook.is_enabled
+                ? "border-status-live-border bg-status-live-soft text-status-live-text"
+                : "border-border-subtle bg-surface-2 text-muted-foreground"
+            }`}
+          >
+            {webhook.is_enabled ? tr("page.webhooks.enabled") : tr("page.webhooks.disabled")}
+          </span>
         </div>
         {error ? (
           <div role="alert" className="mt-1.5 text-[11px] text-destructive">
@@ -352,10 +362,10 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
                   type="button"
                   aria-pressed={events.includes(event)}
                   onClick={() => toggleEvent(event)}
-                  className={`touch-44 rounded border px-2.5 py-1.5 font-mono text-[11px] transition-colors ${
+                  className={`touch-44 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition-colors ${
                     events.includes(event)
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border text-muted-foreground hover:text-foreground"
+                      ? "border-coral-border bg-coral-soft font-semibold text-coral-text"
+                      : "border-border-subtle bg-surface-2/60 text-muted-foreground hover:border-border-hover hover:text-foreground"
                   }`}
                 >
                   {event}

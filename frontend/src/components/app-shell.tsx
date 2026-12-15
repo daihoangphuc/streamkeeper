@@ -90,19 +90,25 @@ function SidebarNavList({
             aria-current={active ? "page" : undefined}
             onClick={onNavigate}
             className={cn(
-              "relative flex items-center gap-3 rounded-md text-sm transition-colors",
+              "relative flex items-center gap-3 rounded-xl text-sm transition-colors",
               mobile
                 ? "min-h-11 px-3 py-2.5"
                 : collapsed
-                  ? "justify-center px-0 py-2"
-                  : "px-3 py-2",
+                  ? "justify-center px-0 py-2.5"
+                  : "px-3 py-2.5",
               active
-                ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground before:absolute before:top-1/2 before:left-0 before:h-5 before:w-0.5 before:-translate-y-1/2 before:bg-primary-fill"
-                : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+                ? "bg-sidebar-accent font-semibold text-sidebar-accent-foreground ring-1 ring-cobalt-border before:absolute before:top-1/2 before:left-0 before:h-5 before:w-0.5 before:-translate-y-1/2 before:rounded-full before:bg-primary-fill"
+                : "text-sidebar-foreground/80 hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground",
             )}
           >
             <Icon className={cn("h-4 w-4 shrink-0", active && "text-primary")} aria-hidden="true" />
             {!collapsed ? <span className="flex-1 truncate">{label}</span> : null}
+            {active && !collapsed ? (
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary-fill"
+                aria-hidden="true"
+              />
+            ) : null}
           </Link>
         );
       })}
@@ -282,7 +288,7 @@ export function Topbar({
   return (
     // Mobile: 2 hàng — (Menu + Title + Lang/Theme) rồi (Actions).
     // Desktop (lg): vẫn 1 hàng như sidebar. `shrink-0` là BẮT BUỘC để không bị ép.
-    <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-header-bg-solid px-4 py-2.5 shadow-(--shadow-header) sm:gap-x-4 sm:px-8 md:bg-header-bg md:backdrop-blur lg:h-20 lg:flex-nowrap lg:py-0">
+    <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border-subtle bg-header-bg px-4 py-2.5 shadow-(--shadow-header) backdrop-blur-xl sm:gap-x-4 sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
       <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
         <MobileNavTrigger />
         <div className="min-w-0 flex-1">

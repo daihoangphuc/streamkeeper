@@ -31,14 +31,14 @@ export function SystemConfigPanel() {
 
   return (
     <section className="panel">
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
+      <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-3.5 sm:px-5">
         <div className="flex items-center gap-3">
-          <span className="grid h-7 w-7 place-items-center rounded-md bg-surface-2 text-primary">
+          <span className="grid h-8 w-8 place-items-center rounded-xl border border-cobalt-border bg-cobalt-soft text-cobalt-text">
             <Database className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
             <div className="data-label">Allowlist · secrets masked</div>
-            <h2 className="text-sm font-semibold">Backend Configuration</h2>
+            <h2 className="font-display text-sm font-semibold">Backend Configuration</h2>
           </div>
         </div>
         <Button
@@ -104,7 +104,7 @@ export function SystemConfigPanel() {
                 {group.items.map((item) => (
                   <div
                     key={item.key}
-                    className="flex items-center justify-between gap-4 border-b border-border/60 py-2"
+                    className="flex items-center justify-between gap-4 border-b border-border-subtle py-2.5"
                   >
                     <span
                       className="min-w-0 truncate text-xs text-muted-foreground"

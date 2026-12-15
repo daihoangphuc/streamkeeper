@@ -3,23 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f4f6f8" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#02070a" />
     <script>
       // Theme, language, layout hint & early BFF session bootstrap before React mounts.
       (function () {
         var root = document.documentElement;
         try {
           var storedTheme = localStorage.getItem("streamkeeper.theme");
-          var dark =
-            storedTheme === "dark" ||
-            (storedTheme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var dark = storedTheme !== "light";
           root.classList.toggle("dark", dark);
           if (document.body) document.body.classList.toggle("dark", dark);
           var themeMeta = document.querySelector('meta[name="theme-color"]');
-          if (themeMeta) themeMeta.setAttribute("content", dark ? "#06080d" : "#f7f8fa");
+          if (themeMeta) themeMeta.setAttribute("content", dark ? "#02070a" : "#f4f7fc");
         } catch (e) {
-          /* localStorage blocked -> keep default light */
+          root.classList.add("dark");
         }
         try {
           var mapLang = function (raw) {
@@ -129,32 +127,87 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.ico" type="image/x-icon" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link
       rel="preload"
-      href="/fonts/ibm-plex-sans-400-latin.woff2"
+      href="/fonts/space-grotesk-latin.woff2"
       as="font"
       type="font/woff2"
       crossorigin
     />
     <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #f4f7fc;
+        color: #02070a;
+      }
+      html.dark,
+      html.dark body {
+        background: #02070a;
+        color: #f8fafc;
+      }
       #boot-shell {
+        position: relative;
         min-height: 100vh;
         min-height: 100dvh;
-        display: flex;
-        background: #f4f6f8;
-        color: #12181e;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        background:
+          radial-gradient(600px circle at 92% 4%, rgba(252, 115, 77, 0.1), transparent 65%),
+          radial-gradient(640px circle at 6% 96%, rgba(9, 49, 141, 0.1), transparent 68%), #f4f7fc;
       }
       html.dark #boot-shell {
-        background: #06080d;
-        color: #eef1f6;
+        background:
+          radial-gradient(620px circle at 92% 4%, rgba(252, 115, 77, 0.22), transparent 65%),
+          radial-gradient(680px circle at 6% 96%, rgba(9, 49, 141, 0.4), transparent 68%), #02070a;
       }
+      /* Delay visual indicators 280ms so fast loads mount seamlessly with zero skeleton flash. */
       #boot-bar {
         position: fixed;
         inset: 0 0 auto 0;
         height: 2px;
-        background: linear-gradient(90deg, transparent, #e59a32, transparent);
+        opacity: 0;
+        background: linear-gradient(90deg, transparent, #fc734d, transparent);
         background-size: 50% 100%;
-        animation: boot-sweep 1s linear infinite;
+        animation:
+          boot-reveal 220ms ease-out 280ms forwards,
+          boot-sweep 1s linear 280ms infinite;
+      }
+      #boot-mark {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        opacity: 0;
+        animation: boot-reveal 260ms ease-out 300ms forwards;
+      }
+      #boot-orb {
+        width: 36px;
+        height: 36px;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #0b1528 0%, #09318d 100%);
+        border: 1px solid rgba(252, 115, 77, 0.45);
+        box-shadow: 0 8px 24px -6px rgba(252, 115, 77, 0.45);
+        display: grid;
+        place-items: center;
+      }
+      #boot-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 9999px;
+        background: #fc734d;
+        animation: boot-pulse 1.2s ease-in-out infinite;
+      }
+      @keyframes boot-reveal {
+        from {
+          opacity: 0;
+        }
+        to {
+          opacity: 1;
+        }
       }
       @keyframes boot-sweep {
         from {
@@ -164,45 +217,24 @@
           transform: translateX(200%);
         }
       }
+      @keyframes boot-pulse {
+        0%,
+        100% {
+          transform: scale(0.92);
+          opacity: 0.75;
+        }
+        50% {
+          transform: scale(1.15);
+          opacity: 1;
+        }
+      }
       @media (prefers-reduced-motion: reduce) {
         #boot-bar {
-          animation: none;
+          animation: boot-reveal 180ms ease-out 280ms forwards;
           width: 100%;
-          opacity: 0.5;
         }
-      }
-      .boot-block {
-        border-radius: 6px;
-        background: rgba(128, 138, 156, 0.16);
-      }
-      #boot-aside {
-        display: none;
-        flex-shrink: 0;
-        border-right: 1px solid rgba(128, 138, 156, 0.18);
-        padding: 20px 14px;
-        flex-direction: column;
-        gap: 10px;
-      }
-      #boot-topbar {
-        height: 64px;
-        border-bottom: 1px solid rgba(128, 138, 156, 0.18);
-        padding: 0 24px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-      }
-      @media (min-width: 1024px) {
-        html[data-boot-layout="admin"] #boot-aside {
-          display: flex;
-          width: 240px;
-        }
-        html[data-boot-layout="admin-collapsed"] #boot-aside {
-          display: flex;
-          width: 64px;
-          padding: 20px 10px;
-        }
-        #boot-topbar {
-          height: 80px;
+        #boot-dot {
+          animation: none;
         }
       }
     </style>
@@ -211,35 +243,9 @@
     <div id="root">
       <div id="boot-shell" role="status" aria-busy="true" aria-label="Loading StreamKeeper">
         <div id="boot-bar"></div>
-        <div id="boot-aside">
-          <div class="boot-block" style="height: 32px; width: 100%; margin-bottom: 18px"></div>
-          <div class="boot-block" style="height: 34px; width: 100%"></div>
-          <div class="boot-block" style="height: 34px; width: 100%"></div>
-          <div class="boot-block" style="height: 34px; width: 100%"></div>
-          <div class="boot-block" style="height: 34px; width: 100%"></div>
-        </div>
-        <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
-          <div id="boot-topbar">
-            <div class="boot-block" style="height: 22px; width: 160px"></div>
-            <div style="display: flex; gap: 8px">
-              <div class="boot-block" style="height: 34px; width: 34px"></div>
-              <div class="boot-block" style="height: 34px; width: 34px"></div>
-            </div>
-          </div>
-          <div style="padding: 24px; display: flex; flex-direction: column; gap: 16px">
-            <div
-              style="
-                display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-                gap: 14px;
-              "
-            >
-              <div class="boot-block" style="height: 96px"></div>
-              <div class="boot-block" style="height: 96px"></div>
-              <div class="boot-block" style="height: 96px"></div>
-              <div class="boot-block" style="height: 96px"></div>
-            </div>
-            <div class="boot-block" style="height: 260px; width: 100%"></div>
+        <div id="boot-mark" aria-hidden="true">
+          <div id="boot-orb">
+            <div id="boot-dot"></div>
           </div>
         </div>
       </div>

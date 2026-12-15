@@ -53,7 +53,7 @@ export function TargetRecordingsList({
 
   return (
     <section className="panel flex flex-col overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           {target ? (
             <TargetAvatar
@@ -105,7 +105,7 @@ export function TargetRecordingsList({
           {tr("recordings.zeroRecordings")}
         </div>
       ) : (
-        <div className="max-h-[460px] divide-y divide-border/50 overflow-y-auto lg:max-h-[calc(100vh-15rem)]">
+        <div className="max-h-[460px] divide-y divide-border-subtle overflow-y-auto lg:max-h-[calc(100vh-15rem)]">
           {recordings.map((item) => {
             const isCurrent = item.id === currentRecordingId;
             const deleting = isDeleting(item);
@@ -135,18 +135,20 @@ export function TargetRecordingsList({
                 }}
                 className={cn(
                   "group/rec flex items-start gap-2.5 px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
-                  isCurrent ? "border-s-2 border-s-primary bg-primary/10" : "hover:bg-surface-2/60",
+                  isCurrent
+                    ? "border-s-2 border-s-primary-fill bg-coral-soft/65"
+                    : "hover:bg-surface-2/60",
                   deleting && "opacity-70",
                 )}
               >
-                <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded-md bg-black sm:w-32">
+                <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded-lg bg-brand-obsidian sm:w-32">
                   <RecordingThumb
                     recordingId={item.id}
                     thumbnailKey={item.thumbnail_key}
                     thumbnailUrl={item.thumbnail_url}
                   />
                   {isCurrent ? (
-                    <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/45">
+                    <span className="pointer-events-none absolute inset-0 grid place-items-center bg-brand-obsidian/50">
                       <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow">
                         <Play className="h-3 w-3 translate-x-0.5 fill-current" aria-hidden="true" />
                       </span>
@@ -154,7 +156,7 @@ export function TargetRecordingsList({
                   ) : null}
                   <span
                     dir="ltr"
-                    className="absolute bottom-1 end-1 rounded bg-background/85 px-1 py-0.5 font-mono text-[10px] leading-none tabular-nums"
+                    className="absolute bottom-1 end-1 rounded bg-brand-obsidian/85 px-1 py-0.5 font-mono text-[10px] leading-none tabular-nums text-white"
                   >
                     {fmtDuration(item.duration_seconds)}
                   </span>
@@ -205,7 +207,7 @@ export function TargetRecordingsList({
           to="/targets/$id"
           params={{ id: targetId }}
           search={inspectSearch as never}
-          className="flex items-center justify-center gap-1 border-t border-border/70 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-2/50 hover:text-primary"
+          className="flex items-center justify-center gap-1 border-t border-border-subtle px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-2/50 hover:text-primary"
         >
           <span>{tr("recording.viewAllVideos")}</span>
           <ChevronRight className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />

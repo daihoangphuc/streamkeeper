@@ -51,16 +51,18 @@ export function ByTarget({
       {rows.map(({ username, bytes, count }) => {
         const ratio = Math.max(0, Math.min(1, bytes / max));
         return (
-          <div key={username} className="space-y-1">
+          <div key={username} className="space-y-1.5">
             <div className="flex items-baseline justify-between gap-2 font-mono text-[11px]">
-              <span className="min-w-0 flex-1 truncate">@{username}</span>
+              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                @{username}
+              </span>
               <span className="shrink-0 tabular-nums text-muted-foreground">
                 {fmtBytes(bytes)} · {count}
               </span>
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
               <div
-                className="h-full origin-left bg-gradient-to-r from-primary-fill/55 to-primary-fill transition-transform duration-300"
+                className="h-full origin-left rounded-full bg-gradient-to-r from-cobalt via-primary-fill/80 to-primary-fill transition-transform duration-300"
                 style={{ transform: `scaleX(${ratio})` }}
               />
             </div>

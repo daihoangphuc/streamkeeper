@@ -257,8 +257,8 @@ export function CreateUserDialog({
             </div>
           ) : null}
 
-          <div className="flex items-start gap-2.5 rounded-md border border-signal/20 bg-signal/5 p-3 text-xs text-muted-foreground">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-signal" aria-hidden="true" />
+          <div className="flex items-start gap-2.5 rounded-xl border border-cobalt-border bg-cobalt-soft/60 p-3 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-cobalt-text" aria-hidden="true" />
             <span>
               The created account will be in &apos;Pending login&apos; status until the user logs in
               for the first time via /login.
@@ -508,7 +508,7 @@ export function EditUserDialog({
           </div>
 
           {!roleLocked ? (
-            <div className="space-y-2 rounded-md border border-destructive/25 bg-destructive/5 p-3">
+            <div className="space-y-2 rounded-xl border border-destructive/25 bg-destructive/8 p-3.5">
               <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-destructive">
                 <Checkbox
                   checked={isSuspended}
@@ -636,8 +636,8 @@ export function MergeUserDialog({
             </Select>
           </div>
 
-          <div className="flex items-start gap-2.5 rounded-md border border-signal/25 bg-signal/5 p-3 text-xs text-muted-foreground">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-signal" aria-hidden="true" />
+          <div className="flex items-start gap-2.5 rounded-xl border border-cobalt-border bg-cobalt-soft/60 p-3 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-cobalt-text" aria-hidden="true" />
             <span>
               All watched targets, video recordings, webhooks, billing history, and cloud storage
               channel config (if destination has none) will be transferred intact to the destination
@@ -645,7 +645,7 @@ export function MergeUserDialog({
             </span>
           </div>
 
-          <div className="flex items-start gap-2.5 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+          <div className="flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
               {`Account ${sourceUser.email} will be permanently deleted and its API Key (if any) will be immediately revoked.`}

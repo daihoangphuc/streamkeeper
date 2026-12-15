@@ -426,7 +426,7 @@ function UsersPage() {
           description={
             <div className="space-y-2">
               <p>{`Are you sure you want to delete the user account ${deletingUser.email}?`}</p>
-              <div className="flex items-start gap-2 rounded bg-destructive/10 p-2.5 text-xs text-destructive">
+              <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div className="space-y-1.5">
                   {deletingUser.targets_count > 0 || deletingUser.recordings_count > 0 ? (

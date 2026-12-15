@@ -17,6 +17,7 @@ import { AdSlot } from "@/components/ads/ad-slot";
 import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LoadError } from "@/components/load-error";
+import { MobileCurvedSheet } from "@/components/mobile-curved-sheet";
 import { TargetAvatar } from "@/components/target-avatar";
 import { AddTargetDialog, BulkAddTargetDialog } from "@/components/targets/target-dialogs";
 import { UploadProgressBar } from "@/components/upload-progress";
@@ -273,7 +274,7 @@ function TargetsPage() {
                   }}
                   placeholder={tr("page.targets.filterPlaceholder")}
                   aria-label={tr("page.targets.filterPlaceholder")}
-                  className="bg-surface ps-9 font-mono"
+                  className="bg-input-bg ps-9 font-mono"
                 />
               </div>
               <div className="flex w-full items-center gap-2 sm:w-auto">
@@ -286,7 +287,7 @@ function TargetsPage() {
                 >
                   <SelectTrigger
                     aria-label={tr("page.targets.statusFilter")}
-                    className="h-10 w-full bg-surface sm:h-9 sm:min-w-[150px]"
+                    className="h-10 w-full bg-input-bg sm:h-9.5 sm:min-w-[155px]"
                   >
                     <SelectValue placeholder={tr("page.targets.statusFilter")} />
                   </SelectTrigger>
@@ -328,12 +329,12 @@ function TargetsPage() {
             </div>
           ) : null}
           <div
-            className={`inline-flex w-full shrink-0 items-center justify-between gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1.5 text-xs sm:ms-auto sm:w-auto sm:justify-start ${
+            className={`inline-flex w-full shrink-0 items-center justify-between gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs sm:ms-auto sm:w-auto sm:justify-start ${
               isAdmin ? "font-mono " : ""
             }${
               atQuotaLimit
-                ? "border-warn/40 bg-warn/10 text-warn"
-                : "border-border bg-surface-2/60 text-muted-foreground"
+                ? "border-warn/40 bg-warn/12 text-warn"
+                : "border-cobalt-border bg-cobalt-soft text-cobalt-text"
             }`}
           >
             <span
@@ -353,55 +354,57 @@ function TargetsPage() {
           </div>
         </div>
 
-        <section className="panel min-h-[168px] overflow-hidden">
-          {/* Hàng tiêu đề cột chỉ hiện ở desktop; dưới lg nhãn nằm trong từng card. */}
-          {isAdmin ? (
-            <div
-              className={`${gridClass} hidden border-b border-border px-5 py-2.5 data-label lg:grid`}
-            >
-              <span>target</span>
-              <span>status</span>
-              <span>quality</span>
-              <span>interval</span>
-              <span>last checked</span>
-              <span className="text-right">actions</span>
-            </div>
-          ) : (
-            <div
-              className={`${gridClass} hidden border-b border-border px-5 py-2.5 data-label lg:grid`}
-            >
-              <span>{tr("targets.colChannel")}</span>
-              <span>{tr("targets.colStatus")}</span>
-              <span>{tr("targets.colLastLive")}</span>
-              <span className="text-end">{tr("targets.colActions")}</span>
-            </div>
-          )}
+        <MobileCurvedSheet className="space-y-4">
+          <section className="panel min-h-[168px] overflow-hidden">
+            {/* Hàng tiêu đề cột chỉ hiện ở desktop; dưới lg nhãn nằm trong từng card. */}
+            {isAdmin ? (
+              <div
+                className={`${gridClass} hidden border-b border-border-subtle bg-surface-2/75 px-5 py-3 data-label lg:grid`}
+              >
+                <span>target</span>
+                <span>status</span>
+                <span>quality</span>
+                <span>interval</span>
+                <span>last checked</span>
+                <span className="text-right">actions</span>
+              </div>
+            ) : (
+              <div
+                className={`${gridClass} hidden border-b border-border-subtle bg-surface-2/75 px-5 py-3 data-label lg:grid`}
+              >
+                <span>{tr("targets.colChannel")}</span>
+                <span>{tr("targets.colStatus")}</span>
+                <span>{tr("targets.colLastLive")}</span>
+                <span className="text-end">{tr("targets.colActions")}</span>
+              </div>
+            )}
 
-          {targetsState.initialLoading ? (
-            <TargetRowsSkeleton isAdmin={isAdmin} gridClass={gridClass} />
-          ) : targetsState.error ? (
-            <LoadError error={targetsState.error} onRetry={targetsState.refetch} />
-          ) : filtered.length === 0 ? (
-            <div className="p-14 text-center text-sm text-muted-foreground">
-              {targets.length === 0
-                ? tr("page.targets.empty")
-                : tr("page.targets.emptyFiltered").replace("{q}", query)}
-            </div>
-          ) : (
-            <div className="sk-fade-in divide-y divide-border">
-              {paged.map((t, idx) => (
-                <TargetRow
-                  key={t.id}
-                  target={t}
-                  isAdmin={isAdmin}
-                  gridClass={gridClass}
-                  deferRender={idx >= 8}
-                  onChanged={refreshTargetsAndQuota}
-                />
-              ))}
-            </div>
-          )}
-        </section>
+            {targetsState.initialLoading ? (
+              <TargetRowsSkeleton isAdmin={isAdmin} gridClass={gridClass} />
+            ) : targetsState.error ? (
+              <LoadError error={targetsState.error} onRetry={targetsState.refetch} />
+            ) : filtered.length === 0 ? (
+              <div className="p-14 text-center text-sm text-muted-foreground">
+                {targets.length === 0
+                  ? tr("page.targets.empty")
+                  : tr("page.targets.emptyFiltered").replace("{q}", query)}
+              </div>
+            ) : (
+              <div className="sk-fade-in divide-y divide-border-subtle">
+                {paged.map((t, idx) => (
+                  <TargetRow
+                    key={t.id}
+                    target={t}
+                    isAdmin={isAdmin}
+                    gridClass={gridClass}
+                    deferRender={idx >= 8}
+                    onChanged={refreshTargetsAndQuota}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        </MobileCurvedSheet>
 
         {/* Phan trang client-side: dong bo cach hien thi voi trang /recordings. */}
         {!targetsState.initialLoading &&

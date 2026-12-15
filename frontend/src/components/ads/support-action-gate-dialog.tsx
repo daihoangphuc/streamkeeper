@@ -69,7 +69,7 @@ export function SupportActionGateDialog({
 
         <AdSlot placement="action_gate" eager />
 
-        <DialogFooter className="mt-3 gap-2 border-t border-border/70 pt-5">
+        <DialogFooter className="mt-3 gap-2 border-t border-border-subtle pt-5">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             {tr("common.cancel")}
           </Button>

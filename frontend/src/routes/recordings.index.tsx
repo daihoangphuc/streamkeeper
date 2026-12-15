@@ -8,6 +8,7 @@ import { Topbar } from "@/components/app-shell";
 import { AdSlot } from "@/components/ads/ad-slot";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LoadError } from "@/components/load-error";
+import { MobileCurvedSheet } from "@/components/mobile-curved-sheet";
 import { type JoinedRecording, RecordingCard } from "@/components/recordings/recording-card";
 import {
   RecordingsBulkBar,
@@ -411,7 +412,7 @@ function RecordingsPage() {
               />
               {tr("page.recordings.refresh")}
             </Button>
-            <div className="flex overflow-hidden rounded-md border border-border">
+            <div className="flex overflow-hidden rounded-[10px] border border-border-subtle bg-surface-2/75 p-0.5">
               <button
                 type="button"
                 aria-pressed={view === "grid"}
@@ -421,9 +422,9 @@ function RecordingsPage() {
                 }}
                 aria-label={tr("recordings.gridViewAria")}
                 className={cn(
-                  "touch-44 grid h-9 w-9 place-items-center transition-colors lg:h-8 lg:w-8",
+                  "touch-44 grid h-8 w-8 place-items-center rounded-lg transition-colors lg:h-7 lg:w-7",
                   view === "grid"
-                    ? "bg-accent text-foreground"
+                    ? "bg-cobalt-soft text-foreground ring-1 ring-cobalt-border"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -438,9 +439,9 @@ function RecordingsPage() {
                 }}
                 aria-label={tr("recordings.listViewAria")}
                 className={cn(
-                  "touch-44 grid h-9 w-9 place-items-center transition-colors lg:h-8 lg:w-8",
+                  "touch-44 grid h-8 w-8 place-items-center rounded-lg transition-colors lg:h-7 lg:w-7",
                   view === "list"
-                    ? "bg-accent text-foreground"
+                    ? "bg-cobalt-soft text-foreground ring-1 ring-cobalt-border"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -490,78 +491,80 @@ function RecordingsPage() {
           <AdSlot placement="recordings_top" hidden={isAdmin} eager />
         ) : null}
 
-        {state.initialLoading ? (
-          view === "list" ? (
-            <section className="panel divide-y divide-border overflow-hidden">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="flex items-center gap-4 px-5 py-3.5">
-                  <div className="sk-shimmer h-4 w-4 shrink-0 rounded" />
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="sk-shimmer h-4 w-56 max-w-full rounded" />
-                    <div className="sk-shimmer h-3 w-28 rounded" />
+        <MobileCurvedSheet className="space-y-4">
+          {state.initialLoading ? (
+            view === "list" ? (
+              <section className="panel divide-y divide-border-subtle overflow-hidden">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-4 px-5 py-3.5">
+                    <div className="sk-shimmer h-4 w-4 shrink-0 rounded" />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="sk-shimmer h-4 w-56 max-w-full rounded" />
+                      <div className="sk-shimmer h-3 w-28 rounded" />
+                    </div>
+                    <div className="sk-shimmer hidden h-3 w-16 rounded sm:block" />
+                    <div className="sk-shimmer hidden h-3 w-14 rounded sm:block" />
                   </div>
-                  <div className="sk-shimmer hidden h-3 w-16 rounded sm:block" />
-                  <div className="sk-shimmer hidden h-3 w-14 rounded sm:block" />
-                </div>
-              ))}
-            </section>
-          ) : (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div
-                  key={i}
-                  className={`panel overflow-hidden ${i >= 2 ? "hidden sm:block" : ""} ${i >= 4 ? "sm:hidden xl:block" : ""}`}
-                >
-                  <div className="sk-shimmer aspect-video w-full" />
-                  <div className="space-y-2 p-4">
-                    <div className="sk-shimmer h-4 w-4/5 rounded" />
-                    <div className="sk-shimmer h-3 w-1/3 rounded" />
-                    <div className="sk-shimmer h-3 w-2/3 rounded" />
-                    <div className="sk-shimmer h-3 w-1/4 rounded" />
+                ))}
+              </section>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className={`panel overflow-hidden ${i >= 2 ? "hidden sm:block" : ""} ${i >= 4 ? "sm:hidden xl:block" : ""}`}
+                  >
+                    <div className="sk-shimmer aspect-video w-full" />
+                    <div className="space-y-2 p-4">
+                      <div className="sk-shimmer h-4 w-4/5 rounded" />
+                      <div className="sk-shimmer h-3 w-1/3 rounded" />
+                      <div className="sk-shimmer h-3 w-2/3 rounded" />
+                      <div className="sk-shimmer h-3 w-1/4 rounded" />
+                    </div>
                   </div>
-                </div>
+                ))}
+              </div>
+            )
+          ) : state.error ? (
+            <div className="panel sk-fade-in">
+              <LoadError error={state.error} onRetry={state.refetch} />
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="panel sk-fade-in flex min-h-[260px] flex-col items-center justify-center space-y-3 p-14 text-center text-sm text-muted-foreground">
+              <p>{filtersActive ? tr("recordings.emptyFiltered") : tr("recordings.emptyPage")}</p>
+              {filtersActive ? (
+                <Button type="button" size="sm" variant="outline" onClick={clearFilters}>
+                  <X className="h-3.5 w-3.5" aria-hidden="true" /> {tr("recordings.clearFilters")}
+                </Button>
+              ) : null}
+            </div>
+          ) : view === "grid" ? (
+            <div className="sk-fade-in grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {rows.map((row, i) => (
+                <RecordingCard
+                  key={row.recording.id}
+                  row={row}
+                  eager={i < 6}
+                  highPriority={i < 2}
+                  isAdmin={isAdmin}
+                  selected={selected.has(row.recording.id)}
+                  onToggle={toggle}
+                  progress={deleteProgress[row.recording.id] ?? null}
+                />
               ))}
             </div>
-          )
-        ) : state.error ? (
-          <div className="panel sk-fade-in">
-            <LoadError error={state.error} onRetry={state.refetch} />
-          </div>
-        ) : rows.length === 0 ? (
-          <div className="panel sk-fade-in flex min-h-[260px] flex-col items-center justify-center space-y-3 p-14 text-center text-sm text-muted-foreground">
-            <p>{filtersActive ? tr("recordings.emptyFiltered") : tr("recordings.emptyPage")}</p>
-            {filtersActive ? (
-              <Button type="button" size="sm" variant="outline" onClick={clearFilters}>
-                <X className="h-3.5 w-3.5" aria-hidden="true" /> {tr("recordings.clearFilters")}
-              </Button>
-            ) : null}
-          </div>
-        ) : view === "grid" ? (
-          <div className="sk-fade-in grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {rows.map((row, i) => (
-              <RecordingCard
-                key={row.recording.id}
-                row={row}
-                eager={i < 6}
-                highPriority={i < 2}
-                isAdmin={isAdmin}
-                selected={selected.has(row.recording.id)}
+          ) : (
+            <div className="sk-fade-in">
+              <RecordingsListTable
+                rows={rows}
+                selected={selected}
+                deleteProgress={deleteProgress}
                 onToggle={toggle}
-                progress={deleteProgress[row.recording.id] ?? null}
+                isAdmin={isAdmin}
               />
-            ))}
-          </div>
-        ) : (
-          <div className="sk-fade-in">
-            <RecordingsListTable
-              rows={rows}
-              selected={selected}
-              deleteProgress={deleteProgress}
-              onToggle={toggle}
-              isAdmin={isAdmin}
-            />
-          </div>
-        )}
+            </div>
+          )}
+        </MobileCurvedSheet>
 
         {isAdmin || offset > 0 || hasNextPage ? (
           <RecordingsPagination

@@ -1,25 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 32 32" fill="none">
   <defs>
     <linearGradient id="sk-bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1c2331"/>
-      <stop offset="100%" stop-color="#0d1118"/>
+      <stop offset="0%" stop-color="#0d2254"/>
+      <stop offset="55%" stop-color="#060d1a"/>
+      <stop offset="100%" stop-color="#02070a"/>
     </linearGradient>
-    <radialGradient id="sk-glow" cx="28%" cy="22%" r="72%">
-      <stop offset="0%" stop-color="#f5a84b" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#f5a84b" stop-opacity="0"/>
+    <radialGradient id="sk-glow" cx="28%" cy="20%" r="74%">
+      <stop offset="0%" stop-color="#fc734d" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#fc734d" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="sk-rim" x1="0" y1="0" x2="0" y2="32" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.2"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.05"/>
+      <stop offset="0%" stop-color="#fc734d" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.22"/>
     </linearGradient>
     <linearGradient id="sk-amb" x1="6.5" y1="6.5" x2="19.5" y2="18" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffc678"/>
-      <stop offset="55%" stop-color="#f5a442"/>
-      <stop offset="100%" stop-color="#de821b"/>
+      <stop offset="0%" stop-color="#ffb096"/>
+      <stop offset="50%" stop-color="#fc734d"/>
+      <stop offset="100%" stop-color="#d94826"/>
     </linearGradient>
     <linearGradient id="sk-plt" x1="12.5" y1="14" x2="25.5" y2="25.5" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#c5cfe0"/>
+      <stop offset="100%" stop-color="#bfdbfe"/>
     </linearGradient>
   </defs>
   <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="url(#sk-bg)"/>
@@ -27,5 +28,5 @@
   <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" stroke="url(#sk-rim)" stroke-width="1"/>
   <path d="M18.4 6.5 H10.0 L6.5 10.0 V14.25 L10.0 17.75 H14.8 L18.3 14.25 H11.45 L10.0 12.8 V11.45 L11.45 10.0 H18.4 Z" fill="url(#sk-amb)"/>
   <path d="M17.2 14.25 L13.7 17.75 H20.55 L22.0 19.2 V20.55 L20.55 22.0 H6.5 V25.5 H22.0 L25.5 22.0 V17.75 L22.0 14.25 Z" fill="url(#sk-plt)"/>
-  <circle cx="23.25" cy="8.25" r="2.25" fill="#f04438"/>
+  <circle cx="23.25" cy="8.25" r="2.25" fill="#10b981"/>
 </svg>

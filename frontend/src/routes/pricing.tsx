@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { MobileCurvedSheet } from "@/components/mobile-curved-sheet";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -481,10 +482,12 @@ function PricingPage() {
         ) : null}
 
         {/* Header + Billing cycle switcher */}
-        <section className="flex flex-col justify-between gap-6 border-b border-border pb-8 lg:flex-row lg:items-end">
-          <div className="max-w-2xl space-y-2.5">
-            <p className="text-xs font-medium text-primary">{copy.headerEyebrow}</p>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl lg:text-4xl">
+        <section className="flex flex-col justify-between gap-6 border-b border-border-subtle pb-8 lg:flex-row lg:items-end">
+          <div className="max-w-2xl space-y-3">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-coral-border bg-coral-soft px-3 py-1 text-xs font-semibold text-coral-text">
+              {copy.headerEyebrow}
+            </div>
+            <h1 className="font-display text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
               {copy.headerTitle}
             </h1>
             <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
@@ -495,7 +498,7 @@ function PricingPage() {
           <div
             role="group"
             aria-label={copy.chooseCycleAria}
-            className="inline-flex w-fit shrink-0 flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1 shadow-(--shadow-control)"
+            className="inline-flex w-fit shrink-0 flex-wrap items-center gap-1 rounded-xl border border-border-subtle bg-surface-2/85 p-1 shadow-(--shadow-control)"
           >
             {cycles.map((item) => {
               const active = cycle === item.id;
@@ -512,9 +515,9 @@ function PricingPage() {
                     });
                   }}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:text-sm",
+                    "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors sm:text-sm",
                     active
-                      ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
+                      ? "bg-primary-fill text-primary-fill-foreground shadow-(--shadow-primary)"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -523,10 +526,10 @@ function PricingPage() {
                     <span
                       dir="ltr"
                       className={cn(
-                        "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
+                        "rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
                         active
                           ? "bg-primary-fill-foreground/15 text-primary-fill-foreground"
-                          : "bg-success/15 text-success",
+                          : "border border-status-live-border bg-status-live-soft text-status-live-text",
                       )}
                     >
                       {item.badge}
@@ -538,422 +541,525 @@ function PricingPage() {
           </div>
         </section>
 
-        {/* Real Current Plan Status Bar */}
-        {isAuthenticated && currentUser.user ? (
-          <section
-            aria-label={copy.statusSectionAria}
-            className="panel flex flex-col justify-between gap-4 bg-surface-2/40 p-4 sm:p-5 lg:flex-row lg:items-center"
-          >
-            <div className="grid flex-1 grid-cols-2 gap-4 sm:grid-cols-4">
-              <div>
-                <div className="text-[11px] text-muted-foreground">{copy.activePlanLabel}</div>
-                <div className="mt-1 flex items-center gap-2">
-                  <Badge
-                    variant="secondary"
+        <MobileCurvedSheet className="space-y-10">
+          {/* Real Current Plan Status Bar */}
+          {isAuthenticated && currentUser.user ? (
+            <section
+              aria-label={copy.statusSectionAria}
+              className="panel flex flex-col justify-between gap-4 bg-surface-2/40 p-4 sm:p-5 lg:flex-row lg:items-center"
+            >
+              <div className="grid flex-1 grid-cols-2 gap-4 sm:grid-cols-4">
+                <div>
+                  <div className="text-[11px] text-muted-foreground">{copy.activePlanLabel}</div>
+                  <div className="mt-1 flex items-center gap-2">
+                    <Badge
+                      variant="secondary"
+                      className={cn(
+                        "rounded px-2.5 py-0.5 text-xs font-semibold",
+                        currentUser.isPlanExpired
+                          ? "bg-destructive/15 text-destructive"
+                          : "text-primary",
+                      )}
+                    >
+                      {currentUser.isPlanExpired
+                        ? copy.expiredBadge
+                        : currentUser.isTrial && currentUser.trialDaysRemaining
+                          ? interpolate(copy.trialDaysLeft, {
+                              days: currentUser.trialDaysRemaining,
+                            })
+                          : formatPlanName(currentUser.planTier, copy)}
+                    </Badge>
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-muted-foreground">{copy.channelQuotaLabel}</div>
+                  <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
+                    {currentUser.targetsUsed} /{" "}
+                    {currentUser.isUnlimited ? "∞" : currentUser.maxTargets}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-muted-foreground">{copy.mp4ExportLabel}</div>
+                  <div
                     className={cn(
-                      "rounded px-2.5 py-0.5 text-xs font-semibold",
-                      currentUser.isPlanExpired
-                        ? "bg-destructive/15 text-destructive"
-                        : "text-primary",
+                      "mt-1 text-sm font-semibold",
+                      currentUser.canExportMp4 ? "text-success" : "text-muted-foreground",
                     )}
                   >
-                    {currentUser.isPlanExpired
-                      ? copy.expiredBadge
-                      : currentUser.isTrial && currentUser.trialDaysRemaining
-                        ? interpolate(copy.trialDaysLeft, { days: currentUser.trialDaysRemaining })
-                        : formatPlanName(currentUser.planTier, copy)}
-                  </Badge>
+                    {currentUser.canExportMp4 ? copy.unlocked : copy.locked}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {copy.planExpirationLabel}
+                  </div>
+                  <div
+                    className={cn(
+                      "mt-1 font-mono text-sm font-medium tabular-nums",
+                      currentUser.isPlanExpired ? "text-destructive" : "text-foreground",
+                    )}
+                  >
+                    {currentUser.planExpiresAt
+                      ? fmtDate(currentUser.planExpiresAt)
+                      : currentUser.isUnlimited
+                        ? "∞"
+                        : "—"}
+                  </div>
                 </div>
               </div>
-              <div>
-                <div className="text-[11px] text-muted-foreground">{copy.channelQuotaLabel}</div>
-                <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
-                  {currentUser.targetsUsed} /{" "}
-                  {currentUser.isUnlimited ? "∞" : currentUser.maxTargets}
+              {isAdminAccount ? (
+                <div className="shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void navigate({ to: "/dashboard" })}
+                    className="w-full lg:w-auto"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    {copy.adminConsoleBtn}
+                  </Button>
+                </div>
+              ) : hasActivePolarSubscription ? (
+                <div className="shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={openPortalMutation.isPending}
+                    onClick={() => openPortalMutation.mutate()}
+                    className="w-full lg:w-auto"
+                  >
+                    {openPortalMutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {copy.manageSwitchPlanBtn}
+                  </Button>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {isSuspendedAccount ? (
+            <section
+              role="alert"
+              className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+            >
+              {interpolate(copy.suspendedBanner, {
+                reason: currentUser.suspendedReason ? ` (${currentUser.suspendedReason})` : "",
+              })}
+            </section>
+          ) : null}
+
+          {/* Pricing Panels */}
+          <section aria-label={copy.plansSectionAria} className="space-y-5">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-3 lg:items-stretch">
+              {tiers.map((tier) => {
+                const Icon = tier.icon;
+                const totalCents = priceMap[tier.id][cycle];
+                const monthlyEqCents = getMonthlyEquivalentCents(totalCents, cycle);
+                const isCurrent = activePlanTier === tier.id;
+                const isCreating =
+                  (createOrderMutation.isPending && createOrderMutation.variables === tier.id) ||
+                  (openPortalMutation.isPending &&
+                    hasActivePolarSubscription &&
+                    tier.id !== "free");
+
+                return (
+                  <div
+                    key={tier.id}
+                    className={cn(
+                      "flex flex-col p-6 transition-colors duration-150",
+                      tier.highlight ? "card-featured" : "panel hover:border-border-hover",
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={cn(
+                            "grid h-10 w-10 place-items-center rounded-xl border",
+                            tier.highlight
+                              ? "border-coral-border bg-coral-soft text-coral-text"
+                              : "border-cobalt-border bg-cobalt-soft text-cobalt-text",
+                          )}
+                        >
+                          <Icon className="h-4.5 w-4.5" aria-hidden="true" />
+                        </span>
+                        <div>
+                          <h2 className="font-display text-lg font-bold tracking-[-0.02em]">
+                            {tier.name}
+                          </h2>
+                          {isCurrent ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-status-live-text">
+                              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                              {copy.currentPlanLabel}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      {tier.badge ? (
+                        <Badge variant="coral" className="rounded-full px-2.5 py-0.5 text-[11px]">
+                          {tier.badge}
+                        </Badge>
+                      ) : null}
+                    </div>
+
+                    <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                      {tier.tagline}
+                    </p>
+
+                    <div className="mt-5 border-b border-border pb-5">
+                      <div className="flex items-baseline gap-1.5">
+                        <span
+                          dir="ltr"
+                          className="font-display text-3xl font-bold tracking-tight tabular-nums sm:text-4xl"
+                        >
+                          {formatUsdCents(totalCents)}
+                        </span>
+                        {totalCents > 0 ? (
+                          <span className="text-sm text-muted-foreground">{cycleSuffix}</span>
+                        ) : (
+                          <span className="text-sm text-muted-foreground">
+                            {copy.cycleSuffix.trial7d}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1.5 min-h-[1.25rem] text-xs text-muted-foreground">
+                        {totalCents === 0
+                          ? copy.trialSubnote
+                          : cycle === "monthly"
+                            ? copy.monthlySubnote
+                            : interpolate(copy.equivMonthlySubnote, {
+                                price: formatUsdCents(monthlyEqCents),
+                              })}
+                      </p>
+                    </div>
+
+                    <ul className="mt-5 flex-1 space-y-2.5 text-sm">
+                      {tier.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-2.5 text-foreground/90">
+                          <Check
+                            className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+                            aria-hidden="true"
+                          />
+                          <span className="leading-snug">{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="mt-6 pt-2">
+                      <Button
+                        type="button"
+                        variant={tier.highlight && !isAdminAccount ? "default" : "outline"}
+                        className="h-10 w-full font-semibold"
+                        disabled={
+                          isCreating ||
+                          (isAdminAccount && tier.id !== "free") ||
+                          (isSuspendedAccount && tier.id !== "free") ||
+                          (isAuthenticated &&
+                            !isAdminAccount &&
+                            currentUser.isPlanExpired &&
+                            tier.id === "free")
+                        }
+                        onClick={() => handleSelectPlan(tier.id)}
+                      >
+                        {isCreating ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                            {hasActivePolarSubscription ? copy.openingPortal : copy.openingCheckout}
+                          </>
+                        ) : isAdminAccount ? (
+                          tier.id === "free" ? (
+                            copy.openAdminConsole
+                          ) : (
+                            <>
+                              <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                              {copy.includedInAdmin}
+                            </>
+                          )
+                        ) : tier.id === "free" ? (
+                          isAuthenticated ? (
+                            currentUser.isPlanExpired ? (
+                              copy.trialEndedBtn
+                            ) : (
+                              copy.goToChannels
+                            )
+                          ) : (
+                            copy.startTrialBtn
+                          )
+                        ) : hasActivePolarSubscription ? (
+                          isCurrent ? (
+                            interpolate(copy.managePlanBtn, { plan: tier.name })
+                          ) : (
+                            interpolate(copy.switchToPlanBtn, { plan: tier.name })
+                          )
+                        ) : isCurrent ? (
+                          interpolate(copy.renewPlanBtn, { plan: tier.name })
+                        ) : (
+                          interpolate(copy.upgradeToPlanBtn, { plan: tier.name })
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Payment security strip + Enterprise / Custom Quota note */}
+            <div className="panel flex flex-col justify-between gap-4 bg-surface-2/40 p-4 sm:flex-row sm:items-center sm:px-6 sm:py-4">
+              <div className="flex items-start gap-3">
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                <div className="space-y-0.5 text-xs">
+                  <p className="font-semibold text-foreground">{copy.customQuotaTitle}</p>
+                  <p className="text-muted-foreground">{copy.customQuotaDesc}</p>
                 </div>
               </div>
-              <div>
-                <div className="text-[11px] text-muted-foreground">{copy.mp4ExportLabel}</div>
-                <div
-                  className={cn(
-                    "mt-1 text-sm font-semibold",
-                    currentUser.canExportMp4 ? "text-success" : "text-muted-foreground",
-                  )}
-                >
-                  {currentUser.canExportMp4 ? copy.unlocked : copy.locked}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-muted-foreground">{copy.planExpirationLabel}</div>
-                <div
-                  className={cn(
-                    "mt-1 font-mono text-sm font-medium tabular-nums",
-                    currentUser.isPlanExpired ? "text-destructive" : "text-foreground",
-                  )}
-                >
-                  {currentUser.planExpiresAt
-                    ? fmtDate(currentUser.planExpiresAt)
-                    : currentUser.isUnlimited
-                      ? "∞"
-                      : "—"}
-                </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground">
+                  <CreditCard className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  {copy.paymentMethodsBadge}
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground">
+                  <ShieldCheck className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                  {copy.securedByPolarBadge}
+                </span>
               </div>
             </div>
-            {isAdminAccount ? (
-              <div className="shrink-0">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void navigate({ to: "/dashboard" })}
-                  className="w-full lg:w-auto"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  {copy.adminConsoleBtn}
-                </Button>
-              </div>
-            ) : hasActivePolarSubscription ? (
-              <div className="shrink-0">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={openPortalMutation.isPending}
-                  onClick={() => openPortalMutation.mutate()}
-                  className="w-full lg:w-auto"
-                >
-                  {openPortalMutation.isPending ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  {copy.manageSwitchPlanBtn}
-                </Button>
+
+            {!polarConfigured && (!isAdminPreview || isAdminAccount) ? (
+              <div
+                role="status"
+                className="rounded-lg border border-warn/35 bg-warn/10 px-4 py-3 text-xs text-warn"
+              >
+                {isAdminAccount
+                  ? "Polar.sh checkout is awaiting administrator product configuration (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."
+                  : copy.checkoutUnavailableUser}
               </div>
             ) : null}
           </section>
-        ) : null}
 
-        {isSuspendedAccount ? (
-          <section
-            role="alert"
-            className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive"
-          >
-            {interpolate(copy.suspendedBanner, {
-              reason: currentUser.suspendedReason ? ` (${currentUser.suspendedReason})` : "",
-            })}
-          </section>
-        ) : null}
-
-        {/* Pricing Panels */}
-        <section aria-label={copy.plansSectionAria} className="space-y-5">
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3 lg:items-stretch">
-            {tiers.map((tier) => {
-              const Icon = tier.icon;
-              const totalCents = priceMap[tier.id][cycle];
-              const monthlyEqCents = getMonthlyEquivalentCents(totalCents, cycle);
-              const isCurrent = activePlanTier === tier.id;
-              const isCreating =
-                (createOrderMutation.isPending && createOrderMutation.variables === tier.id) ||
-                (openPortalMutation.isPending && hasActivePolarSubscription && tier.id !== "free");
-
-              return (
-                <div
-                  key={tier.id}
-                  className={cn(
-                    "panel flex flex-col p-6",
-                    tier.highlight && "border-t-2 border-t-primary",
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <span
-                        className={cn(
-                          "grid h-9 w-9 place-items-center rounded-md",
-                          tier.highlight
-                            ? "bg-primary/15 text-primary"
-                            : "bg-muted text-foreground",
-                        )}
-                      >
-                        <Icon className="h-4 w-4" aria-hidden="true" />
-                      </span>
-                      <div>
-                        <h2 className="text-lg font-bold tracking-tight">{tier.name}</h2>
-                        {isCurrent ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success">
-                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                            {copy.currentPlanLabel}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                    {tier.badge ? (
-                      <Badge
-                        variant="secondary"
-                        className="rounded px-2 py-0.5 text-[11px] text-primary"
-                      >
-                        {tier.badge}
-                      </Badge>
-                    ) : null}
-                  </div>
-
-                  <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                    {tier.tagline}
-                  </p>
-
-                  <div className="mt-5 border-b border-border pb-5">
-                    <div className="flex items-baseline gap-1.5">
-                      <span
-                        dir="ltr"
-                        className="font-display text-3xl font-bold tracking-tight tabular-nums sm:text-4xl"
-                      >
-                        {formatUsdCents(totalCents)}
-                      </span>
-                      {totalCents > 0 ? (
-                        <span className="text-sm text-muted-foreground">{cycleSuffix}</span>
-                      ) : (
-                        <span className="text-sm text-muted-foreground">
-                          {copy.cycleSuffix.trial7d}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1.5 min-h-[1.25rem] text-xs text-muted-foreground">
-                      {totalCents === 0
-                        ? copy.trialSubnote
-                        : cycle === "monthly"
-                          ? copy.monthlySubnote
-                          : interpolate(copy.equivMonthlySubnote, {
-                              price: formatUsdCents(monthlyEqCents),
-                            })}
-                    </p>
-                  </div>
-
-                  <ul className="mt-5 flex-1 space-y-2.5 text-sm">
-                    {tier.features.map((feat) => (
-                      <li key={feat} className="flex items-start gap-2.5 text-foreground/90">
-                        <Check
-                          className="mt-0.5 h-4 w-4 shrink-0 text-primary"
-                          aria-hidden="true"
-                        />
-                        <span className="leading-snug">{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  <div className="mt-6 pt-2">
-                    <Button
-                      type="button"
-                      variant={tier.highlight && !isAdminAccount ? "default" : "outline"}
-                      className="h-10 w-full font-semibold"
-                      disabled={
-                        isCreating ||
-                        (isAdminAccount && tier.id !== "free") ||
-                        (isSuspendedAccount && tier.id !== "free") ||
-                        (isAuthenticated &&
-                          !isAdminAccount &&
-                          currentUser.isPlanExpired &&
-                          tier.id === "free")
-                      }
-                      onClick={() => handleSelectPlan(tier.id)}
-                    >
-                      {isCreating ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                          {hasActivePolarSubscription ? copy.openingPortal : copy.openingCheckout}
-                        </>
-                      ) : isAdminAccount ? (
-                        tier.id === "free" ? (
-                          copy.openAdminConsole
-                        ) : (
-                          <>
-                            <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
-                            {copy.includedInAdmin}
-                          </>
-                        )
-                      ) : tier.id === "free" ? (
-                        isAuthenticated ? (
-                          currentUser.isPlanExpired ? (
-                            copy.trialEndedBtn
-                          ) : (
-                            copy.goToChannels
-                          )
-                        ) : (
-                          copy.startTrialBtn
-                        )
-                      ) : hasActivePolarSubscription ? (
-                        isCurrent ? (
-                          interpolate(copy.managePlanBtn, { plan: tier.name })
-                        ) : (
-                          interpolate(copy.switchToPlanBtn, { plan: tier.name })
-                        )
-                      ) : isCurrent ? (
-                        interpolate(copy.renewPlanBtn, { plan: tier.name })
-                      ) : (
-                        interpolate(copy.upgradeToPlanBtn, { plan: tier.name })
-                      )}
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Payment security strip + Enterprise / Custom Quota note */}
-          <div className="panel flex flex-col justify-between gap-4 bg-surface-2/40 p-4 sm:flex-row sm:items-center sm:px-6 sm:py-4">
-            <div className="flex items-start gap-3">
-              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-              <div className="space-y-0.5 text-xs">
-                <p className="font-semibold text-foreground">{copy.customQuotaTitle}</p>
-                <p className="text-muted-foreground">{copy.customQuotaDesc}</p>
+          {/* Recent Billing Orders */}
+          {isAuthenticated && myOrdersQuery.data && myOrdersQuery.data.length > 0 ? (
+            <section className="cv-section space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+                  {copy.recentOrdersTitle}
+                </h2>
+                <p className="text-sm text-muted-foreground">{copy.recentOrdersDesc}</p>
               </div>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground">
-                <CreditCard className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                {copy.paymentMethodsBadge}
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground">
-                <ShieldCheck className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                {copy.securedByPolarBadge}
-              </span>
-            </div>
-          </div>
 
-          {!polarConfigured && (!isAdminPreview || isAdminAccount) ? (
-            <div
-              role="status"
-              className="rounded-lg border border-warn/35 bg-warn/10 px-4 py-3 text-xs text-warn"
-            >
-              {isAdminAccount
-                ? "Polar.sh checkout is awaiting administrator product configuration (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."
-                : copy.checkoutUnavailableUser}
-            </div>
+              <div className="panel overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[560px] text-start text-sm">
+                    <caption className="sr-only">{copy.recentOrdersCaption}</caption>
+                    <thead>
+                      <tr className="border-b border-border bg-surface-2/60">
+                        <th
+                          scope="col"
+                          className="px-5 py-3 text-start font-semibold text-foreground"
+                        >
+                          {copy.colOrderCode}
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-4 py-3 text-start font-semibold text-foreground"
+                        >
+                          {copy.colPlan}
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-4 py-3 text-start font-semibold text-foreground"
+                        >
+                          {copy.colAmount}
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-4 py-3 text-start font-semibold text-foreground"
+                        >
+                          {copy.colStatus}
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-4 py-3 text-end font-semibold text-foreground"
+                        >
+                          {copy.colAction}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/70">
+                      {myOrdersQuery.data.slice(0, 8).map((order) => (
+                        <tr key={order.id} className="hover:bg-muted/30">
+                          <td
+                            dir="ltr"
+                            translate="no"
+                            className="px-5 py-3 text-start font-mono text-xs font-semibold text-foreground"
+                          >
+                            {order.order_code}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-muted-foreground">
+                            {formatPlanName(order.plan_tier, copy)} (
+                            {interpolate(copy.daysUnit, { days: order.duration_days })})
+                          </td>
+                          <td
+                            dir="ltr"
+                            className="px-4 py-3 text-start font-mono text-xs font-semibold tabular-nums text-foreground"
+                          >
+                            {formatOrderAmount(order)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={cn(
+                                "inline-flex rounded px-2 py-0.5 text-[11px] font-semibold",
+                                order.status === "paid"
+                                  ? "bg-success/15 text-success"
+                                  : order.status === "pending"
+                                    ? "bg-warn/15 text-warn"
+                                    : "bg-muted text-muted-foreground",
+                              )}
+                            >
+                              {formatOrderStatus(order.status, copy)}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-end">
+                            {order.status === "pending" ? (
+                              <div className="inline-flex items-center justify-end gap-2">
+                                {!isAdminAccount &&
+                                !isSuspendedAccount &&
+                                !hasActivePolarSubscription &&
+                                order.checkout_url ? (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => window.location.assign(order.checkout_url!)}
+                                  >
+                                    {copy.resumeCheckout}
+                                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </Button>
+                                ) : null}
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="text-muted-foreground hover:text-destructive"
+                                  disabled={
+                                    cancelOrderMutation.isPending &&
+                                    cancelOrderMutation.variables === order.order_code
+                                  }
+                                  onClick={() => cancelOrderMutation.mutate(order.order_code)}
+                                >
+                                  {cancelOrderMutation.isPending &&
+                                  cancelOrderMutation.variables === order.order_code ? (
+                                    <Loader2
+                                      className="h-3.5 w-3.5 animate-spin"
+                                      aria-hidden="true"
+                                    />
+                                  ) : null}
+                                  {copy.cancelOrder}
+                                </Button>
+                              </div>
+                            ) : (
+                              <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                                {fmtDate(order.paid_at || order.created_at)}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
           ) : null}
-        </section>
 
-        {/* Recent Billing Orders */}
-        {isAuthenticated && myOrdersQuery.data && myOrdersQuery.data.length > 0 ? (
-          <section className="cv-section space-y-4">
+          {/* Feature Comparison Table */}
+          <section className="cv-section-lg space-y-4">
             <div className="space-y-1">
-              <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-                {copy.recentOrdersTitle}
+              <h2 className="font-display text-xl font-bold tracking-[-0.025em] sm:text-2xl">
+                {copy.comparisonTitle}
               </h2>
-              <p className="text-sm text-muted-foreground">{copy.recentOrdersDesc}</p>
+              <p className="text-sm text-muted-foreground">{copy.comparisonDesc}</p>
             </div>
 
             <div className="panel overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[560px] text-start text-sm">
-                  <caption className="sr-only">{copy.recentOrdersCaption}</caption>
+                <table className="w-full min-w-[540px] text-start text-sm">
+                  <caption className="sr-only">{copy.comparisonCaption}</caption>
                   <thead>
-                    <tr className="border-b border-border bg-surface-2/60">
+                    <tr className="border-b border-border-subtle bg-surface-2/80">
                       <th
                         scope="col"
-                        className="px-5 py-3 text-start font-semibold text-foreground"
+                        className="px-5 py-3.5 text-start font-semibold text-foreground"
                       >
-                        {copy.colOrderCode}
+                        {copy.colFeature}
                       </th>
                       <th
                         scope="col"
-                        className="px-4 py-3 text-start font-semibold text-foreground"
+                        className="px-4 py-3.5 text-center font-semibold text-foreground"
                       >
-                        {copy.colPlan}
+                        {copy.colFreeTrial}
                       </th>
                       <th
                         scope="col"
-                        className="px-4 py-3 text-start font-semibold text-foreground"
+                        className="px-4 py-3.5 text-center font-semibold text-primary"
                       >
-                        {copy.colAmount}
+                        Pro
                       </th>
                       <th
                         scope="col"
-                        className="px-4 py-3 text-start font-semibold text-foreground"
+                        className="px-4 py-3.5 text-center font-semibold text-foreground"
                       >
-                        {copy.colStatus}
-                      </th>
-                      <th scope="col" className="px-4 py-3 text-end font-semibold text-foreground">
-                        {copy.colAction}
+                        Studio
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/70">
-                    {myOrdersQuery.data.slice(0, 8).map((order) => (
-                      <tr key={order.id} className="hover:bg-muted/30">
-                        <td
-                          dir="ltr"
-                          translate="no"
-                          className="px-5 py-3 text-start font-mono text-xs font-semibold text-foreground"
+                    {copy.comparisonRows.map((row) => (
+                      <tr key={row.label} className="transition-colors hover:bg-muted/30">
+                        <th
+                          scope="row"
+                          className="px-5 py-3.5 text-start font-medium text-foreground"
                         >
-                          {order.order_code}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-muted-foreground">
-                          {formatPlanName(order.plan_tier, copy)} (
-                          {interpolate(copy.daysUnit, { days: order.duration_days })})
-                        </td>
-                        <td
-                          dir="ltr"
-                          className="px-4 py-3 text-start font-mono text-xs font-semibold tabular-nums text-foreground"
-                        >
-                          {formatOrderAmount(order)}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={cn(
-                              "inline-flex rounded px-2 py-0.5 text-[11px] font-semibold",
-                              order.status === "paid"
-                                ? "bg-success/15 text-success"
-                                : order.status === "pending"
-                                  ? "bg-warn/15 text-warn"
-                                  : "bg-muted text-muted-foreground",
-                            )}
-                          >
-                            {formatOrderStatus(order.status, copy)}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-end">
-                          {order.status === "pending" ? (
-                            <div className="inline-flex items-center justify-end gap-2">
-                              {!isAdminAccount &&
-                              !isSuspendedAccount &&
-                              !hasActivePolarSubscription &&
-                              order.checkout_url ? (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => window.location.assign(order.checkout_url!)}
+                          {row.label}
+                        </th>
+                        {(["free", "pro", "studio"] as const).map((col) => {
+                          const val = row[col];
+                          return (
+                            <td key={col} className="px-4 py-3.5 text-center">
+                              {typeof val === "boolean" ? (
+                                val ? (
+                                  <>
+                                    <Check
+                                      className="mx-auto h-4 w-4 text-success"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="sr-only">{copy.includedSr}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <X
+                                      className="mx-auto h-4 w-4 text-muted-foreground/45"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="sr-only">{copy.notIncludedSr}</span>
+                                  </>
+                                )
+                              ) : (
+                                <span
+                                  className={cn(
+                                    "font-mono text-xs font-medium",
+                                    col === "pro" ? "text-primary" : "text-muted-foreground",
+                                  )}
                                 >
-                                  {copy.resumeCheckout}
-                                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                                </Button>
-                              ) : null}
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="text-muted-foreground hover:text-destructive"
-                                disabled={
-                                  cancelOrderMutation.isPending &&
-                                  cancelOrderMutation.variables === order.order_code
-                                }
-                                onClick={() => cancelOrderMutation.mutate(order.order_code)}
-                              >
-                                {cancelOrderMutation.isPending &&
-                                cancelOrderMutation.variables === order.order_code ? (
-                                  <Loader2
-                                    className="h-3.5 w-3.5 animate-spin"
-                                    aria-hidden="true"
-                                  />
-                                ) : null}
-                                {copy.cancelOrder}
-                              </Button>
-                            </div>
-                          ) : (
-                            <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                              {fmtDate(order.paid_at || order.created_at)}
-                            </span>
-                          )}
-                        </td>
+                                  {val}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
                       </tr>
                     ))}
                   </tbody>
@@ -961,147 +1067,61 @@ function PricingPage() {
               </div>
             </div>
           </section>
-        ) : null}
 
-        {/* Feature Comparison Table */}
-        <section className="cv-section-lg space-y-4">
-          <div className="space-y-1">
-            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">{copy.comparisonTitle}</h2>
-            <p className="text-sm text-muted-foreground">{copy.comparisonDesc}</p>
-          </div>
-
-          <div className="panel overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[540px] text-start text-sm">
-                <caption className="sr-only">{copy.comparisonCaption}</caption>
-                <thead>
-                  <tr className="border-b border-border bg-surface-2/60">
-                    <th
-                      scope="col"
-                      className="px-5 py-3.5 text-start font-semibold text-foreground"
-                    >
-                      {copy.colFeature}
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-4 py-3.5 text-center font-semibold text-foreground"
-                    >
-                      {copy.colFreeTrial}
-                    </th>
-                    <th scope="col" className="px-4 py-3.5 text-center font-semibold text-primary">
-                      Pro
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-4 py-3.5 text-center font-semibold text-foreground"
-                    >
-                      Studio
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/70">
-                  {copy.comparisonRows.map((row) => (
-                    <tr key={row.label} className="transition-colors hover:bg-muted/30">
-                      <th
-                        scope="row"
-                        className="px-5 py-3.5 text-start font-medium text-foreground"
-                      >
-                        {row.label}
-                      </th>
-                      {(["free", "pro", "studio"] as const).map((col) => {
-                        const val = row[col];
-                        return (
-                          <td key={col} className="px-4 py-3.5 text-center">
-                            {typeof val === "boolean" ? (
-                              val ? (
-                                <>
-                                  <Check
-                                    className="mx-auto h-4 w-4 text-success"
-                                    aria-hidden="true"
-                                  />
-                                  <span className="sr-only">{copy.includedSr}</span>
-                                </>
-                              ) : (
-                                <>
-                                  <X
-                                    className="mx-auto h-4 w-4 text-muted-foreground/45"
-                                    aria-hidden="true"
-                                  />
-                                  <span className="sr-only">{copy.notIncludedSr}</span>
-                                </>
-                              )
-                            ) : (
-                              <span
-                                className={cn(
-                                  "font-mono text-xs font-medium",
-                                  col === "pro" ? "text-primary" : "text-muted-foreground",
-                                )}
-                              >
-                                {val}
-                              </span>
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {/* FAQ */}
+          <section className="cv-section-lg space-y-4">
+            <div className="space-y-1">
+              <h2 className="font-display text-xl font-bold tracking-[-0.025em] sm:text-2xl">
+                {copy.faqTitle}
+              </h2>
+              <p className="text-sm text-muted-foreground">{copy.faqDesc}</p>
             </div>
-          </div>
-        </section>
 
-        {/* FAQ */}
-        <section className="cv-section-lg space-y-4">
-          <div className="space-y-1">
-            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">{copy.faqTitle}</h2>
-            <p className="text-sm text-muted-foreground">{copy.faqDesc}</p>
-          </div>
-
-          <div className="panel divide-y divide-border overflow-hidden">
-            {copy.faqs.map((item, idx) => {
-              const isOpen = openFaq === idx;
-              const triggerId = `faq-trigger-${idx}`;
-              const panelId = `faq-panel-${idx}`;
-              return (
-                <div key={item.q}>
-                  <button
-                    id={triggerId}
-                    type="button"
-                    aria-expanded={isOpen}
-                    aria-controls={panelId}
-                    onClick={() => setOpenFaq(isOpen ? null : idx)}
-                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-start text-sm font-semibold text-foreground transition-colors hover:bg-muted/40 sm:px-6"
-                  >
-                    <span>{item.q}</span>
-                    <ChevronDown
+            <div className="panel divide-y divide-border-subtle overflow-hidden">
+              {copy.faqs.map((item, idx) => {
+                const isOpen = openFaq === idx;
+                const triggerId = `faq-trigger-${idx}`;
+                const panelId = `faq-panel-${idx}`;
+                return (
+                  <div key={item.q}>
+                    <button
+                      id={triggerId}
+                      type="button"
+                      aria-expanded={isOpen}
+                      aria-controls={panelId}
+                      onClick={() => setOpenFaq(isOpen ? null : idx)}
+                      className="flex w-full items-center justify-between gap-4 px-5 py-4 text-start text-sm font-semibold text-foreground transition-colors hover:bg-muted/40 sm:px-6"
+                    >
+                      <span>{item.q}</span>
+                      <ChevronDown
+                        className={cn(
+                          "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200",
+                          isOpen && "rotate-180 text-primary",
+                        )}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    <div
+                      id={panelId}
+                      role="region"
+                      aria-labelledby={triggerId}
                       className={cn(
-                        "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200",
-                        isOpen && "rotate-180 text-primary",
+                        "grid transition-[grid-template-rows,opacity] duration-200 ease-smooth",
+                        isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
                       )}
-                      aria-hidden="true"
-                    />
-                  </button>
-                  <div
-                    id={panelId}
-                    role="region"
-                    aria-labelledby={triggerId}
-                    className={cn(
-                      "grid transition-[grid-template-rows,opacity] duration-200 ease-smooth",
-                      isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-                    )}
-                  >
-                    <div className="overflow-hidden" aria-hidden={!isOpen}>
-                      <div className="px-5 pb-4 text-sm leading-relaxed text-muted-foreground sm:px-6">
-                        {item.a}
+                    >
+                      <div className="overflow-hidden" aria-hidden={!isOpen}>
+                        <div className="px-5 pb-4 text-sm leading-relaxed text-muted-foreground sm:px-6">
+                          {item.a}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+                );
+              })}
+            </div>
+          </section>
+        </MobileCurvedSheet>
       </div>
     </PublicPageShell>
   );

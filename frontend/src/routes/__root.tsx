@@ -9,6 +9,8 @@ import {
 } from "@tanstack/react-router";
 import { Suspense, lazy, useEffect, useState } from "react";
 
+import { AuroraBackground } from "@/components/aurora-background";
+import { MobileCarouselNav, type MobileCarouselRole } from "@/components/mobile-carousel-nav";
 import {
   PublicContentSkeleton,
   RoutePageSkeleton,
@@ -50,13 +52,20 @@ function NotFoundComponent() {
     <main
       id="main-content"
       tabIndex={-1}
-      className="min-app-frame flex items-center justify-center px-4 focus:outline-none"
+      className="min-app-frame relative flex items-center justify-center overflow-hidden bg-background px-4 focus:outline-none"
     >
-      <div className="max-w-md text-center">
-        <div className="section-eyebrow mb-4">{tr("notFound.eyebrow")}</div>
-        <h1 className="text-7xl font-black tracking-tighter">{tr("notFound.title")}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{tr("notFound.description")}</p>
-        <Button asChild className="mt-6">
+      <AuroraBackground variant="hero" />
+      <div className="panel-glass relative z-10 w-full max-w-md p-8 text-center">
+        <div className="mx-auto mb-4 inline-flex items-center gap-1.5 rounded-full border border-coral-border bg-coral-soft px-3 py-1 text-xs font-semibold text-coral-text">
+          {tr("notFound.eyebrow")}
+        </div>
+        <h1 className="font-display text-7xl font-bold tracking-[-0.04em] text-primary-display">
+          {tr("notFound.title")}
+        </h1>
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+          {tr("notFound.description")}
+        </p>
+        <Button asChild size="lg" className="mt-6">
           <Link to="/">{tr("notFound.action")}</Link>
         </Button>
       </div>
@@ -73,12 +82,15 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
     <main
       id="main-content"
       tabIndex={-1}
-      className="min-app-frame flex items-center justify-center px-4 focus:outline-none"
+      className="min-app-frame relative flex items-center justify-center overflow-hidden bg-background px-4 focus:outline-none"
     >
-      <div className="max-w-md text-center">
-        <h1 className="text-xl font-semibold tracking-tight">{tr("errorBoundary.title")}</h1>
+      <AuroraBackground variant="hero" />
+      <div className="panel-glass relative z-10 w-full max-w-md p-8 text-center">
+        <h1 className="font-display text-xl font-bold tracking-[-0.02em]">
+          {tr("errorBoundary.title")}
+        </h1>
         <p className="mt-2 text-sm text-muted-foreground">{tr("errorBoundary.description")}</p>
-        <div className="mt-6 flex flex-wrap justify-center gap-2">
+        <div className="mt-6 flex flex-wrap justify-center gap-2.5">
           <Button
             type="button"
             onClick={() => {
@@ -294,6 +306,17 @@ function RootContent() {
     };
   }, [liveEventsEnabled, toasterReady]);
 
+  const mobileNavRole: MobileCarouselRole | null =
+    resolvedPathname === "/login"
+      ? "public"
+      : usePublicShell
+        ? readyToRenderWorkspace && !currentUser.isAdmin
+          ? "user"
+          : "public"
+        : readyToRenderWorkspace
+          ? "admin"
+          : null;
+
   return (
     <>
       <RouteProgressBar />
@@ -315,7 +338,8 @@ function RootContent() {
       ) : !readyToRenderWorkspace ? (
         <WorkspaceBootSkeleton label={!bffChecked ? tr("auth.checking") : tr("auth.authorizing")} />
       ) : (
-        <div dir="ltr" className="app-frame relative flex w-full overflow-clip">
+        <div dir="ltr" className="app-frame relative flex w-full overflow-clip bg-background">
+          <AuroraBackground variant="workspace" scoped />
           <a
             href="#main-content"
             className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary-fill focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-fill-foreground focus:outline-none focus:ring-2 focus:ring-ring"
@@ -331,14 +355,17 @@ function RootContent() {
           <main
             id="main-content"
             tabIndex={-1}
-            className="relative flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain focus:outline-none"
+            className="relative z-10 flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain focus:outline-none"
           >
             <Suspense fallback={<RoutePageSkeleton />}>
-              <Outlet />
+              <div key={resolvedPathname} className="sk-page-enter flex min-w-0 flex-1 flex-col">
+                <Outlet />
+              </div>
             </Suspense>
           </main>
         </div>
       )}
+      {mobileNavRole ? <MobileCarouselNav role={mobileNavRole} /> : null}
       {currentUser.user && !currentUser.isAdmin && currentUser.requiresPrivacyConsent ? (
         <Suspense fallback={null}>
           <LazyPrivacyConsentGate />

@@ -241,11 +241,12 @@ function ProxiesPage() {
             accent="signal"
           />
           <KpiCard
+            featured
             label="Healthy & Available"
             icon={<CheckCircle2 className="h-4 w-4" />}
             value={healthyCount}
             note="ready for scraping"
-            accent="success"
+            accent="live"
           />
           <KpiCard
             label="In Cooldown"
@@ -279,9 +280,9 @@ function ProxiesPage() {
 
         {/* Single responsive Proxy Pool list */}
         <section className="panel overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
-            <h2 className="text-base font-semibold">Active Proxy Pool</h2>
-            <span className="font-mono text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-3.5 sm:px-5">
+            <h2 className="section-heading">Active Proxy Pool</h2>
+            <span className="rounded-md border border-cobalt-border bg-cobalt-soft px-2 py-0.5 font-mono text-[11px] font-medium text-cobalt-text">
               Strategy: {data?.strategy || "least_used"}
             </span>
           </div>
@@ -325,7 +326,7 @@ function ProxiesPage() {
           ) : (
             <div className="sk-fade-in">
               <div
-                className={`${PROXY_LIST_GRID} hidden border-b border-border bg-accent/40 px-4 py-2.5 data-label md:grid`}
+                className={`${PROXY_LIST_GRID} hidden border-b border-border-subtle bg-surface-2/80 px-4 py-3 data-label md:grid`}
               >
                 <span>Proxy URL</span>
                 <span>Protocol</span>
@@ -335,7 +336,7 @@ function ProxiesPage() {
                 <span>Pass / Fail</span>
                 <span className="text-right">Action</span>
               </div>
-              <div className="divide-y divide-border">
+              <div className="divide-y divide-border-subtle">
                 {proxies.map((p, idx) => {
                   const { masked, hasSecret } = maskProxyCredentials(p.url);
                   const revealed = revealedUrls.has(p.url);
@@ -350,7 +351,7 @@ function ProxiesPage() {
                           ? { contentVisibility: "auto", containIntrinsicSize: "auto 68px" }
                           : undefined
                       }
-                      className={`${PROXY_LIST_GRID} px-4 py-3 text-xs transition-colors hover:bg-accent/20`}
+                      className={`${PROXY_LIST_GRID} px-4 py-3 text-xs transition-colors hover:bg-surface-2/55`}
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         <span
@@ -387,12 +388,12 @@ function ProxiesPage() {
                       <div className="flex items-center justify-between md:block">
                         <span className="data-label md:hidden">Status</span>
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-sans text-[11px] font-medium ${
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[11px] font-medium ${
                             p.status === "healthy"
-                              ? "bg-success/10 text-success"
+                              ? "border-status-live-border bg-status-live-soft text-status-live-text"
                               : p.status === "cooldown"
-                                ? "bg-warn/10 text-warn"
-                                : "bg-destructive/10 text-destructive"
+                                ? "border-warn/30 bg-warn/12 text-warn"
+                                : "border-destructive/30 bg-destructive/12 text-destructive"
                           }`}
                         >
                           {p.status === "healthy" && (
@@ -434,9 +435,9 @@ function ProxiesPage() {
                           <span className="font-semibold tabular-nums text-foreground">
                             {p.reputation_score}
                           </span>
-                          <div className="h-1.5 w-12 overflow-hidden rounded-full bg-accent">
+                          <div className="h-1.5 w-12 overflow-hidden rounded-full bg-surface-2">
                             <div
-                              className="h-full origin-left bg-primary-fill"
+                              className="h-full origin-left rounded-full bg-gradient-to-r from-cobalt to-primary-fill"
                               style={{ transform: `scaleX(${repRatio})` }}
                             />
                           </div>
@@ -498,7 +499,7 @@ function ProxiesPage() {
                   "https://user:pass@203.0.113.10:8080\nsocks5://198.51.100.20:1080\nhttps://proxy.example.com:3128…"
                 }
                 rows={6}
-                className="w-full rounded-lg border border-input bg-input-bg p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full rounded-xl border border-input bg-input-bg p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
               {addError ? (
                 <p role="alert" className="mt-2 text-xs text-destructive">

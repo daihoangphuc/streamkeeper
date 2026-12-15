@@ -290,7 +290,7 @@ function UserWorkspacePage() {
         {/* Read-only inspection banner */}
         <section
           role="status"
-          className="panel flex flex-col justify-between gap-3 border-warn/40 bg-warn/10 p-4 sm:flex-row sm:items-center"
+          className="flex flex-col justify-between gap-3 rounded-2xl border border-warn/35 bg-warn/10 p-4 sm:flex-row sm:items-center"
         >
           <div className="flex items-start gap-3">
             <Eye className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
@@ -325,10 +325,10 @@ function UserWorkspacePage() {
           </div>
         ) : workspace && inspectedUser ? (
           <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="panel p-4">
+            <div className="card-featured rounded-2xl p-4">
               <div className="data-label">Plan & Quota</div>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <span className="text-base font-semibold text-foreground">
+                <span className="font-display text-base font-bold text-foreground">
                   {formatPlanLabel(
                     inspectedUser.plan_tier,
                     inspectedUser.is_plan_expired,
@@ -353,7 +353,7 @@ function UserWorkspacePage() {
 
             <div className="panel p-4">
               <div className="data-label">Monitored Channels</div>
-              <div className="mt-1.5 flex items-center gap-2 text-base font-semibold tabular-nums">
+              <div className="mt-1.5 flex items-center gap-2 font-display text-base font-bold tabular-nums">
                 <Radio className="h-4 w-4 text-primary" aria-hidden="true" />
                 <span>{inspectedUser.targets_count}</span>
               </div>
@@ -365,8 +365,8 @@ function UserWorkspacePage() {
 
             <div className="panel p-4">
               <div className="data-label">Saved Recordings</div>
-              <div className="mt-1.5 flex items-center gap-2 text-base font-semibold tabular-nums">
-                <Film className="h-4 w-4 text-signal" aria-hidden="true" />
+              <div className="mt-1.5 flex items-center gap-2 font-display text-base font-bold tabular-nums">
+                <Film className="h-4 w-4 text-cobalt-text" aria-hidden="true" />
                 <span>{inspectedUser.recordings_count}</span>
               </div>
               <div className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -377,7 +377,7 @@ function UserWorkspacePage() {
 
             <div className="panel p-4">
               <div className="data-label">Archive Storage</div>
-              <div className="mt-1.5 flex items-center gap-2 text-base font-semibold tabular-nums">
+              <div className="mt-1.5 flex items-center gap-2 font-display text-base font-bold tabular-nums">
                 <HardDrive className="h-4 w-4 text-success" aria-hidden="true" />
                 <span>{fmtBytes(workspace.total_recording_bytes)}</span>
               </div>
@@ -389,9 +389,9 @@ function UserWorkspacePage() {
         ) : null}
 
         {/* Tab switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
           <div
-            className="inline-flex rounded-lg border border-border bg-surface p-1"
+            className="inline-flex rounded-xl border border-border-subtle bg-surface-2/75 p-1"
             role="tablist"
           >
             <button
@@ -400,15 +400,15 @@ function UserWorkspacePage() {
               aria-selected={activeTab === "targets"}
               onClick={() => setActiveTab("targets")}
               className={cn(
-                "inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors",
+                "inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
                 activeTab === "targets"
-                  ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
+                  ? "bg-primary-fill text-primary-fill-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Radio className="h-3.5 w-3.5" aria-hidden="true" />
               Channels
-              <span className="rounded bg-background/20 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+              <span className="rounded-md bg-background/20 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
                 {targets.length}
               </span>
             </button>
@@ -418,31 +418,31 @@ function UserWorkspacePage() {
               aria-selected={activeTab === "recordings"}
               onClick={() => setActiveTab("recordings")}
               className={cn(
-                "inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors",
+                "inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
                 activeTab === "recordings"
-                  ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
+                  ? "bg-primary-fill text-primary-fill-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Film className="h-3.5 w-3.5" aria-hidden="true" />
               Recordings
-              <span className="rounded bg-background/20 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+              <span className="rounded-md bg-background/20 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
                 {inspectedUser?.recordings_count ?? recordings.length}
               </span>
             </button>
           </div>
 
           {activeTab === "recordings" ? (
-            <div className="flex overflow-hidden rounded-md border border-border">
+            <div className="flex overflow-hidden rounded-xl border border-border-subtle bg-surface-2/60 p-0.5">
               <button
                 type="button"
                 aria-pressed={recView === "grid"}
                 onClick={() => setRecView("grid")}
                 aria-label="Grid view"
                 className={cn(
-                  "grid h-8 w-8 place-items-center transition-colors",
+                  "grid h-8 w-8 place-items-center rounded-lg transition-colors",
                   recView === "grid"
-                    ? "bg-accent text-foreground"
+                    ? "bg-cobalt-soft text-cobalt-text"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -454,9 +454,9 @@ function UserWorkspacePage() {
                 onClick={() => setRecView("list")}
                 aria-label="List view"
                 className={cn(
-                  "grid h-8 w-8 place-items-center transition-colors",
+                  "grid h-8 w-8 place-items-center rounded-lg transition-colors",
                   recView === "list"
-                    ? "bg-accent text-foreground"
+                    ? "bg-cobalt-soft text-cobalt-text"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -514,11 +514,11 @@ function UserWorkspacePage() {
                     : "No channels match the current filter."}
                 </div>
               ) : (
-                <div className="divide-y divide-border">
+                <div className="divide-y divide-border-subtle">
                   {filteredTargets.map((t) => (
                     <div
                       key={t.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-surface-2/40"
+                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-surface-2/55"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <TargetAvatar
@@ -729,9 +729,9 @@ function UserWorkspacePage() {
                       to="/recordings/$id"
                       params={{ id: r.id }}
                       search={inspectSearchParams as never}
-                      className="panel group overflow-hidden transition-colors hover:border-primary/40"
+                      className="panel group overflow-hidden transition-colors hover:border-border-accent-coral"
                     >
-                      <div className="relative aspect-video overflow-hidden bg-black">
+                      <div className="relative aspect-video overflow-hidden bg-brand-obsidian">
                         <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
                           <RecordingThumb
                             recordingId={r.id}
@@ -739,8 +739,8 @@ function UserWorkspacePage() {
                             thumbnailUrl={r.thumbnail_url}
                           />
                         </div>
-                        <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/20 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white shadow-lg ring-1 ring-white/25 backdrop-blur-sm">
+                        <span className="pointer-events-none absolute inset-0 grid place-items-center bg-brand-obsidian/25 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-lg ring-2 ring-white/20">
                             <Play
                               className="h-4 w-4 translate-x-0.5 fill-current"
                               aria-hidden="true"
@@ -748,16 +748,16 @@ function UserWorkspacePage() {
                           </span>
                         </span>
                         {showTechColumns ? (
-                          <span className="absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-white/90 backdrop-blur">
+                          <span className="absolute left-2 top-2 rounded-md bg-brand-obsidian/80 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-white/95 backdrop-blur-xs">
                             {r.format}
                           </span>
                         ) : null}
-                        <span className="absolute bottom-2 right-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                        <span className="absolute bottom-2 right-2 rounded-md bg-brand-obsidian/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-white">
                           {fmtDuration(r.duration_seconds)}
                         </span>
                       </div>
                       <div className="space-y-1 p-4">
-                        <div className="truncate text-sm font-medium group-hover:text-primary">
+                        <div className="truncate font-display text-sm font-semibold group-hover:text-primary">
                           {title}
                         </div>
                         <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
@@ -777,7 +777,7 @@ function UserWorkspacePage() {
                 })}
               </div>
             ) : (
-              <section className="panel divide-y divide-border overflow-hidden">
+              <section className="panel divide-y divide-border-subtle overflow-hidden">
                 {recordings.map((r) => {
                   const tgt = r.target_id ? (targetById.get(r.target_id) ?? null) : null;
                   const title = formatRecordingTitle({ recording: r, target: tgt, lang });
@@ -787,10 +787,10 @@ function UserWorkspacePage() {
                       to="/recordings/$id"
                       params={{ id: r.id }}
                       search={inspectSearchParams as never}
-                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-surface-2/40"
+                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-surface-2/55"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <div className="h-10 w-16 shrink-0 overflow-hidden rounded bg-black">
+                        <div className="h-10 w-16 shrink-0 overflow-hidden rounded-md bg-brand-obsidian">
                           <RecordingThumb
                             recordingId={r.id}
                             thumbnailKey={r.thumbnail_key}

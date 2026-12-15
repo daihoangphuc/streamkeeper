@@ -143,7 +143,7 @@ export function PrivacyDataDialog({
         </DialogHeader>
 
         {/* Consent & Data Minimization Summary */}
-        <div className="space-y-1.5 rounded-lg border border-border bg-surface-2/60 p-3.5 text-xs">
+        <div className="space-y-1.5 rounded-xl border border-border-subtle bg-surface-2/60 p-3.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-foreground">
               {tr("privacyDialog.consentStatusLabel")}
@@ -194,7 +194,7 @@ export function PrivacyDataDialog({
 
         {/* Ad Preferences (GDPR / Cookie-free toggle) */}
         {adsConfig?.enabled && !isAdmin ? (
-          <div className="space-y-2 rounded-lg border border-border p-3.5">
+          <div className="space-y-2 rounded-xl border border-border-subtle p-3.5">
             <div className="space-y-0.5">
               <div className="text-xs font-semibold text-foreground">
                 {tr("ads.preferencesTitle")}
@@ -231,7 +231,7 @@ export function PrivacyDataDialog({
         ) : null}
 
         {/* Right to Access / Data Portability */}
-        <div className="flex flex-col justify-between gap-3 rounded-lg border border-border p-3.5 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-border-subtle p-3.5 sm:flex-row sm:items-center">
           <div className="space-y-0.5">
             <div className="text-xs font-semibold text-foreground">
               {tr("privacyDialog.exportTitle")}
@@ -258,7 +258,7 @@ export function PrivacyDataDialog({
         </div>
 
         {/* Right to Withdraw Consent & Immediate Permanent Erasure */}
-        <div className="space-y-3 rounded-lg border border-destructive/35 bg-destructive/5 p-3.5">
+        <div className="space-y-3 rounded-xl border border-destructive/35 bg-destructive/8 p-3.5">
           <div className="space-y-1">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-destructive">
               <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

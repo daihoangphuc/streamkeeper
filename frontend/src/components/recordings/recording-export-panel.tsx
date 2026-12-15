@@ -66,8 +66,8 @@ export function ExportJobPanel({
     <div
       role={failed ? "alert" : "status"}
       aria-live="polite"
-      className={`rounded-md border px-4 py-3 ${
-        failed ? "border-destructive/30 bg-destructive/5" : "border-border bg-surface-2"
+      className={`rounded-xl border px-4 py-3 ${
+        failed ? "border-destructive/35 bg-destructive/10" : "border-border-subtle bg-surface-2/85"
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">

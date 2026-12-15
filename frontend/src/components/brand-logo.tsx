@@ -64,16 +64,17 @@ function BrandMark({ className }: { className?: string }) {
     >
       <defs>
         <linearGradient id={bgId} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#1c2331" />
-          <stop offset="100%" stopColor="#0d1118" />
+          <stop offset="0%" stopColor="#0d2254" />
+          <stop offset="55%" stopColor="#060d1a" />
+          <stop offset="100%" stopColor="#02070a" />
         </linearGradient>
-        <radialGradient id={glowId} cx="28%" cy="22%" r="72%">
-          <stop offset="0%" stopColor="#f5a84b" stopOpacity="0.14" />
-          <stop offset="100%" stopColor="#f5a84b" stopOpacity="0" />
+        <radialGradient id={glowId} cx="28%" cy="20%" r="74%">
+          <stop offset="0%" stopColor="#fc734d" stopOpacity="0.24" />
+          <stop offset="100%" stopColor="#fc734d" stopOpacity="0" />
         </radialGradient>
         <linearGradient id={rimId} x1="0" y1="0" x2="0" y2="32" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.2" />
-          <stop offset="100%" stopColor="#ffffff" stopOpacity="0.05" />
+          <stop offset="0%" stopColor="#fc734d" stopOpacity="0.35" />
+          <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.22" />
         </linearGradient>
         <linearGradient
           id={amberId}
@@ -83,9 +84,9 @@ function BrandMark({ className }: { className?: string }) {
           y2="18"
           gradientUnits="userSpaceOnUse"
         >
-          <stop offset="0%" stopColor="#ffc678" />
-          <stop offset="55%" stopColor="#f5a442" />
-          <stop offset="100%" stopColor="#de821b" />
+          <stop offset="0%" stopColor="#ffb096" />
+          <stop offset="50%" stopColor="#fc734d" />
+          <stop offset="100%" stopColor="#d94826" />
         </linearGradient>
         <linearGradient
           id={platId}
@@ -96,7 +97,7 @@ function BrandMark({ className }: { className?: string }) {
           gradientUnits="userSpaceOnUse"
         >
           <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="100%" stopColor="#c5cfe0" />
+          <stop offset="100%" stopColor="#bfdbfe" />
         </linearGradient>
       </defs>
 
@@ -125,7 +126,7 @@ function BrandMark({ className }: { className?: string }) {
       />
 
       {/* Corner broadcast tally LED (optically aligned with upper bar & right edge) */}
-      <circle cx="23.25" cy="8.25" r="2.25" fill="#f04438" />
+      <circle cx="23.25" cy="8.25" r="2.25" fill="#10b981" />
     </svg>
   );
 }

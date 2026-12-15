@@ -75,7 +75,7 @@ export function NodeSystemTab({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-primary/20 bg-primary/5 p-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-coral-border bg-coral-soft/60 p-3.5">
         <div className="flex items-center gap-2.5">
           <Cpu className="h-5 w-5 text-primary" aria-hidden="true" />
           <div>
@@ -89,18 +89,18 @@ export function NodeSystemTab({
           </div>
         </div>
         <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
-          <span className="rounded bg-surface px-2.5 py-1 border border-border text-foreground">
+          <span className="rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-foreground">
             RAM: <strong>{mem?.total_gb ? `${mem.total_gb} GB` : "—"}</strong>
             {mem?.swap_total_gb ? ` (+${mem.swap_total_gb}G Swap)` : ""}
           </span>
-          <span className="rounded bg-surface px-2.5 py-1 border border-border text-foreground">
+          <span className="rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-foreground">
             Disk: <strong>{diskTotalGb !== null ? `${diskTotalGb} GB` : "—"}</strong>
           </span>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="panel-raised space-y-3 p-4">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <Cpu className="h-4 w-4 text-primary" aria-hidden="true" />
@@ -157,7 +157,7 @@ export function NodeSystemTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
+        <div className="panel-raised space-y-3 p-4">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <Layers className="h-4 w-4 text-success" aria-hidden="true" />
@@ -217,7 +217,7 @@ export function NodeSystemTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
+        <div className="panel-raised space-y-3 p-4">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <HardDrive className="h-4 w-4 text-signal" aria-hidden="true" />
@@ -267,8 +267,8 @@ export function NodeSystemTab({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="panel-raised space-y-3 p-4">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Box className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             Host Operating System
@@ -300,7 +300,7 @@ export function NodeSystemTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
+        <div className="panel-raised space-y-3 p-4">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Terminal className="h-3.5 w-3.5 text-success" aria-hidden="true" />
             Software Stack & Uptime
@@ -339,7 +339,7 @@ export function NodeSystemTab({
         </div>
       </div>
 
-      <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
+      <div className="panel-raised space-y-3 p-4">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
           <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           Host & Geo Network Identity
@@ -411,19 +411,19 @@ export function NodeWorkloadsTab({
           {activeSessions.map((sess) => (
             <div
               key={sess.session_id}
-              className="rounded-xl border border-border bg-surface-2/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-primary/40 transition-colors"
+              className="panel-raised flex flex-col justify-between gap-3 p-3.5 transition-colors hover:border-border-accent-coral sm:flex-row sm:items-center"
             >
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-xs sm:text-sm text-foreground">
                     @{sess.target_username || "Unknown Channel"}
                   </span>
-                  <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold uppercase text-primary border border-primary/20">
+                  <span className="rounded-md border border-coral-border bg-coral-soft px-1.5 py-0.5 text-[10px] font-bold uppercase text-coral-text">
                     {sess.platform_code || "stream"}
                   </span>
-                  <span className="rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-semibold text-success flex items-center gap-1">
+                  <span className="flex items-center gap-1 rounded-full border border-status-live-border bg-status-live-soft px-2 py-0.5 text-[10px] font-semibold text-status-live-text">
                     <span
-                      className="h-1.5 w-1.5 rounded-full bg-success animate-pulse"
+                      className="h-1.5 w-1.5 animate-pulse rounded-full bg-status-live"
                       aria-hidden="true"
                     />
                     {sess.status}
@@ -534,7 +534,7 @@ export function NodeSettingsTab({
 
   return (
     <div className="space-y-5">
-      <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-4">
+      <div className="panel-raised space-y-4 p-4">
         <div>
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Sliders className="h-3.5 w-3.5 text-primary" aria-hidden="true" />

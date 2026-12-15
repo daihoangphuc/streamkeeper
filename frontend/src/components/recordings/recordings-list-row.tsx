@@ -139,7 +139,10 @@ export function RecordingsListTable({
   return (
     <section className="panel overflow-hidden">
       <div
-        className={cn(gridClass, "hidden border-b border-border px-5 py-2.5 data-label lg:grid")}
+        className={cn(
+          gridClass,
+          "hidden border-b border-border-subtle bg-surface-2/75 px-5 py-3 data-label lg:grid",
+        )}
       >
         <span />
         <span>{tr("recordings.colRecording")}</span>
@@ -148,7 +151,7 @@ export function RecordingsListTable({
         {isAdmin ? <span>format</span> : null}
         <span>{tr("recordings.colCreated")}</span>
       </div>
-      <div className="divide-y divide-border">
+      <div className="divide-y divide-border-subtle">
         {rows.map((row, idx) => (
           <RecordingsListRow
             key={row.recording.id}

@@ -57,7 +57,7 @@ export default function LegalTocSheet({
             }
           });
         }}
-        className="flex max-h-[80dvh] flex-col gap-0 rounded-t-xl border-t border-border bg-surface p-0"
+        className="flex max-h-[80dvh] flex-col gap-0 rounded-t-[26px] border-t border-border-hover bg-popover p-0 backdrop-blur-xl"
       >
         <div className="border-b border-border px-5 py-4 pe-12">
           <SheetTitle className="text-base font-bold tracking-tight">

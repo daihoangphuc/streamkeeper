@@ -17,7 +17,7 @@ export function ApiHealthChip() {
 
   if (health.status === "loading" && !health.healthz) {
     return (
-      <div className="hidden items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground md:flex">
+      <div className="hidden items-center gap-2 rounded-full border border-border-subtle bg-surface/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground md:flex">
         <span className="sk-spinner inline-flex" aria-hidden="true">
           <Loader2 className="h-3 w-3" aria-hidden="true" />
         </span>
@@ -33,7 +33,7 @@ export function ApiHealthChip() {
         onClick={() => void health.refresh()}
         title={`${health.error?.title ?? ""} — ${health.error?.message ?? ""}`}
         aria-label="API offline — retry health check"
-        className="hidden cursor-pointer items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 font-mono text-[11px] text-destructive transition-colors hover:bg-destructive/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:flex"
+        className="hidden cursor-pointer items-center gap-2 rounded-full border border-destructive/40 bg-destructive/12 px-3 py-1.5 font-mono text-[11px] text-destructive transition-colors hover:bg-destructive/18 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:flex"
       >
         <AlertTriangle className="h-3 w-3" aria-hidden="true" />
         api · offline
@@ -43,10 +43,10 @@ export function ApiHealthChip() {
 
   const latency = health.healthz?.latencyMs;
   return (
-    <div className="hidden items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground md:flex">
+    <div className="hidden items-center gap-2 rounded-full border border-border-subtle bg-surface/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground md:flex">
       <span
         aria-hidden="true"
-        className={`pulse-live h-1.5 w-1.5 rounded-full ${health.status === "degraded" ? "bg-primary" : "bg-success"}`}
+        className={`pulse-live h-1.5 w-1.5 rounded-full ${health.status === "degraded" ? "bg-warn" : "bg-status-live"}`}
       />
       api · {latency !== undefined ? `${latency}ms` : "—"}
     </div>

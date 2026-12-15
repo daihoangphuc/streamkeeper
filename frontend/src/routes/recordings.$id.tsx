@@ -829,8 +829,8 @@ function RecordingDetail() {
             {segmented ? (
               <Button
                 type="button"
-                size="xs"
-                variant="outline"
+                size="sm"
+                variant={canExportMp4 ? "default" : "outline"}
                 className="touch-44"
                 onClick={startExport}
                 disabled={busy !== null}
@@ -861,8 +861,8 @@ function RecordingDetail() {
             ) : (
               <Button
                 type="button"
-                size="xs"
-                variant="outline"
+                size="sm"
+                variant={canExportMp4 ? "default" : "outline"}
                 className="touch-44"
                 onClick={startDirectDownload}
                 disabled={busy !== null}
@@ -996,9 +996,9 @@ function RecordingDetail() {
                 }
               }}
             />
-            <div className="space-y-4 border-t border-border p-4 sm:p-5">
+            <div className="space-y-4 border-t border-border-subtle p-4 sm:p-5">
               <div className="min-w-0">
-                <h2 className="break-words text-base font-semibold leading-snug sm:text-lg">
+                <h2 className="font-display break-words text-lg font-bold leading-snug tracking-[-0.02em] sm:text-xl">
                   {displayTitle}
                 </h2>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">

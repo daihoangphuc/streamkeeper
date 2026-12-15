@@ -104,7 +104,7 @@ export function PrivacyConsentGate() {
           <AlertDialogDescription>{tr("privacy.gateDesc")}</AlertDialogDescription>
         </AlertDialogHeader>
 
-        <ul className="space-y-2 rounded-lg border border-border bg-surface-2/60 p-3.5 text-xs leading-relaxed text-muted-foreground">
+        <ul className="space-y-2 rounded-xl border border-border-subtle bg-surface-2/60 p-3.5 text-xs leading-relaxed text-muted-foreground">
           <li>• {tr("privacy.gateBulletBasic")}</li>
           <li>• {tr("privacy.gateBulletRights")}</li>
         </ul>

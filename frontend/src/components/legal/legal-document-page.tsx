@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUp, Check, ChevronUp, Link2, List, type LucideIcon } from "lucide-react";
 import { Suspense, lazy, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 
+import { MobileCurvedSheet } from "@/components/mobile-curved-sheet";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
@@ -163,22 +164,22 @@ export function LegalDocumentPage({
 
   return (
     <PublicPageShell>
-      <div className="space-y-8 pb-20 lg:pb-0">
+      <div className="space-y-8 pb-24 lg:pb-0">
         {/* Document header band */}
-        <section className="space-y-6 border-b border-border pb-7">
+        <section className="space-y-6 border-b border-border-subtle pb-7">
           <div className="space-y-3">
             {/* Quick sibling legal document switcher */}
             <nav
               aria-label={tr("legal.documentsNav")}
-              className="inline-flex w-fit flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1 shadow-(--shadow-control) print:hidden"
+              className="inline-flex w-fit flex-wrap items-center gap-1 rounded-xl border border-border-subtle bg-surface-2/85 p-1 shadow-(--shadow-control) print:hidden"
             >
               <Link
                 to="/privacy"
                 aria-current={docId === "privacy" ? "page" : undefined}
                 className={cn(
-                  "inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold transition-colors",
+                  "inline-flex min-h-8 items-center rounded-lg px-3.5 py-1 text-xs font-semibold transition-colors",
                   docId === "privacy"
-                    ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
+                    ? "bg-primary-fill text-primary-fill-foreground shadow-(--shadow-primary)"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -188,9 +189,9 @@ export function LegalDocumentPage({
                 to="/terms"
                 aria-current={docId === "terms" ? "page" : undefined}
                 className={cn(
-                  "inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold transition-colors",
+                  "inline-flex min-h-8 items-center rounded-lg px-3.5 py-1 text-xs font-semibold transition-colors",
                   docId === "terms"
-                    ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
+                    ? "bg-primary-fill text-primary-fill-foreground shadow-(--shadow-primary)"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -199,7 +200,7 @@ export function LegalDocumentPage({
             </nav>
 
             <div className="space-y-2">
-              <h1 className="text-balance text-2xl font-bold tracking-tight text-foreground sm:text-3xl lg:text-4xl">
+              <h1 className="font-display text-balance text-2xl font-bold tracking-[-0.025em] text-foreground sm:text-3xl lg:text-4xl">
                 {title}
               </h1>
               <p className="max-w-[64ch] text-sm leading-relaxed text-muted-foreground sm:text-base">
@@ -209,19 +210,28 @@ export function LegalDocumentPage({
           </div>
 
           {/* 3 compact highlight takeaways */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {highlights.map((item) => {
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+            {highlights.map((item, idx) => {
               const Icon = item.icon;
               return (
                 <div
                   key={item.title}
-                  className="rounded-lg border border-border bg-surface p-4 shadow-(--shadow-panel)"
+                  className="panel p-4 transition-colors hover:border-border-hover"
                 >
                   <div className="flex items-center gap-2.5">
-                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
-                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span
+                      className={cn(
+                        "grid h-8 w-8 shrink-0 place-items-center rounded-lg border",
+                        idx === 1
+                          ? "border-cobalt-border bg-cobalt-soft text-cobalt-text"
+                          : "border-coral-border bg-coral-soft text-coral-text",
+                      )}
+                    >
+                      <Icon className="h-4 w-4" aria-hidden="true" />
                     </span>
-                    <h2 className="text-sm font-semibold text-foreground">{item.title}</h2>
+                    <h2 className="font-display text-sm font-bold tracking-[-0.015em] text-foreground">
+                      {item.title}
+                    </h2>
                   </div>
                   <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{item.desc}</p>
                 </div>
@@ -230,262 +240,264 @@ export function LegalDocumentPage({
           </div>
         </section>
 
-        {/* Mobile / Tablet inline quick outline */}
-        <section
-          ref={outlineRef}
-          aria-label={tr("legal.quickOutline")}
-          className="panel p-4 lg:hidden print:hidden"
-        >
-          <div>
-            <span className="data-label">{tr("legal.quickOutline")}</span>
-          </div>
-
-          <nav
-            aria-label={tr("legal.sectionLinksAria")}
-            className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2"
+        <MobileCurvedSheet className="space-y-6">
+          {/* Mobile / Tablet inline quick outline */}
+          <section
+            ref={outlineRef}
+            aria-label={tr("legal.quickOutline")}
+            className="panel p-4 lg:hidden print:hidden"
           >
-            {sections.map((sec, idx) => {
-              const isActive = activeId === sec.id;
-              const num = formatIndex(idx);
-              return (
-                <a
-                  key={sec.id}
-                  href={`#${sec.id}`}
-                  aria-current={isActive ? "location" : undefined}
-                  onClick={(e) => handleAnchorClick(e, sec.id)}
-                  className={cn(
-                    "flex min-h-11 items-center gap-2.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors",
-                    isActive
-                      ? "border-primary/50 bg-primary/10 text-foreground"
-                      : "border-border bg-background/60 text-muted-foreground hover:border-primary/40 hover:text-foreground",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "shrink-0 font-mono text-[11px] font-semibold tabular-nums",
-                      isActive ? "text-primary" : "text-muted-foreground",
-                    )}
-                  >
-                    {num}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{sec.shortTitle}</span>
-                </a>
-              );
-            })}
-          </nav>
-        </section>
-
-        {/* Main 2-column reading layout */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[276px_minmax(0,1fr)] lg:items-start lg:gap-8">
-          {/* Desktop sticky TOC rail */}
-          <aside className="hidden lg:sticky lg:top-24 lg:block print:hidden">
-            <div className="panel flex max-h-[calc(100dvh-7.5rem)] flex-col overflow-hidden">
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
-                <span className="data-label">{tr("legal.contents")}</span>
-                <span className="font-mono text-[11px] font-semibold tabular-nums text-foreground">
-                  {activeNumber} / {totalNumber}
-                </span>
-              </div>
-
-              {/* Scroll progress fill */}
-              <div className="h-0.5 w-full shrink-0 bg-border/60" aria-hidden="true">
-                <div
-                  ref={desktopProgressRef}
-                  className="h-full w-full origin-left bg-primary-fill will-change-transform rtl:origin-right"
-                  style={{ transform: "scaleX(0)" }}
-                />
-              </div>
-
-              <nav
-                ref={desktopNavRef}
-                aria-label={tr("legal.contentsNavAria")}
-                className="flex-1 overflow-y-auto px-3 py-3"
-              >
-                <ol className="relative ms-1.5 space-y-0.5 border-s border-border">
-                  {sections.map((sec, idx) => {
-                    const isActive = activeId === sec.id;
-                    const num = formatIndex(idx);
-                    return (
-                      <li key={sec.id}>
-                        <a
-                          href={`#${sec.id}`}
-                          title={sec.title}
-                          data-toc-id={sec.id}
-                          aria-current={isActive ? "location" : undefined}
-                          onClick={(e) => handleAnchorClick(e, sec.id)}
-                          className={cn(
-                            "relative flex items-start gap-2.5 rounded-e-md py-2 ps-3.5 pe-2.5 text-xs transition-colors",
-                            isActive
-                              ? "bg-muted font-semibold text-foreground"
-                              : "font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                          )}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "absolute inset-y-1.5 -start-px w-0.5 rounded-full bg-primary-fill transition-opacity",
-                              isActive ? "opacity-100" : "opacity-0",
-                            )}
-                          />
-                          <span
-                            className={cn(
-                              "mt-px shrink-0 font-mono text-[11px] tabular-nums",
-                              isActive ? "font-semibold text-primary" : "text-muted-foreground",
-                            )}
-                          >
-                            {num}
-                          </span>
-                          <span className="min-w-0 leading-snug">{sec.shortTitle}</span>
-                        </a>
-                      </li>
-                    );
-                  })}
-                </ol>
-              </nav>
-
-              <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-surface-2/40 px-3 py-2.5">
-                <button
-                  type="button"
-                  onClick={scrollToTop}
-                  className={cn(
-                    "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors hover:bg-muted hover:text-foreground",
-                    showBackToTop ? "text-foreground" : "text-muted-foreground",
-                  )}
-                >
-                  <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{tr("legal.backToTop")}</span>
-                </button>
-
-                <Link
-                  to={siblingTo}
-                  className="inline-flex min-h-8 items-center rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  {siblingShortLabel}
-                </Link>
-              </div>
+            <div>
+              <span className="data-label">{tr("legal.quickOutline")}</span>
             </div>
-          </aside>
 
-          {/* Right reading stream */}
-          <div className="min-w-0 space-y-6">
-            <article className="panel divide-y divide-border overflow-hidden">
+            <nav
+              aria-label={tr("legal.sectionLinksAria")}
+              className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2"
+            >
               {sections.map((sec, idx) => {
-                const Icon = sec.icon;
                 const isActive = activeId === sec.id;
-                const isCopied = copiedId === sec.id;
                 const num = formatIndex(idx);
-
                 return (
-                  <section
+                  <a
                     key={sec.id}
-                    id={sec.id}
-                    aria-labelledby={`legal-heading-${sec.id}`}
+                    href={`#${sec.id}`}
+                    aria-current={isActive ? "location" : undefined}
+                    onClick={(e) => handleAnchorClick(e, sec.id)}
                     className={cn(
-                      "relative scroll-mt-32 p-5 transition-colors sm:p-7 lg:scroll-mt-24",
-                      idx >= 2 && "cv-section",
-                      isActive && "bg-surface-2/30",
+                      "flex min-h-11 items-center gap-2.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors",
+                      isActive
+                        ? "border-primary/50 bg-primary/10 text-foreground"
+                        : "border-border bg-background/60 text-muted-foreground hover:border-primary/40 hover:text-foreground",
                     )}
                   >
                     <span
-                      aria-hidden="true"
                       className={cn(
-                        "absolute inset-y-5 start-0 w-0.5 rounded-e-full bg-primary-fill transition-opacity",
-                        isActive ? "opacity-100" : "opacity-0",
+                        "shrink-0 font-mono text-[11px] font-semibold tabular-nums",
+                        isActive ? "text-primary" : "text-muted-foreground",
                       )}
-                    />
-
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex min-w-0 items-start gap-3">
-                        <span
-                          className={cn(
-                            "mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-md transition-colors",
-                            isActive
-                              ? "bg-primary/15 text-primary"
-                              : "bg-surface-2 text-muted-foreground",
-                          )}
-                        >
-                          <Icon className="h-4 w-4" aria-hidden="true" />
-                        </span>
-
-                        <h2
-                          id={`legal-heading-${sec.id}`}
-                          className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-balance text-base font-bold tracking-tight text-foreground sm:text-lg"
-                        >
-                          <span
-                            className={cn(
-                              "font-mono text-xs font-semibold tabular-nums",
-                              isActive ? "text-primary" : "text-muted-foreground",
-                            )}
-                          >
-                            {num}
-                          </span>
-                          <span>{sec.title}</span>
-                        </h2>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => void handleCopySectionLink(sec.id)}
-                        aria-label={tr("legal.copySectionLinkAria", { title: sec.title })}
-                        title={tr("legal.copySectionLink")}
-                        className="touch-44 grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground print:hidden"
-                      >
-                        {isCopied ? (
-                          <Check className="h-4 w-4 text-success" aria-hidden="true" />
-                        ) : (
-                          <Link2 className="h-4 w-4" aria-hidden="true" />
-                        )}
-                      </button>
-                    </div>
-
-                    <div className="mt-4 max-w-[68ch] space-y-3 text-sm leading-relaxed text-muted-foreground sm:ps-11">
-                      {sec.paragraphs.map((paragraph) => (
-                        <p key={paragraph}>{paragraph}</p>
-                      ))}
-                      {sec.bullets ? (
-                        <ul className="list-disc space-y-2 ps-5 text-sm leading-relaxed text-muted-foreground">
-                          {sec.bullets.map((bullet) => (
-                            <li key={bullet}>{bullet}</li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </div>
-                  </section>
+                    >
+                      {num}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{sec.shortTitle}</span>
+                  </a>
                 );
               })}
-            </article>
+            </nav>
+          </section>
 
-            {/* Related navigation callout */}
-            <div className="panel flex flex-col items-start justify-between gap-4 bg-surface-2/50 p-5 sm:flex-row sm:items-center sm:p-6 print:hidden">
-              <div>
-                <h2 className="text-sm font-semibold text-foreground">{relatedTitle}</h2>
-                <p className="mt-1 text-xs text-muted-foreground">{relatedDesc}</p>
+          {/* Main 2-column reading layout */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[276px_minmax(0,1fr)] lg:items-start lg:gap-8">
+            {/* Desktop sticky TOC rail */}
+            <aside className="hidden lg:sticky lg:top-24 lg:block print:hidden">
+              <div className="panel flex max-h-[calc(100dvh-7.5rem)] flex-col overflow-hidden">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
+                  <span className="data-label">{tr("legal.contents")}</span>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-foreground">
+                    {activeNumber} / {totalNumber}
+                  </span>
+                </div>
+
+                {/* Scroll progress fill */}
+                <div className="h-0.5 w-full shrink-0 bg-border/60" aria-hidden="true">
+                  <div
+                    ref={desktopProgressRef}
+                    className="h-full w-full origin-left bg-primary-fill will-change-transform rtl:origin-right"
+                    style={{ transform: "scaleX(0)" }}
+                  />
+                </div>
+
+                <nav
+                  ref={desktopNavRef}
+                  aria-label={tr("legal.contentsNavAria")}
+                  className="flex-1 overflow-y-auto px-3 py-3"
+                >
+                  <ol className="relative ms-1.5 space-y-0.5 border-s border-border">
+                    {sections.map((sec, idx) => {
+                      const isActive = activeId === sec.id;
+                      const num = formatIndex(idx);
+                      return (
+                        <li key={sec.id}>
+                          <a
+                            href={`#${sec.id}`}
+                            title={sec.title}
+                            data-toc-id={sec.id}
+                            aria-current={isActive ? "location" : undefined}
+                            onClick={(e) => handleAnchorClick(e, sec.id)}
+                            className={cn(
+                              "relative flex items-start gap-2.5 rounded-e-lg py-2 ps-3.5 pe-2.5 text-xs transition-colors",
+                              isActive
+                                ? "bg-cobalt-soft font-semibold text-foreground"
+                                : "font-medium text-muted-foreground hover:bg-surface-2/70 hover:text-foreground",
+                            )}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                "absolute inset-y-1.5 -start-px w-0.5 rounded-full bg-primary-fill transition-opacity",
+                                isActive ? "opacity-100" : "opacity-0",
+                              )}
+                            />
+                            <span
+                              className={cn(
+                                "mt-px shrink-0 font-mono text-[11px] tabular-nums",
+                                isActive ? "font-semibold text-primary" : "text-muted-foreground",
+                              )}
+                            >
+                              {num}
+                            </span>
+                            <span className="min-w-0 leading-snug">{sec.shortTitle}</span>
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </nav>
+
+                <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-surface-2/40 px-3 py-2.5">
+                  <button
+                    type="button"
+                    onClick={scrollToTop}
+                    className={cn(
+                      "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors hover:bg-muted hover:text-foreground",
+                      showBackToTop ? "text-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tr("legal.backToTop")}</span>
+                  </button>
+
+                  <Link
+                    to={siblingTo}
+                    className="inline-flex min-h-8 items-center rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    {siblingShortLabel}
+                  </Link>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" variant="ghost" size="sm" onClick={scrollToTop}>
-                  <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{tr("legal.backToTop")}</span>
-                </Button>
-                <Button asChild variant="outline" size="sm">
-                  <Link to={siblingTo}>{siblingLabel}</Link>
-                </Button>
-                {billingVisible ? (
-                  <Button asChild size="sm">
-                    <Link to="/pricing">{tr("legal.viewPricing")}</Link>
+            </aside>
+
+            {/* Right reading stream */}
+            <div className="min-w-0 space-y-6">
+              <article className="panel divide-y divide-border overflow-hidden">
+                {sections.map((sec, idx) => {
+                  const Icon = sec.icon;
+                  const isActive = activeId === sec.id;
+                  const isCopied = copiedId === sec.id;
+                  const num = formatIndex(idx);
+
+                  return (
+                    <section
+                      key={sec.id}
+                      id={sec.id}
+                      aria-labelledby={`legal-heading-${sec.id}`}
+                      className={cn(
+                        "relative scroll-mt-32 p-5 transition-colors sm:p-7 lg:scroll-mt-24",
+                        idx >= 2 && "cv-section",
+                        isActive && "bg-surface-2/30",
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "absolute inset-y-5 start-0 w-0.5 rounded-e-full bg-primary-fill transition-opacity",
+                          isActive ? "opacity-100" : "opacity-0",
+                        )}
+                      />
+
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span
+                            className={cn(
+                              "mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-md transition-colors",
+                              isActive
+                                ? "bg-primary/15 text-primary"
+                                : "bg-surface-2 text-muted-foreground",
+                            )}
+                          >
+                            <Icon className="h-4 w-4" aria-hidden="true" />
+                          </span>
+
+                          <h2
+                            id={`legal-heading-${sec.id}`}
+                            className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-balance text-base font-bold tracking-tight text-foreground sm:text-lg"
+                          >
+                            <span
+                              className={cn(
+                                "font-mono text-xs font-semibold tabular-nums",
+                                isActive ? "text-primary" : "text-muted-foreground",
+                              )}
+                            >
+                              {num}
+                            </span>
+                            <span>{sec.title}</span>
+                          </h2>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleCopySectionLink(sec.id)}
+                          aria-label={tr("legal.copySectionLinkAria", { title: sec.title })}
+                          title={tr("legal.copySectionLink")}
+                          className="touch-44 grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground print:hidden"
+                        >
+                          {isCopied ? (
+                            <Check className="h-4 w-4 text-success" aria-hidden="true" />
+                          ) : (
+                            <Link2 className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="mt-4 max-w-[68ch] space-y-3 text-sm leading-relaxed text-muted-foreground sm:ps-11">
+                        {sec.paragraphs.map((paragraph) => (
+                          <p key={paragraph}>{paragraph}</p>
+                        ))}
+                        {sec.bullets ? (
+                          <ul className="list-disc space-y-2 ps-5 text-sm leading-relaxed text-muted-foreground">
+                            {sec.bullets.map((bullet) => (
+                              <li key={bullet}>{bullet}</li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    </section>
+                  );
+                })}
+              </article>
+
+              {/* Related navigation callout */}
+              <div className="panel flex flex-col items-start justify-between gap-4 bg-surface-2/50 p-5 sm:flex-row sm:items-center sm:p-6 print:hidden">
+                <div>
+                  <h2 className="text-sm font-semibold text-foreground">{relatedTitle}</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">{relatedDesc}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" variant="ghost" size="sm" onClick={scrollToTop}>
+                    <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tr("legal.backToTop")}</span>
                   </Button>
-                ) : null}
+                  <Button asChild variant="outline" size="sm">
+                    <Link to={siblingTo}>{siblingLabel}</Link>
+                  </Button>
+                  {billingVisible ? (
+                    <Button asChild size="sm">
+                      <Link to="/pricing">{tr("legal.viewPricing")}</Link>
+                    </Button>
+                  ) : null}
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </MobileCurvedSheet>
       </div>
 
-      {/* Mobile / Tablet floating TOC dock */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] lg:hidden print:hidden">
+      {/* Mobile / Tablet floating TOC dock — clears MobileCarouselNav cleanly on < 768px */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(98px+env(safe-area-inset-bottom))] z-30 px-4 md:bottom-4 lg:hidden print:hidden">
         <div
           aria-hidden={!showFloatingDock}
           className={cn(
-            "relative mx-auto flex max-w-md items-center gap-1 overflow-hidden rounded-lg border border-border bg-surface/95 p-1.5 shadow-sm backdrop-blur transition-[transform,opacity] duration-200 ease-smooth",
+            "relative mx-auto flex max-w-md items-center gap-1 overflow-hidden rounded-2xl border border-border-hover bg-popover p-1.5 shadow-(--shadow-popover) backdrop-blur-xl transition-[transform,opacity] duration-200 ease-smooth",
             showFloatingDock
               ? "pointer-events-auto translate-y-0 opacity-100"
               : "pointer-events-none translate-y-4 opacity-0",

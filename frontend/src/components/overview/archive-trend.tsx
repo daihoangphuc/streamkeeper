@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { fmtBytes, fmtDuration } from "@/lib/format";
+import { CHART_CLASSES } from "@/lib/chart-theme";
 import type { Lang } from "@/lib/i18n";
 import type { ArchiveDayOut } from "@/lib/api-types";
 import { TrendStat } from "./kpi";
@@ -39,11 +40,11 @@ export function TrendLegend(props: { lang?: Lang }) {
   return (
     <div className="flex items-center gap-3 data-label">
       <span className="flex items-center gap-1.5">
-        <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-primary-fill/40 to-primary-fill" />
+        <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-chart-1/40 to-chart-1" />
         storage
       </span>
       <span className="flex items-center gap-1.5">
-        <span className="h-1.5 w-1.5 rounded-full bg-signal" />
+        <span className="h-1.5 w-1.5 rounded-full bg-chart-2" />
         recordings
       </span>
     </div>
@@ -157,9 +158,9 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
         <div className="relative h-44">
           {/* Horizontal gridlines */}
           <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
-            <span className="h-px w-full bg-border/70" />
-            <span className="h-px w-full bg-border/40" />
-            <span className="h-px w-full bg-border/70" />
+            <span className={`w-full ${CHART_CLASSES.gridLine}`} />
+            <span className={`w-full ${CHART_CLASSES.gridLine}`} />
+            <span className={`w-full ${CHART_CLASSES.gridLine}`} />
           </div>
 
           {/* Storage bars */}
@@ -187,9 +188,9 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
                 >
                   {d.bytes > 0 ? (
                     <div
-                      className={`w-full rounded-t-sm bg-gradient-to-t from-primary-fill/35 via-primary-fill/75 to-primary-fill transition-opacity ${
+                      className={`w-full rounded-t-md transition-opacity ${CHART_CLASSES.primaryBar} ${
                         isHovered
-                          ? "opacity-100 ring-2 ring-primary"
+                          ? "opacity-100 ring-2 ring-chart-1/60"
                           : "opacity-85 group-hover:opacity-100"
                       }`}
                       style={{ height: `${pct}%` }}
@@ -197,7 +198,7 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
                   ) : (
                     <div
                       className={`h-1 w-full rounded-sm bg-border/60 transition-colors ${
-                        isHovered ? "bg-primary/40 ring-1 ring-primary" : "group-hover:bg-border"
+                        isHovered ? "bg-chart-1/40 ring-1 ring-chart-1" : "group-hover:bg-border"
                       }`}
                     />
                   )}
@@ -217,8 +218,8 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
               d={linePath}
               fill="none"
               stroke="currentColor"
-              strokeWidth={0.8}
-              className="text-signal"
+              strokeWidth={1.2}
+              className={CHART_CLASSES.secondaryStroke}
               vectorEffect="non-scaling-stroke"
             />
           </svg>
@@ -226,8 +227,8 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
             {points.map((p) => (
               <span
                 key={p.day.key}
-                className={`absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-surface bg-signal transition-transform ${
-                  hoveredDay?.key === p.day.key ? "scale-150 ring-2 ring-signal/50" : ""
+                className={`absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-transform ${CHART_CLASSES.secondaryDot} ${
+                  hoveredDay?.key === p.day.key ? "scale-150 ring-2 ring-chart-2/50" : ""
                 }`}
                 style={{ left: `${p.x}%`, top: `${p.y}%` }}
               />
@@ -263,14 +264,14 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
             className="pointer-events-none fixed z-[9999] -translate-x-1/2 -translate-y-full"
             style={{ left: tooltip.x, top: tooltip.y - 8 }}
           >
-            <div className="rounded-md border border-primary/30 bg-popover px-3 py-2 font-mono text-xs tabular-nums shadow-(--shadow-popover) ring-1 ring-border">
+            <div className={`${CHART_CLASSES.tooltipSurface} font-mono tabular-nums`}>
               <div className="mb-1 font-semibold text-foreground">{tooltip.day.dateStr}</div>
               <div className="space-y-0.5 text-muted-foreground">
                 <div>
-                  Storage: <strong className="text-primary">{fmtBytes(tooltip.day.bytes)}</strong>
+                  Storage: <strong className="text-chart-1">{fmtBytes(tooltip.day.bytes)}</strong>
                 </div>
                 <div>
-                  Recordings: <strong className="text-signal">{tooltip.day.count}</strong>
+                  Recordings: <strong className="text-chart-2">{tooltip.day.count}</strong>
                 </div>
                 <div>
                   Duration:{" "}
@@ -279,7 +280,7 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
               </div>
             </div>
             {/* Tooltip arrow */}
-            <div className="mx-auto h-2 w-2 -translate-y-px rotate-45 border-b border-r border-primary/30 bg-popover" />
+            <div className="mx-auto h-2 w-2 -translate-y-px rotate-45 border-b border-r border-border-hover bg-popover" />
           </div>,
           document.body,
         )}

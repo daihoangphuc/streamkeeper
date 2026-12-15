@@ -1,36 +1,33 @@
 @import "tailwindcss" source(none);
 @import "tw-animate-css";
+@import "./styles/tokens.css";
 @source "../src";
 
 @custom-variant dark (&:is(.dark *));
 
 /*
- * StreamKeeper — broadcast signal desk.
+ * StreamKeeper — Unified Obsidian / Royal Cobalt / Vibrant Coral Design System.
  *
- * This file is the single source of truth for the visual language. Route files
- * consume tokens/utilities only; never hard-code a colour or a font family in a
- * component. See DESIGN_SYSTEM.md for the rationale behind every choice.
- *
- * Colour is reserved: tally red = LIVE, amber = REC, cyan = data, green = healthy.
- * Nothing decorative uses those hues.
+ * Single source of truth for typography, Tailwind v4 `@theme inline` token mappings,
+ * surfaces, aurora ambience, and mobile web navigation primitives.
  */
 
 /* Metric-matched local font fallbacks to eliminate CLS during swap */
 @font-face {
-  font-family: "IBM Plex Sans Fallback";
+  font-family: "Inter Fallback";
   src: local("Segoe UI"), local("Arial");
   size-adjust: 100%;
-  ascent-override: 102%;
-  descent-override: 27%;
+  ascent-override: 97%;
+  descent-override: 24%;
   line-gap-override: 0%;
 }
 
 @font-face {
-  font-family: "Chakra Petch Fallback";
+  font-family: "Space Grotesk Fallback";
   src: local("Segoe UI"), local("Arial");
-  size-adjust: 102%;
-  ascent-override: 98%;
-  descent-override: 26%;
+  size-adjust: 101%;
+  ascent-override: 96%;
+  descent-override: 24%;
   line-gap-override: 0%;
 }
 
@@ -40,8 +37,7 @@
   --default-transition-duration: 150ms;
   --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Radius is a hierarchy, not one value on everything:
-     4px controls -> 6px inputs -> 8px panels -> 12px dialogs. */
+  /* Intentional radius scale: 8px pills/badges -> 10px compact buttons -> 12px CTAs -> 16px cards */
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -49,36 +45,61 @@
   --radius-2xl: calc(var(--radius) + 8px);
 
   --font-sans:
-    "IBM Plex Sans", "IBM Plex Sans Fallback", "Segoe UI", system-ui, -apple-system,
-    BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Chakra Petch", "Chakra Petch Fallback", "IBM Plex Sans", system-ui, sans-serif;
+    "Inter", "Inter Fallback", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-display:
+    "Space Grotesk", "Space Grotesk Fallback", "Inter", system-ui, -apple-system, sans-serif;
   --font-mono:
     "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     "Courier New", monospace;
 
+  /* Core semantic palette mapped from tokens.css */
+  --color-brand-obsidian: var(--brand-obsidian);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-canvas: var(--bg-canvas);
   --color-surface: var(--surface);
+  --color-surface-1: var(--bg-surface-1);
   --color-surface-2: var(--surface-2);
+  --color-glass: var(--bg-glass);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
+
   --color-primary: var(--primary);
+  --color-primary-display: var(--accent-primary-display);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary-fill: var(--primary-fill);
   --color-primary-fill-hover: var(--primary-fill-hover);
   --color-primary-fill-foreground: var(--primary-fill-foreground);
   --color-primary-fill-border: var(--primary-fill-border);
+
+  --color-coral: var(--brand-coral);
+  --color-coral-soft: var(--accent-coral-soft);
+  --color-coral-border: var(--accent-coral-border);
+  --color-coral-text: var(--accent-coral-text);
+
+  --color-cobalt: var(--accent-secondary);
+  --color-cobalt-soft: var(--accent-secondary-soft);
+  --color-cobalt-border: var(--accent-secondary-border);
+  --color-cobalt-text: var(--accent-secondary-text);
+
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-text-muted: var(--text-muted);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+
   --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-hover: var(--border-hover);
+  --color-border-accent-coral: var(--border-accent-coral);
+  --color-border-accent-blue: var(--border-accent-blue);
   --color-input: var(--input);
   --color-input-bg: var(--input-bg);
   --color-control-bg: var(--control-bg);
@@ -91,6 +112,10 @@
 
   --color-live: var(--live);
   --color-live-foreground: var(--live-foreground);
+  --color-status-live: var(--status-live);
+  --color-status-live-soft: var(--status-live-soft);
+  --color-status-live-border: var(--status-live-border);
+  --color-status-live-text: var(--status-live-text);
   --color-record: var(--record);
   --color-record-foreground: var(--record-foreground);
   --color-signal: var(--signal);
@@ -105,6 +130,8 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-chart-grid: var(--chart-grid);
+
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -115,195 +142,6 @@
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
-/*
- * Light theme (default when no .dark class on <html>).
- * Derived from the broadcast-graphite dark identity: cool-slate tinted canvas,
- * pure white panels with soft two-layer elevation, dual-role amber accent
- * (bright warm amber for fills, deep accessible amber for text/links/focus),
- * and WCAG AA status signals (>=5:1 even on tinted chips).
- */
-:root {
-  --radius: 0.5rem;
-
-  --background: oklch(0.968 0.004 255);
-  --foreground: oklch(0.205 0.016 255);
-  --surface: oklch(1 0 0);
-  --surface-2: oklch(0.952 0.006 255);
-  --surface-terminal: oklch(0.952 0.006 255);
-
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.205 0.016 255);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.205 0.016 255);
-
-  /* Dual-role amber accent: --primary for text/links/chips (>=5.5:1 on white),
-     --primary-fill for primary CTAs, active tabs, checkboxes & progress bars. */
-  --primary: oklch(0.5 0.135 58);
-  --primary-foreground: oklch(0.99 0.005 60);
-  --primary-fill: oklch(0.79 0.14 68);
-  --primary-fill-hover: oklch(0.745 0.145 65);
-  --primary-fill-foreground: oklch(0.16 0.02 60);
-  --primary-fill-border: transparent;
-
-  --secondary: oklch(0.94 0.006 255);
-  --secondary-foreground: oklch(0.22 0.016 255);
-  --muted: oklch(0.945 0.006 255);
-  --muted-foreground: oklch(0.455 0.016 255);
-  --accent: oklch(0.935 0.008 255);
-  --accent-foreground: oklch(0.205 0.016 255);
-  --destructive: oklch(0.485 0.205 25);
-  --destructive-foreground: oklch(0.99 0.005 255);
-
-  /* Silky translucent slate hairlines: blend smoothly on every light surface
-     without harsh wireframe edges. Interactive depth is reinforced by soft shadows. */
-  --border: oklch(0.2 0.02 255 / 0.09);
-  --input: oklch(0.2 0.02 255 / 0.15);
-  --input-bg: oklch(1 0 0);
-  --control-bg: oklch(1 0 0);
-  --checkbox-border: oklch(0.2 0.02 255 / 0.26);
-  --header-bg: oklch(1 0 0 / 0.88);
-  --header-bg-solid: oklch(1 0 0);
-  --footer-bg: oklch(1 0 0);
-  --overlay: oklch(0.16 0.02 255 / 0.42);
-  --grid-line: oklch(0.2 0.02 255 / 0.045);
-  --ring: oklch(0.52 0.14 58);
-
-  --shadow-panel:
-    0 1px 2px oklch(0.2 0.02 255 / 0.04), 0 6px 20px -8px oklch(0.2 0.02 255 / 0.07);
-  --shadow-control:
-    0 1px 2px oklch(0.2 0.02 255 / 0.05), 0 0 0 0.5px oklch(0.2 0.02 255 / 0.03);
-  --shadow-primary:
-    0 1px 2px oklch(0.45 0.12 58 / 0.18), inset 0 -1px 0 oklch(0.45 0.12 58 / 0.16);
-  --shadow-input: inset 0 1px 2px oklch(0.2 0.02 255 / 0.035);
-  --shadow-header: 0 1px 3px oklch(0.2 0.02 255 / 0.035);
-  --shadow-popover:
-    0 8px 24px -4px oklch(0.2 0.02 255 / 0.1), 0 2px 6px -1px oklch(0.2 0.02 255 / 0.05);
-
-  --live: oklch(0.49 0.205 26);
-  --live-foreground: oklch(0.99 0.01 30);
-  --record: oklch(0.49 0.138 60);
-  --record-foreground: oklch(0.99 0.005 68);
-  --signal: oklch(0.455 0.12 222);
-  --signal-foreground: oklch(0.99 0.005 240);
-  --success: oklch(0.455 0.13 155);
-  --success-foreground: oklch(0.99 0.005 155);
-  --warn: oklch(0.485 0.125 82);
-  --warn-foreground: oklch(0.99 0.005 88);
-
-  --chart-1: oklch(0.49 0.205 26);
-  --chart-2: oklch(0.49 0.138 60);
-  --chart-3: oklch(0.455 0.12 222);
-  --chart-4: oklch(0.455 0.13 155);
-  --chart-5: oklch(0.5 0.17 300);
-
-  --sidebar: oklch(0.985 0.003 255);
-  --sidebar-foreground: oklch(0.26 0.016 255);
-  --sidebar-primary: oklch(0.5 0.135 58);
-  --sidebar-primary-foreground: oklch(0.99 0.005 60);
-  --sidebar-accent: oklch(0.945 0.006 255);
-  --sidebar-accent-foreground: oklch(0.205 0.016 255);
-  --sidebar-border: oklch(0.2 0.02 255 / 0.09);
-  --sidebar-ring: oklch(0.52 0.14 58);
-
-  --scrollbar-thumb: oklch(0.68 0.012 255);
-  --scrollbar-track: oklch(0.945 0.006 255);
-
-  --brand-tiktok-bg: #010101;
-  --brand-tiktok-fg: #ffffff;
-  --brand-tiktok-icon: #25f4ee;
-  --brand-tiktok-glow: #fe2c55;
-  --brand-dark-bg: #0f1116;
-  --brand-dark-fg: #ffffff;
-}
-
-/* Broadcast graphite palette — active when <html class="dark">. */
-.dark {
-  --background: oklch(0.135 0.012 255);
-  --foreground: oklch(0.94 0.006 255);
-  --surface: oklch(0.175 0.014 255);
-  --surface-2: oklch(0.215 0.016 255);
-  --surface-terminal: color-mix(in oklab, var(--background) 92%, black);
-
-  --card: oklch(0.175 0.014 255);
-  --card-foreground: oklch(0.94 0.006 255);
-  --popover: oklch(0.19 0.015 255);
-  --popover-foreground: oklch(0.94 0.006 255);
-
-  --primary: oklch(0.79 0.14 68); /* tally amber — main action */
-  --primary-foreground: oklch(0.16 0.02 60);
-  --primary-fill: oklch(0.79 0.14 68);
-  --primary-fill-hover: color-mix(in oklab, oklch(0.79 0.14 68) 90%, transparent);
-  --primary-fill-foreground: oklch(0.16 0.02 60);
-  --primary-fill-border: transparent;
-
-  --secondary: oklch(0.24 0.016 255);
-  --secondary-foreground: oklch(0.94 0.006 255);
-  --muted: oklch(0.22 0.014 255);
-  --muted-foreground: oklch(0.68 0.016 255);
-  --accent: oklch(0.26 0.018 255);
-  --accent-foreground: oklch(0.94 0.006 255);
-  --destructive: oklch(0.735 0.17 25);
-  --destructive-foreground: oklch(0.13 0.02 25);
-
-  --border: oklch(0.27 0.015 255);
-  --input: oklch(0.34 0.016 255);
-  --input-bg: color-mix(in oklab, var(--background) 60%, transparent);
-  --control-bg: var(--background);
-  --checkbox-border: var(--primary);
-  --header-bg: color-mix(in oklab, var(--background) 85%, transparent);
-  --header-bg-solid: color-mix(in oklab, var(--background) 95%, transparent);
-  --footer-bg: color-mix(in oklab, var(--surface) 40%, transparent);
-  --overlay: oklch(0 0 0 / 0.78);
-  --grid-line: color-mix(in oklab, var(--border) 45%, transparent);
-  --ring: oklch(0.79 0.14 68);
-
-  --shadow-panel: none;
-  --shadow-control: none;
-  --shadow-primary: none;
-  --shadow-input: none;
-  --shadow-header: none;
-  --shadow-popover: 0 10px 25px -5px oklch(0 0 0 / 0.55), 0 4px 10px -4px oklch(0 0 0 / 0.4);
-
-  /* status signals — reserved for status only */
-  --live: oklch(0.735 0.17 27);
-  --live-foreground: oklch(0.13 0.02 27);
-  --record: oklch(0.79 0.15 70);
-  --record-foreground: oklch(0.16 0.02 70);
-  --signal: oklch(0.76 0.13 220);
-  --signal-foreground: oklch(0.14 0.02 240);
-  --success: oklch(0.73 0.15 155);
-  --success-foreground: oklch(0.14 0.02 155);
-  --warn: oklch(0.8 0.14 92);
-  --warn-foreground: oklch(0.16 0.02 92);
-
-  --chart-1: oklch(0.735 0.17 27);
-  --chart-2: oklch(0.79 0.15 70);
-  --chart-3: oklch(0.76 0.13 220);
-  --chart-4: oklch(0.73 0.15 155);
-  --chart-5: oklch(0.68 0.18 300);
-
-  --sidebar: oklch(0.115 0.011 255);
-  --sidebar-foreground: oklch(0.85 0.01 255);
-  --sidebar-primary: oklch(0.79 0.14 68);
-  --sidebar-primary-foreground: oklch(0.16 0.02 60);
-  --sidebar-accent: oklch(0.2 0.014 255);
-  --sidebar-accent-foreground: oklch(0.95 0.006 255);
-  --sidebar-border: oklch(0.23 0.013 255);
-  --sidebar-ring: oklch(0.79 0.14 68);
-
-  --scrollbar-thumb: oklch(0.36 0.014 255);
-  --scrollbar-track: oklch(0.16 0.012 255);
-
-  --brand-tiktok-bg: #161823;
-  --brand-tiktok-fg: #ffffff;
-  --brand-tiktok-icon: #25f4ee;
-  --brand-tiktok-glow: #fe2c55;
-  --brand-dark-bg: #0f1116;
-  --brand-dark-fg: #ffffff;
-
-  color-scheme: dark;
-}
-
 @layer base {
   *,
   ::before,
@@ -312,13 +150,12 @@
   }
   html {
     color-scheme: light;
-    accent-color: var(--color-primary);
+    accent-color: var(--color-primary-fill);
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
     background-color: var(--color-background);
     font-family: var(--font-sans);
     -webkit-text-size-adjust: 100%;
     scroll-behavior: smooth;
-    /* KHONG khoá width=device-width: cho phép user zoom trên mobile (a11y). */
     tab-size: 4;
     -webkit-tap-highlight-color: transparent;
   }
@@ -334,14 +171,17 @@
     :root,
     .dark {
       --border: CanvasText;
+      --border-subtle: CanvasText;
       --input: ButtonBorder;
       --ring: Highlight;
       --shadow-panel: none;
       --shadow-control: none;
       --shadow-primary: none;
+      --shadow-primary-hover: none;
       --shadow-input: none;
       --shadow-header: none;
       --shadow-popover: none;
+      --featured-shadow: none;
     }
   }
   body {
@@ -353,7 +193,6 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
-  /* Mọi form control, button, input, select, dialog đều kế thừa font-sans. */
   button,
   input,
   optgroup,
@@ -369,8 +208,8 @@
   select,
   select option,
   select optgroup {
-    background-color: var(--color-popover);
-    color: var(--color-popover-foreground);
+    background-color: var(--bg-surface-2);
+    color: var(--text-primary);
   }
 
   .font-display,
@@ -394,7 +233,7 @@
     font-family: var(--font-sans);
   }
 
-  /* Một focus ring thống nhất, nhìn rõ bằng keyboard. */
+  /* Consistent high-visibility keyboard focus ring */
   :where(a, button, input, select, textarea, [tabindex]):focus-visible {
     outline: 2px solid var(--color-ring);
     outline-offset: 2px;
@@ -402,11 +241,10 @@
   }
 
   ::selection {
-    background: color-mix(in oklab, var(--color-primary) 35%, transparent);
-    color: var(--color-foreground);
+    background: color-mix(in oklab, var(--brand-coral) 32%, transparent);
+    color: var(--text-primary);
   }
 
-  /* Con trỏ bàn tay + touch-action: manipulation cho mọi control tương tác. */
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
   [role="tab"]:not([aria-disabled="true"]),
@@ -439,8 +277,6 @@
     cursor: not-allowed !important;
   }
 
-  /* Tôn trọng prefers-reduced-motion: tắt hiệu ứng trang trí, nhưng vẫn giữ
-     spinner chỉ báo tiến độ quay nhẹ để người dùng biết video/trang đang tải. */
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
@@ -455,6 +291,24 @@
       animation-duration: 1.2s !important;
       animation-iteration-count: infinite !important;
     }
+  }
+}
+
+/* Legacy scrollbar fallback for browsers without scrollbar-color (Modern Web Guidance) */
+@supports not (scrollbar-color: auto) {
+  html {
+    scrollbar-width: auto;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
   }
 }
 
@@ -525,7 +379,6 @@
   transform-origin: left center;
 }
 
-/* Soft opacity-only reveal when real data replaces a skeleton (zero vertical jump, readable on frame 1). */
 @keyframes sk-fade-in {
   from {
     opacity: 0.35;
@@ -536,7 +389,28 @@
 }
 
 @utility sk-fade-in {
-  animation: sk-fade-in 100ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: sk-fade-in 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sk-page-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@utility sk-page-enter {
+  animation: sk-page-enter 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-page-enter {
+    animation: none;
+  }
 }
 
 /* Smooth Dark <-> Light circular reveal via View Transitions API */
@@ -554,16 +428,12 @@
   z-index: 9999;
 }
 
-/* Disable element color transitions during View Transition snapshot capture
-   so the new snapshot captures final tokens cleanly without double-fade ghosting. */
 html[data-theme-transition="true"] *,
 html[data-theme-transition="true"] *::before,
 html[data-theme-transition="true"] *::after {
   transition: none !important;
 }
 
-/* Scoped 240ms fallback fade for browsers without View Transitions API (Firefox).
-   Removed immediately after 240ms so HLS playback and tables pay zero overhead. */
 html.theme-transitioning,
 html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
   transition-property: background-color, border-color, color, fill, stroke !important;
@@ -571,24 +441,275 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
-/* Instrument panel: flat in dark mode, hairline + whisper elevation in light mode. */
+/* ── Signature Surface Utilities ────────────────────────────────────────────── */
+
+/* Standard card / panel: surface-1 + subtle top-to-bottom navy sheen + 1px crisp border */
 @utility panel {
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface-1);
+  background-image: var(--surface-sheen);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
   box-shadow: var(--shadow-panel);
 }
 
 @utility panel-raised {
-  background-color: var(--color-surface-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.875rem;
+}
+
+@utility panel-glass {
+  background-color: var(--bg-glass);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+  box-shadow: var(--shadow-panel);
+}
+
+/* Featured / Highlighted Card (Pro Plan, Active Live Card, Primary KPI):
+   Dual-tone coral top -> obsidian center -> cobalt bottom with gradient border mask */
+@layer components {
+  .card-featured {
+    position: relative;
+    border-radius: 1rem;
+    background: var(--featured-bg);
+    box-shadow: var(--featured-shadow);
+    isolation: isolate;
+  }
+
+  .card-featured::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--featured-border-grad);
+    -webkit-mask:
+      linear-gradient(#fff 0 0) content-box,
+      linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#fff 0 0) content-box,
+      linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  /* Curved Sheet Content Container for Mobile Web (< 768px) */
+  .mobile-curved-sheet {
+    position: relative;
+  }
+
+  @media (max-width: 767.98px) {
+    .mobile-curved-sheet {
+      margin-inline: -1rem;
+      padding: 1.5rem 1rem 1.75rem;
+      border-radius: 1.625rem 1.625rem 0 0;
+      background-color: var(--bg-sheet-mobile);
+      backdrop-filter: blur(18px) saturate(150%);
+      -webkit-backdrop-filter: blur(18px) saturate(150%);
+      border-top: 1px solid var(--border-hover);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        0 -16px 40px -20px rgba(2, 7, 10, 0.55);
+    }
+
+    :root:not(.dark) .mobile-curved-sheet {
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.9),
+        0 -12px 32px -18px rgba(9, 49, 141, 0.14);
+    }
+  }
+
+  /* ── Mobile Center-Focus Spring Carousel Bottom Navigation Bar ────────────── */
+  .sk-carousel-shell {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    width: calc(100% - 24px);
+    max-width: 440px;
+    z-index: 45;
+    pointer-events: none;
+  }
+
+  .sk-carousel-pill {
+    position: relative;
+    height: 68px;
+    pointer-events: auto;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+  }
+
+  .sk-carousel-pill[data-dragging="true"] {
+    cursor: grabbing;
+  }
+
+  /* Pure border-radius glass blur layer on its own static GPU layer
+     (ZERO clip-path: path(), ZERO filter ancestor -> locked 120fps across all DPRs) */
+  .sk-carousel-blur-pill {
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    backdrop-filter: blur(20px) saturate(175%);
+    -webkit-backdrop-filter: blur(20px) saturate(175%);
+    transform: translateZ(0);
+    contain: strict;
+    pointer-events: none;
+  }
+
+  /* Single continuous SVG path renders pill + curved dome fill, ambient halo,
+     and unbroken 1px rim stroke on a static compositor layer */
+  .sk-carousel-svg {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -16px;
+    width: 100%;
+    height: 84px;
+    overflow: visible;
+    pointer-events: none;
+    transform: translateZ(0);
+    contain: layout style;
+    filter: var(--mobile-nav-drop-shadow);
+  }
+
+  /* Absolute viewport sits 34px above the 68px pill (ZERO margin collapsing,
+     ZERO mask-image offscreen copy -> per-item edge opacity runs purely on GPU) */
+  .sk-carousel-viewport {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -34px;
+    height: 102px;
+    overflow: hidden;
+    contain: layout style;
+  }
+
+  .sk-carousel-rail {
+    position: absolute;
+    left: 50%;
+    top: 34px;
+    height: 68px;
+    display: flex;
+    align-items: center;
+    will-change: transform;
+    backface-visibility: hidden;
+  }
+
+  .sk-carousel-item {
+    flex: 0 0 78px;
+    width: 78px;
+    height: 68px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    contain: layout style;
+    user-select: none;
+    -webkit-user-select: none;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    outline: none;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .sk-carousel-item:focus-visible .sk-carousel-orb-wrap {
+    outline: 2px solid var(--brand-coral);
+    outline-offset: 3px;
+  }
+
+  .sk-carousel-orb-wrap {
+    position: relative;
+    width: 48px;
+    height: 48px;
+    border-radius: 9999px;
+    display: grid;
+    place-items: center;
+    will-change: transform, opacity;
+    backface-visibility: hidden;
+  }
+
+  /* Glossy 3D coral orb smoothly fades in on GPU opacity as item glides into center */
+  .sk-carousel-orb-bg {
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    opacity: 0;
+    background: radial-gradient(circle at 32% 24%, #ffb096 0%, #fc734d 45%, #d94826 100%);
+    box-shadow:
+      0 8px 20px rgba(252, 115, 77, 0.55),
+      inset 0 1.5px 2px rgba(255, 255, 255, 0.55),
+      inset 0 -3px 6px rgba(138, 32, 8, 0.35);
+    pointer-events: none;
+    transform: translateZ(0);
+    will-change: opacity;
+    backface-visibility: hidden;
+  }
+
+  /* Top specular glass shine inside the 3D coral orb */
+  .sk-carousel-orb-bg::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    left: 9px;
+    right: 9px;
+    height: 15px;
+    border-radius: 9999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 100%);
+    pointer-events: none;
+  }
+
+  /* Dual stacked icon layers crossfade purely via GPU opacity (zero color repaint / reflow) */
+  .sk-carousel-icon-layer {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    z-index: 1;
+    will-change: opacity;
+    pointer-events: none;
+  }
+
+  .sk-carousel-icon-muted {
+    color: var(--mobile-nav-label-muted);
+    opacity: 1;
+  }
+
+  .sk-carousel-icon-active {
+    color: #02070a;
+    opacity: 0;
+  }
+
+  /* Constant font-weight 600 -> ZERO text layout reflow while dragging; emphasis via GPU scale3d + opacity */
+  .sk-carousel-label {
+    position: relative;
+    z-index: 1;
+    margin-top: -5px;
+    max-width: 74px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10.5px;
+    line-height: 1.15;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--mobile-nav-label-active);
+    will-change: transform, opacity;
+    backface-visibility: hidden;
+  }
 }
 
 /* Terminal / log readout used by node diagnostics. */
 @utility terminal {
   background-color: var(--surface-terminal);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -614,7 +735,7 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    background-color: var(--color-live);
+    background-color: currentColor;
     animation: pulse-live-ring 1.6s ease-out infinite;
     will-change: transform, opacity;
     pointer-events: none;
@@ -670,7 +791,7 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
 }
 
 /* ------------------------------------------------------------------ *
- * Responsive helpers (mobile-first). Desktop giữ nguyên.
+ * Responsive helpers (mobile-first).
  * ------------------------------------------------------------------ */
 
 .app-frame {
@@ -693,7 +814,6 @@ body:has(.app-frame) {
   overflow: clip;
 }
 
-/* Giữ icon nhỏ (24–32px) nhưng mở vùng chạm ra ~44x44px bằng pseudo-element. */
 @layer components {
   .touch-expand {
     position: relative;
@@ -705,7 +825,6 @@ body:has(.app-frame) {
     inset: -12px;
   }
 
-  /* Vùng chạm tối thiểu 44x44px dưới lg; từ lg giữ kích thước desktop. */
   @media (max-width: 1023.98px) {
     .touch-44 {
       min-height: 2.75rem;
@@ -714,16 +833,14 @@ body:has(.app-frame) {
   }
 }
 
-/* Chống tràn ngang: con trực tiếp của <main> không vượt quá <main>. */
 main > * {
   min-width: 0;
 }
 
 /* ------------------------------------------------------------------ *
- * Unified typography & layout tokens — áp dụng cho mọi trang.
+ * Unified typography & layout tokens — applied across all pages.
  * ------------------------------------------------------------------ */
 
-/* Lề + khoảng cách chuẩn: 16px mobile, 24px từ sm. */
 @layer components {
   .page-container {
     display: flex;
@@ -732,15 +849,15 @@ main > * {
     min-width: 0;
     gap: 1.5rem;
     padding: 1rem;
-    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    padding-bottom: calc(108px + env(safe-area-inset-bottom));
   }
 
   .page-header-title {
     font-family: var(--font-display);
     font-size: 1.25rem;
     line-height: 1.2;
-    font-weight: 600;
-    letter-spacing: -0.01em;
+    font-weight: 700;
+    letter-spacing: -0.025em;
     text-wrap: balance;
   }
 
@@ -754,8 +871,8 @@ main > * {
     font-family: var(--font-display);
     font-size: 1rem;
     line-height: 1.25;
-    font-weight: 600;
-    letter-spacing: -0.01em;
+    font-weight: 700;
+    letter-spacing: -0.02em;
     text-wrap: balance;
     color: var(--color-foreground);
   }
@@ -765,7 +882,7 @@ main > * {
     font-size: 1.75rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
     line-height: 1.1;
     color: var(--color-foreground);
   }
@@ -773,6 +890,7 @@ main > * {
   @media (min-width: 640px) {
     .page-container {
       padding: 1.5rem;
+      padding-bottom: calc(108px + env(safe-area-inset-bottom));
     }
 
     .page-header-title {
@@ -791,11 +909,22 @@ main > * {
       font-size: 2.25rem;
     }
   }
+
+  @media (min-width: 768px) {
+    .page-container {
+      padding-bottom: 1.5rem;
+    }
+  }
 }
 
 [data-user-shell="true"] .page-container {
   padding-inline: 0;
   padding-top: 0;
+}
+
+/* Safe bottom padding on mobile web pages so floating MobileCarouselNav never obscures content */
+@utility mobile-nav-safe-pad {
+  padding-bottom: calc(108px + env(safe-area-inset-bottom));
 }
 
 /* Deferred rendering for strictly below-the-fold sections (Modern Web Guidance). */
@@ -841,7 +970,7 @@ main > * {
   scrollbar-width: thin;
 }
 
-/* Sentence case, không ALL-CAPS: nhãn là thông tin, không phải trang trí. */
+/* Sentence case, never ALL-CAPS: labels convey info, not decoration. */
 @utility section-eyebrow {
   font-family: var(--font-mono);
   font-size: 0.6875rem;
@@ -863,11 +992,6 @@ main > * {
   color: var(--color-muted-foreground);
 }
 
-/*
- * data-label: the one label treatment for the whole console.
- * Sentence case (never ALL-CAPS), mono, quiet — replaces the many ad-hoc
- * "font-mono text-[10px] uppercase tracking-wider" strings in route files.
- */
 @utility data-label {
   font-family: var(--font-mono);
   font-size: 0.6875rem;
@@ -876,56 +1000,53 @@ main > * {
   color: var(--color-muted-foreground);
 }
 
-/*
- * Multi-script typography (zero extra font downloads): keep self-hosted Latin +
- * Vietnamese web fonts and pair them with crisp OS-native system fonts per script,
- * using font-size-adjust: from-font to prevent x-height jumps across mixed scripts.
- */
+/* Multi-script typography pairing self-hosted Space Grotesk + Inter with OS script fonts */
 :root:lang(zh-CN) {
   --font-sans:
-    "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
-    system-ui, sans-serif;
+    "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui,
+    sans-serif;
   --font-display:
-    "Chakra Petch", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+    "Space Grotesk", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
 }
 
 :root:lang(zh-TW) {
   --font-sans:
-    "IBM Plex Sans", "PingFang TC", "Hiragino Sans CNS", "Microsoft JhengHei", "Noto Sans TC",
-    system-ui, sans-serif;
+    "Inter", "PingFang TC", "Hiragino Sans CNS", "Microsoft JhengHei", "Noto Sans TC", system-ui,
+    sans-serif;
   --font-display:
-    "Chakra Petch", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif;
+    "Space Grotesk", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif;
 }
 
 :root:lang(ja) {
   --font-sans:
-    "IBM Plex Sans", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo",
-    "Noto Sans JP", system-ui, sans-serif;
+    "Inter", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP",
+    system-ui, sans-serif;
   --font-display:
-    "Chakra Petch", "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans JP", system-ui, sans-serif;
+    "Space Grotesk", "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans JP", system-ui,
+    sans-serif;
 }
 
 :root:lang(ko) {
   --font-sans:
-    "IBM Plex Sans", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+    "Inter", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
   --font-display:
-    "Chakra Petch", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+    "Space Grotesk", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
 }
 
 :root:lang(ar) {
   --font-sans:
-    "IBM Plex Sans", "Geeza Pro", "Segoe UI", "Tahoma", "Noto Sans Arabic", system-ui, sans-serif;
+    "Inter", "Geeza Pro", "Segoe UI", "Tahoma", "Noto Sans Arabic", system-ui, sans-serif;
   --font-display:
-    "IBM Plex Sans", "Geeza Pro", "Segoe UI", "Tahoma", "Noto Sans Arabic", system-ui, sans-serif;
+    "Inter", "Geeza Pro", "Segoe UI", "Tahoma", "Noto Sans Arabic", system-ui, sans-serif;
 }
 
 :root:lang(ru),
 :root:lang(tr) {
   --font-sans:
-    "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto,
-    "Helvetica Neue", Arial, sans-serif;
+    "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue",
+    Arial, sans-serif;
   --font-display:
-    "Chakra Petch", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    "Space Grotesk", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
 }
 
 :root:is(:lang(zh-CN), :lang(zh-TW), :lang(ja), :lang(ko), :lang(ar), :lang(ru), :lang(tr)) body {
@@ -938,7 +1059,7 @@ main > * {
   }
 }
 
-/* Arabic RTL polish: avoid tight Latin letter-spacing on cursive glyphs & flip directional icons. */
+/* Arabic RTL polish */
 :root[dir="rtl"] h1,
 :root[dir="rtl"] h2,
 :root[dir="rtl"] h3,

@@ -389,7 +389,7 @@ function TargetDetailPage() {
           </section>
         ) : null}
 
-        <section className="panel p-5">
+        <section className="panel-glass p-5 sm:p-6">
           <div className="flex flex-wrap items-center gap-4">
             <TargetAvatar
               username={target.username}
@@ -400,7 +400,7 @@ function TargetDetailPage() {
             />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-lg font-semibold">
+                <span className="font-display text-xl font-bold tracking-[-0.02em]">
                   {showAdminUi
                     ? `@${target.username}`
                     : target.display_name || `@${target.username}`}
@@ -466,7 +466,7 @@ function TargetDetailPage() {
         </section>
 
         {showAdminUi && liveSession ? (
-          <section className="panel scanline p-5">
+          <section className="card-featured scanline p-5">
             <PanelHeader kicker="live session" title={`Session ${liveSession.id.slice(0, 8)}`} />
             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <Stat label="status" value={liveSession.status} />
@@ -630,9 +630,9 @@ function TargetDetailPage() {
                           }
                         : undefined) as never
                     }
-                    className="panel group overflow-hidden transition-colors hover:border-primary/40"
+                    className="panel group overflow-hidden transition-colors duration-150 hover:border-border-accent-coral"
                   >
-                    <div className="relative aspect-video overflow-hidden bg-black">
+                    <div className="relative aspect-video overflow-hidden bg-canvas">
                       <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
                         <RecordingThumb
                           recordingId={r.id}

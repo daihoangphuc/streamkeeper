@@ -148,16 +148,16 @@ function AdRevenuePage() {
             <div
               role="group"
               aria-label="Date range"
-              className="inline-flex rounded-md border border-border bg-surface p-0.5"
+              className="inline-flex rounded-xl border border-border-subtle bg-surface-2/75 p-0.5"
             >
               {DAY_OPTIONS.map((d) => (
                 <button
                   key={d}
                   type="button"
                   onClick={() => setDays(d)}
-                  className={`rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
+                  className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
                     days === d
-                      ? "border border-primary-fill-border bg-primary-fill text-primary-fill-foreground"
+                      ? "bg-primary-fill text-primary-fill-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -218,10 +218,10 @@ function AdRevenuePage() {
 
         {/* Adsterra API Setup Prompt when ADS_ADSTERRA_API_TOKEN is not yet configured */}
         {data && !data.adsterraConnected ? (
-          <section className="panel border-t-2 border-t-primary p-5">
+          <section className="card-featured rounded-2xl p-5">
             <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
               <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
+                <div className="inline-flex items-center gap-2 font-display text-sm font-semibold text-foreground">
                   <KeyRound className="h-4 w-4 text-primary" aria-hidden="true" />
                   Connect Adsterra Publisher API for Live Revenue Sync
                 </div>
@@ -285,6 +285,7 @@ function AdRevenuePage() {
         {/* Row 1: 4 Executive KPI Cards */}
         <section aria-label="Ad revenue summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Kpi
+            featured
             icon={<DollarSign className="h-4 w-4" aria-hidden="true" />}
             label={`Adsterra Revenue (${days}d)`}
             value={query.isPending || !summary ? "—" : fmtUsdSmart(summary.totalRevenue)}
@@ -341,11 +342,11 @@ function AdRevenuePage() {
               action={
                 <div className="flex items-center gap-3 data-label">
                   <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-primary/45 to-primary" />
+                    <span className="h-2.5 w-2.5 rounded-sm bg-chart-1" />
                     revenue ($)
                   </span>
                   <span className="flex items-center gap-1.5">
-                    <span className="h-1.5 w-1.5 rounded-full bg-signal" />
+                    <span className="h-2 w-2 rounded-full bg-chart-2" />
                     impressions
                   </span>
                 </div>
@@ -374,7 +375,7 @@ function AdRevenuePage() {
             />
             <div className="flex flex-1 flex-col justify-between gap-4 p-4 sm:p-5">
               {stack ? (
-                <div className="divide-y divide-border/70">
+                <div className="divide-y divide-border-subtle">
                   <StackStatusRow
                     label="SafeFrame Isolation"
                     ok={Boolean(stack.safeFrameOrigin)}
@@ -425,7 +426,7 @@ function AdRevenuePage() {
 
               {/* PayPal Payout Progress Bar */}
               {data ? (
-                <div className="space-y-1.5 rounded-lg border border-border bg-surface-2/50 p-3">
+                <div className="space-y-1.5 rounded-xl border border-border-subtle bg-surface-2/60 p-3.5">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-medium text-foreground">PayPal Payout Threshold</span>
                     <span className="font-mono tabular-nums text-muted-foreground">
@@ -444,14 +445,14 @@ function AdRevenuePage() {
                       style={{
                         width: `${Math.min(100, Math.max(0, data.summary.payoutProgressPct))}%`,
                       }}
-                      className="h-full rounded-full bg-primary-fill transition-all duration-300"
+                      className="h-full rounded-full bg-gradient-to-r from-cobalt via-primary-fill/85 to-primary-fill transition-all duration-300"
                     />
                   </div>
                 </div>
               ) : null}
 
               {/* Partner Portals */}
-              <div className="space-y-1.5 border-t border-border pt-3">
+              <div className="space-y-1.5 border-t border-border-subtle pt-3">
                 <div className="data-label">Partner Portals</div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
                   <Button asChild size="sm" variant="outline" className="justify-between text-xs">
@@ -547,7 +548,7 @@ function AdRevenuePage() {
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
                           <div
                             style={{ width: `${Math.min(100, barPct)}%` }}
-                            className="h-full rounded-full bg-primary-fill"
+                            className="h-full rounded-full bg-gradient-to-r from-primary-fill/65 to-primary-fill"
                           />
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -596,7 +597,7 @@ function AdRevenuePage() {
                       <div key={c.country} className="space-y-1">
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <div className="flex items-center gap-2">
-                            <span className="inline-flex w-8 justify-center rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground">
+                            <span className="inline-flex w-8 justify-center rounded-md border border-cobalt-border bg-cobalt-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cobalt-text">
                               {c.country}
                             </span>
                             <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -611,7 +612,7 @@ function AdRevenuePage() {
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
                           <div
                             style={{ width: `${Math.min(100, barPct)}%` }}
-                            className="h-full rounded-full bg-signal"
+                            className="h-full rounded-full bg-gradient-to-r from-cobalt to-chart-2"
                           />
                         </div>
                       </div>

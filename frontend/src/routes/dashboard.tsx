@@ -302,6 +302,7 @@ function DashboardPage() {
 
         <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Kpi
+            featured
             icon={<Radio className="h-4 w-4" aria-hidden="true" />}
             label={tr("overview.liveNow")}
             value={state.initialLoading ? "—" : String(liveCount)}
@@ -351,6 +352,7 @@ function DashboardPage() {
             className="grid grid-cols-2 gap-3 lg:grid-cols-4"
           >
             <Kpi
+              featured
               icon={<DollarSign className="h-4 w-4" aria-hidden="true" />}
               label="Net Revenue (USD)"
               value={billingSummary ? fmtUsdCents(billingSummary.net_revenue_usd_cents) : "—"}
@@ -459,37 +461,37 @@ function DashboardPage() {
               <table className="w-full min-w-[680px] text-left text-xs">
                 <caption className="sr-only">Recent billing orders</caption>
                 <thead>
-                  <tr className="border-b border-border bg-surface-2/50 text-[11px] text-muted-foreground">
-                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                  <tr className="border-b border-border-subtle bg-surface-2/80 text-[11px] text-muted-foreground">
+                    <th scope="col" className="px-4 py-3 font-semibold">
                       Order
                     </th>
-                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                    <th scope="col" className="px-4 py-3 font-semibold">
                       Customer
                     </th>
-                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                    <th scope="col" className="px-4 py-3 font-semibold">
                       Plan
                     </th>
-                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                    <th scope="col" className="px-4 py-3 font-semibold">
                       Amount
                     </th>
-                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                    <th scope="col" className="px-4 py-3 font-semibold">
                       Status
                     </th>
-                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                    <th scope="col" className="px-4 py-3 font-semibold">
                       Date
                     </th>
-                    <th scope="col" className="px-4 py-2.5 text-right font-semibold">
+                    <th scope="col" className="px-4 py-3 text-right font-semibold">
                       Action
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border/70">
+                <tbody className="divide-y divide-border-subtle">
                   {billingSummary.recent_orders.slice(0, 10).map((ord) => (
-                    <tr key={ord.id} className="hover:bg-muted/30">
-                      <td className="px-4 py-2.5 font-mono font-semibold text-foreground">
+                    <tr key={ord.id} className="transition-colors hover:bg-surface-2/55">
+                      <td className="px-4 py-3 font-mono font-semibold text-foreground">
                         {ord.order_code}
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="max-w-[200px] truncate text-foreground">
                             {ord.user_email}
@@ -509,24 +511,24 @@ function DashboardPage() {
                           ))}
                         </div>
                       </td>
-                      <td className="px-4 py-2.5 font-mono uppercase text-muted-foreground">
+                      <td className="px-4 py-3 font-mono uppercase text-muted-foreground">
                         {ord.plan_tier} ({ord.duration_days}d)
                       </td>
-                      <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-foreground">
+                      <td className="px-4 py-3 font-mono font-semibold tabular-nums text-foreground">
                         {(ord.currency || "USD").toUpperCase() === "USD"
                           ? fmtUsdCents(ord.amount_cents || ord.amount_vnd)
                           : `${ord.amount_vnd.toLocaleString("en-US")} ${(ord.currency || "USD").toUpperCase()}`}
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td className="px-4 py-3">
                         <span
                           className={
                             ord.status === "paid"
-                              ? "inline-flex rounded bg-success/15 px-2 py-0.5 font-semibold text-success"
+                              ? "inline-flex rounded-full border border-status-live-border bg-status-live-soft px-2.5 py-0.5 text-[11px] font-semibold text-status-live-text"
                               : ord.status === "refunded"
-                                ? "inline-flex rounded bg-destructive/15 px-2 py-0.5 font-semibold text-destructive"
+                                ? "inline-flex rounded-full border border-destructive/30 bg-destructive/12 px-2.5 py-0.5 text-[11px] font-semibold text-destructive"
                                 : ord.status === "pending"
-                                  ? "inline-flex rounded bg-warn/15 px-2 py-0.5 font-semibold text-warn"
-                                  : "inline-flex rounded bg-muted px-2 py-0.5 text-muted-foreground"
+                                  ? "inline-flex rounded-full border border-warn/30 bg-warn/12 px-2.5 py-0.5 text-[11px] font-semibold text-warn"
+                                  : "inline-flex rounded-full border border-border-subtle bg-surface-2 px-2.5 py-0.5 text-[11px] text-muted-foreground"
                           }
                         >
                           {ord.status === "paid"
@@ -540,10 +542,10 @@ function DashboardPage() {
                                   : "Expired"}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 font-mono tabular-nums text-muted-foreground">
+                      <td className="px-4 py-3 font-mono tabular-nums text-muted-foreground">
                         {fmtOrderShortDate(ord.paid_at || ord.created_at)}
                       </td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="px-4 py-3 text-right">
                         {ord.status === "paid" ? (
                           <Button
                             type="button"

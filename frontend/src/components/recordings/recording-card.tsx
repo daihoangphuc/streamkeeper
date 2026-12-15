@@ -63,9 +63,9 @@ export const RecordingCard = memo(function RecordingCard({
   return (
     <div
       className={cn(
-        "panel group overflow-hidden transition-colors hover:border-primary/40",
+        "panel group overflow-hidden transition-[border-color,box-shadow] duration-150 hover:border-border-accent-coral",
         !eager && "cv-card",
-        selected && "border-primary/60",
+        selected && "border-border-accent-coral ring-1 ring-coral-border",
         deleting && "opacity-75",
       )}
     >
@@ -88,9 +88,9 @@ export const RecordingCard = memo(function RecordingCard({
             />
           </div>
           {!deleting ? (
-            <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/20 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white shadow-lg ring-1 ring-white/25 backdrop-blur-sm">
-                <Play className="h-4 w-4 translate-x-0.5 fill-current" aria-hidden="true" />
+            <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/25 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-(--shadow-primary-hover) transition-transform duration-200 group-hover:scale-105">
+                <Play className="h-4.5 w-4.5 translate-x-0.5 fill-current" aria-hidden="true" />
               </span>
             </span>
           ) : null}
@@ -120,7 +120,7 @@ export const RecordingCard = memo(function RecordingCard({
             </span>
           ) : null}
         </Link>
-        <div className="touch-expand absolute end-2 top-2 rounded bg-background/85 p-1.5 backdrop-blur">
+        <div className="touch-expand absolute end-2 top-2 rounded-lg border border-border-subtle bg-popover/90 p-1.5 backdrop-blur-md">
           <Checkbox
             checked={selected}
             onCheckedChange={() => onToggle(r.id)}

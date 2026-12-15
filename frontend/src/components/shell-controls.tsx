@@ -161,7 +161,7 @@ export function LangToggle({ className }: { className?: string }) {
           id={menuId}
           role="menu"
           aria-labelledby={triggerId}
-          className="sk-fade-in absolute end-0 top-[calc(100%+0.5rem)] z-50 max-h-[min(78dvh,472px)] w-52 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-(--shadow-popover)"
+          className="sk-fade-in absolute end-0 top-[calc(100%+0.5rem)] z-50 max-h-[min(78dvh,472px)] w-52 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-hover bg-popover p-1.5 text-popover-foreground shadow-(--shadow-popover) backdrop-blur-xl"
         >
           <div role="group" aria-label={tr("shell.langMenu")} className="space-y-0.5">
             {LANG_OPTIONS.map((option) => {

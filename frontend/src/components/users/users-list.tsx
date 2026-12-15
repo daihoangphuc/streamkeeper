@@ -39,8 +39,8 @@ function RoleBadge({ u }: { u: UserAdminItem }) {
     u.is_admin || u.role === "owner" || u.role === "admin" || Boolean(u.is_env_admin);
   const label = isAdminRole ? "Admin" : u.role === "viewer" ? "Viewer" : "User";
   const color = isAdminRole
-    ? "bg-primary/15 text-primary border-primary/30"
-    : "bg-muted text-muted-foreground border-border";
+    ? "bg-coral-soft text-coral-text border-coral-border"
+    : "bg-surface-2 text-muted-foreground border-border-subtle";
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -51,7 +51,7 @@ function RoleBadge({ u }: { u: UserAdminItem }) {
         <Badge
           variant="outline"
           title="Configured via ADMIN_EMAILS environment variable"
-          className="border-signal/35 bg-signal/10 px-1.5 py-0 font-mono text-[10px] font-normal text-signal"
+          className="border-cobalt-border bg-cobalt-soft px-1.5 py-0 font-mono text-[10px] font-normal text-cobalt-text"
         >
           ADMIN_EMAILS
         </Badge>
@@ -63,7 +63,7 @@ function RoleBadge({ u }: { u: UserAdminItem }) {
 const PLAN_CONFIG: Record<string, { label: string; color: string }> = {
   unlimited: {
     label: "Unlimited",
-    color: "bg-primary/15 text-primary border-primary/30",
+    color: "bg-coral-soft text-coral-text border-coral-border",
   },
   studio: {
     label: "Studio",
@@ -71,15 +71,15 @@ const PLAN_CONFIG: Record<string, { label: string; color: string }> = {
   },
   pro: {
     label: "Pro",
-    color: "bg-signal/15 text-signal border-signal/30",
+    color: "bg-cobalt-soft text-cobalt-text border-cobalt-border",
   },
   free: {
     label: "Trial",
-    color: "bg-muted text-muted-foreground border-border",
+    color: "bg-surface-2 text-muted-foreground border-border-subtle",
   },
   expired: {
     label: "Expired",
-    color: "bg-destructive/10 text-destructive border-destructive/35",
+    color: "bg-destructive/12 text-destructive border-destructive/35",
   },
 };
 
@@ -151,7 +151,7 @@ function UserAvatar({ u }: { u: UserAdminItem }) {
   return (
     <div
       aria-hidden="true"
-      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-medium text-primary"
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-coral-border bg-coral-soft text-xs font-semibold text-coral-text"
     >
       {initials}
     </div>
@@ -173,7 +173,7 @@ function AuthStatusBadge({ u }: { u: UserAdminItem }) {
     return (
       <Badge
         variant="outline"
-        className="inline-flex items-center gap-1 border-success/40 bg-success/10 text-[11px] font-normal text-success"
+        className="inline-flex items-center gap-1 border-status-live-border bg-status-live-soft text-[11px] font-normal text-status-live-text"
       >
         <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
         Google
@@ -184,7 +184,7 @@ function AuthStatusBadge({ u }: { u: UserAdminItem }) {
     return (
       <Badge
         variant="outline"
-        className="inline-flex items-center gap-1 border-success/40 bg-success/10 text-[11px] font-normal text-success"
+        className="inline-flex items-center gap-1 border-status-live-border bg-status-live-soft text-[11px] font-normal text-status-live-text"
       >
         <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
         Connected
@@ -195,7 +195,7 @@ function AuthStatusBadge({ u }: { u: UserAdminItem }) {
     return (
       <Badge
         variant="outline"
-        className="inline-flex items-center gap-1 border-signal/40 bg-signal/10 text-[11px] font-normal text-signal"
+        className="inline-flex items-center gap-1 border-cobalt-border bg-cobalt-soft text-[11px] font-normal text-cobalt-text"
       >
         <KeyRound className="h-3 w-3" aria-hidden="true" />
         API Key
@@ -316,7 +316,7 @@ export function UsersList({
       ) : (
         <div className="sk-fade-in">
           {/* Mobile card view */}
-          <div className="divide-y divide-border md:hidden">
+          <div className="divide-y divide-border-subtle md:hidden">
             {users.map((u) => {
               const { isSelf, canEdit, canInspect, canDelete, editTitle, mergeTitle, deleteTitle } =
                 getPermissions(u);
@@ -420,7 +420,7 @@ export function UsersList({
                     <AuthStatusBadge u={u} />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 rounded-md border border-border/60 bg-surface-2/40 p-2.5 text-xs tabular-nums">
+                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-border-subtle bg-surface-2/60 p-3 text-xs tabular-nums">
                     <div>
                       <div className="data-label">Targets &amp; Recs</div>
                       <div className="mt-0.5 font-medium text-foreground">
@@ -464,7 +464,7 @@ export function UsersList({
             <table className="w-full text-left text-sm">
               <caption className="sr-only">System users list</caption>
               <thead>
-                <tr className="border-b border-border bg-muted/30 data-label">
+                <tr className="border-b border-border-subtle bg-surface-2/80 data-label">
                   <th scope="col" className="px-4 py-3">
                     User
                   </th>
@@ -491,7 +491,7 @@ export function UsersList({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border tabular-nums">
+              <tbody className="divide-y divide-border-subtle tabular-nums">
                 {users.map((u) => {
                   const {
                     isSelf,
@@ -504,7 +504,7 @@ export function UsersList({
                   } = getPermissions(u);
 
                   return (
-                    <tr key={u.id} className="transition-colors hover:bg-muted/30">
+                    <tr key={u.id} className="transition-colors hover:bg-surface-2/55">
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <UserAvatar u={u} />
@@ -694,7 +694,7 @@ export function UsersList({
       )}
 
       {totalPages > 1 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface-2/40 px-4 py-3 text-xs text-muted-foreground">
           <span className="tabular-nums">
             {`Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total} users`}
           </span>

@@ -286,10 +286,10 @@ export function NodeSetupModal({
         if (!next) onClose();
       }}
     >
-      <DialogContent className="safe-bottom flex max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-3xl flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-2xl sm:p-6 [&>button:last-child]:hidden">
-        <div className="flex items-center justify-between gap-3 border-b border-border pb-4">
+      <DialogContent className="panel-glass safe-bottom flex max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-3xl flex-col gap-0 overflow-hidden rounded-2xl border border-border-hover p-4 shadow-2xl sm:p-6 [&>button:last-child]:hidden">
+        <div className="flex items-center justify-between gap-3 border-b border-border-subtle pb-4">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="shrink-0 rounded-lg bg-primary/10 p-2 text-primary">
+            <div className="shrink-0 rounded-xl border border-coral-border bg-coral-soft p-2 text-coral-text">
               <Terminal className="h-5 w-5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
@@ -351,7 +351,7 @@ export function NodeSetupModal({
                     inline: "nearest",
                   })
                 }
-                className="touch-44 shrink-0 whitespace-nowrap rounded-lg border border-transparent bg-accent/60 px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+                className="touch-44 shrink-0 whitespace-nowrap rounded-xl border border-border-subtle bg-surface-2/70 px-3 py-2 text-xs font-semibold text-muted-foreground hover:border-border-hover hover:bg-surface-2 hover:text-foreground data-[state=active]:border-primary-fill-border data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground"
               >
                 {tab.label}
               </TabsTrigger>
@@ -1224,7 +1224,7 @@ export function NodeSetupModal({
           </div>
         </Tabs>
 
-        <div className="mt-5 flex justify-end border-t border-border pt-3">
+        <div className="mt-5 flex justify-end border-t border-border-subtle pt-3">
           <Button type="button" variant="secondary" size="sm" onClick={onClose}>
             Close
           </Button>

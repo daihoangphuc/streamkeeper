@@ -41,7 +41,7 @@ export function AdblockNoticeDialog({ open }: AdblockNoticeDialogProps) {
           <DialogDescription>{tr("ads.adblockDesc")}</DialogDescription>
         </DialogHeader>
 
-        <div className="rounded-lg border border-border bg-surface-2/60 p-3 text-xs leading-relaxed text-muted-foreground">
+        <div className="rounded-xl border border-border-subtle bg-surface-2/60 p-3 text-xs leading-relaxed text-muted-foreground">
           {tr("ads.adblockStepHint", { host })}
         </div>
 

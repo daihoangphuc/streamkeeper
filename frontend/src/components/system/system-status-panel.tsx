@@ -51,24 +51,26 @@ function StatCard({
 }) {
   const toneClass =
     tone === "danger"
-      ? "text-destructive"
+      ? "border-destructive/30 bg-destructive/12 text-destructive"
       : tone === "warning"
-        ? "text-warn"
+        ? "border-warn/30 bg-warn/12 text-warn"
         : tone === "good"
-          ? "text-success"
-          : "text-primary";
+          ? "border-status-live-border bg-status-live-soft text-status-live-text"
+          : "border-coral-border bg-coral-soft text-coral-text";
   return (
-    <div className="panel p-4">
+    <div className="panel-raised p-4">
       <div className="flex items-center gap-2">
         <span
           aria-hidden="true"
-          className={cn("grid h-7 w-7 place-items-center rounded-md bg-surface-2", toneClass)}
+          className={cn("grid h-8 w-8 place-items-center rounded-xl border", toneClass)}
         >
           {icon}
         </span>
         <span className="data-label">{label}</span>
       </div>
-      <div className="mt-3 truncate text-xl font-semibold tabular-nums sm:text-2xl">{value}</div>
+      <div className="mt-3 truncate font-display text-xl font-bold tabular-nums sm:text-2xl">
+        {value}
+      </div>
       {hint ? <div className="mt-1 truncate text-xs text-muted-foreground">{hint}</div> : null}
     </div>
   );
@@ -98,16 +100,16 @@ export function SystemStatusPanel() {
 
   return (
     <section className="panel">
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
+      <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-3.5 sm:px-5">
         <div className="flex items-center gap-3">
-          <span className="grid h-7 w-7 place-items-center rounded-md bg-surface-2 text-primary">
+          <span className="grid h-8 w-8 place-items-center rounded-xl border border-coral-border bg-coral-soft text-coral-text">
             <Activity className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
             <div className="data-label" title="Server cache 5s · FE auto-refreshes every 10s">
               Realtime · cache 5s · poll 10s
             </div>
-            <h2 className="text-sm font-semibold">System Status</h2>
+            <h2 className="font-display text-sm font-semibold">System Status</h2>
           </div>
         </div>
         <Button
@@ -207,7 +209,7 @@ export function SystemStatusPanel() {
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-              <div className="rounded-md border border-border bg-surface-2/40 p-3">
+              <div className="panel-raised p-3.5">
                 <div className="data-label flex items-center gap-1.5">
                   <Database className="h-3 w-3" aria-hidden="true" /> Database
                 </div>
@@ -228,7 +230,7 @@ export function SystemStatusPanel() {
                   </p>
                 ) : null}
               </div>
-              <div className="rounded-md border border-border bg-surface-2/40 p-3">
+              <div className="panel-raised p-3.5">
                 <div className="data-label">Workers / Edge nodes</div>
                 <div className="mt-2 text-sm tabular-nums">
                   <span className="font-semibold">{data.workers.online}</span>
@@ -240,7 +242,7 @@ export function SystemStatusPanel() {
                     : "no heartbeat yet"}
                 </div>
               </div>
-              <div className="rounded-md border border-border bg-surface-2/40 p-3">
+              <div className="panel-raised p-3.5">
                 <div className="data-label">Counters</div>
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
                   <span>{data.counts.live_targets} live</span>
@@ -281,7 +283,7 @@ export function SystemStatusPanel() {
                         className="order-last h-1.5 w-full overflow-hidden rounded-full bg-surface-2 sm:order-none sm:flex-1"
                       >
                         <div
-                          className="h-full origin-left rounded-full bg-primary-fill transition-transform duration-300"
+                          className="h-full origin-left rounded-full bg-gradient-to-r from-cobalt via-primary-fill/80 to-primary-fill transition-transform duration-300"
                           style={{ transform: `scaleX(${ratio})` }}
                         />
                       </div>

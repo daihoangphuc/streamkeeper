@@ -40,7 +40,7 @@ export function AdConsentBanner({ hidden = false }: { hidden?: boolean }) {
     <div
       role="region"
       aria-label={tr("ads.consentTitle")}
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 px-4 py-3 shadow-lg backdrop-blur sm:px-6"
+      className="panel-glass fixed inset-x-3 bottom-[calc(94px+env(safe-area-inset-bottom))] z-40 rounded-2xl border border-border-hover px-4 py-3 shadow-xl md:inset-x-0 md:bottom-0 md:rounded-none md:border-x-0 md:border-b-0 sm:px-6"
     >
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-start gap-2.5 text-xs text-muted-foreground">

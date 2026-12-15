@@ -40,9 +40,9 @@ export function OverviewLatestRecordings({
               key={r.id}
               to="/recordings/$id"
               params={{ id: r.id }}
-              className="group panel-raised overflow-hidden"
+              className="group panel-raised overflow-hidden transition-colors hover:border-border-accent-coral"
             >
-              <div className="scanline relative aspect-video overflow-hidden bg-black">
+              <div className="scanline relative aspect-video overflow-hidden bg-brand-obsidian">
                 <div className="h-full w-full transition-transform duration-300 group-hover:scale-105">
                   <RecordingThumb
                     recordingId={r.id}
@@ -51,18 +51,22 @@ export function OverviewLatestRecordings({
                     eager={idx < 2}
                   />
                 </div>
-                <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 to-transparent px-2 py-1.5 font-mono text-[10px]">
-                  <span className="font-semibold uppercase text-white/90">{r.format}</span>
+                <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-brand-obsidian/90 to-transparent px-2.5 py-2 font-mono text-[10px]">
+                  <span className="rounded bg-brand-obsidian/70 px-1.5 py-0.5 font-semibold uppercase text-white/95 backdrop-blur-xs">
+                    {r.format}
+                  </span>
                   <span className="tabular-nums text-white">{fmtDuration(r.duration_seconds)}</span>
                 </div>
               </div>
-              <div className="p-3">
+              <div className="p-3.5">
                 <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                   {t ? <PlatformDot platform={t.platform} /> : null}
                   <span className="truncate">{t ? `@${t.username}` : "—"}</span>
                 </div>
-                <div className="mt-1 line-clamp-1 text-sm font-medium">{title}</div>
-                <div className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums text-muted-foreground">
+                <div className="mt-1 line-clamp-1 font-display text-sm font-semibold text-foreground transition-colors group-hover:text-primary">
+                  {title}
+                </div>
+                <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] tabular-nums text-muted-foreground">
                   <span>{fmtBytes(r.file_size_bytes)}</span>
                   <span>{fmtAgo(r.created_at)}</span>
                 </div>

@@ -16,10 +16,10 @@ export function LandingDemoVideo({ seoLocale }: { seoLocale: SeoLocaleEntry }) {
   return (
     <section aria-labelledby="landing-demo-video-heading" className="cv-section space-y-5">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <h2
             id="landing-demo-video-heading"
-            className="text-xl font-bold tracking-tight sm:text-2xl"
+            className="font-display text-2xl font-bold tracking-[-0.025em] text-foreground sm:text-3xl"
           >
             {seoLocale.demoVideoHeading}
           </h2>
@@ -39,8 +39,8 @@ export function LandingDemoVideo({ seoLocale }: { seoLocale: SeoLocaleEntry }) {
         </a>
       </div>
 
-      <div className="panel overflow-hidden">
-        <div className="relative aspect-video w-full overflow-hidden bg-black">
+      <div className="panel overflow-hidden transition-colors duration-200 hover:border-border-hover">
+        <div className="relative aspect-video w-full overflow-hidden bg-canvas">
           {activated ? (
             <iframe
               src={DEMO_VIDEO_EMBED_URL}
@@ -74,7 +74,7 @@ export function LandingDemoVideo({ seoLocale }: { seoLocale: SeoLocaleEntry }) {
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
                 aria-hidden="true"
               >
-                <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-2xl ring-4 ring-black/25 transition-transform duration-200 group-hover/play:scale-110 group-active/play:scale-95 sm:h-20 sm:w-20">
+                <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow-(--shadow-primary-hover) ring-4 ring-black/35 transition-transform duration-200 group-hover/play:scale-110 group-active/play:scale-95 sm:h-20 sm:w-20">
                   <Play className="ml-1 h-7 w-7 fill-current sm:h-9 sm:w-9" />
                 </span>
               </span>
