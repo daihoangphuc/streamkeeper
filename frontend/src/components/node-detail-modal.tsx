@@ -18,6 +18,7 @@ import { fmtAgo } from "@/lib/format";
 import {
   buildLinuxOneShotCommand,
   buildPaasEnvSnippet,
+  buildSmolOneShotCommand,
   getEdgeInstallScriptUrl,
 } from "@/lib/node-deploy-commands";
 import { qk } from "@/lib/queries";
@@ -203,6 +204,25 @@ docker run -d --name streamkeeper-edge \\
     maskToken: true,
   });
 
+  const smolOneShotCmd = buildSmolOneShotCommand({
+    masterApiUrl: nodeApiOrigin,
+    nodeName: node.node_name,
+    region: node.region,
+    maxSlots: node.max_slots,
+    workerAuthToken,
+    claimPollInterval: "auto",
+    maskToken: false,
+  });
+  const smolOneShotDisplayCmd = buildSmolOneShotCommand({
+    masterApiUrl: nodeApiOrigin,
+    nodeName: node.node_name,
+    region: node.region,
+    maxSlots: node.max_slots,
+    workerAuthToken,
+    claimPollInterval: "auto",
+    maskToken: true,
+  });
+
   return (
     <Dialog
       open={isOpen}
@@ -366,6 +386,8 @@ docker run -d --name streamkeeper-edge \\
                 linuxOneShotDisplayCmd={linuxOneShotDisplayCmd}
                 paasEnvCmd={paasEnvCmd}
                 paasEnvDisplayCmd={paasEnvDisplayCmd}
+                smolOneShotCmd={smolOneShotCmd}
+                smolOneShotDisplayCmd={smolOneShotDisplayCmd}
                 copiedKey={copiedKey}
                 onCopy={handleCopy}
               />

@@ -12,13 +12,19 @@ import {
   buildLinuxOpsCommands,
   buildNorthflankAutoDeploySnippet,
   buildPaasEnvSnippet,
+  buildSmolCliInstallSnippet,
+  buildSmolOneShotCommand,
+  buildSmolOpsCommands,
   getEdgeInstallScriptUrl,
   maskWorkerToken,
+  SMOL_DEFAULT_CPUS,
+  SMOL_DEFAULT_MEMORY_MIB,
   suggestPaasDefaults,
+  suggestSmolDefaults,
   type FleetNodeIdentity,
 } from "@/lib/node-deploy-commands";
 
-type SetupPlatformTab = "docker" | "linux" | "hf" | "colab" | "koyeb";
+type SetupPlatformTab = "docker" | "linux" | "hf" | "colab" | "koyeb" | "smol";
 
 export function NodeSetupModal({
   open,
@@ -60,6 +66,9 @@ export function NodeSetupModal({
   const [draftRegion, setDraftRegion] = useState(customNodeRegion);
   const [draftMaxSlots, setDraftMaxSlots] = useState(String(customMaxSlots));
   const [draftPollInterval, setDraftPollInterval] = useState("");
+  const [draftSmolCpus, setDraftSmolCpus] = useState(String(SMOL_DEFAULT_CPUS));
+  const [draftSmolMemoryMib, setDraftSmolMemoryMib] = useState(String(SMOL_DEFAULT_MEMORY_MIB));
+  const [draftSmolPollInterval, setDraftSmolPollInterval] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const userEditedSlotsRef = useRef(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -70,6 +79,9 @@ export function NodeSetupModal({
     setDraftRegion(customNodeRegion);
     setDraftMaxSlots(String(customMaxSlots));
     setDraftPollInterval("");
+    setDraftSmolCpus(String(SMOL_DEFAULT_CPUS));
+    setDraftSmolMemoryMib(String(SMOL_DEFAULT_MEMORY_MIB));
+    setDraftSmolPollInterval("");
     userEditedSlotsRef.current = false;
   }, [open, customNodeName, customNodeRegion, customMaxSlots]);
 
@@ -167,6 +179,59 @@ export function NodeSetupModal({
   });
   const northflankAutoDeployTemplate = buildNorthflankAutoDeploySnippet();
 
+  const smolSuggestion = suggestSmolDefaults(
+    existingNodes,
+    trimmedToken && issuedNodeName ? issuedNodeName : undefined,
+  );
+  const smolNodeName = resolvedNodeName || smolSuggestion.suggestedNodeName;
+  const smolSlots =
+    Number.isFinite(parsedSlots) && parsedSlots > 0
+      ? Math.min(100, parsedSlots)
+      : smolSuggestion.recommendedMaxSlots;
+  const parsedSmolCpus = Number.parseInt(draftSmolCpus, 10);
+  const effectiveSmolCpus =
+    Number.isFinite(parsedSmolCpus) && parsedSmolCpus > 0
+      ? Math.min(8, Math.max(1, parsedSmolCpus))
+      : SMOL_DEFAULT_CPUS;
+  const parsedSmolMemory = Number.parseInt(draftSmolMemoryMib, 10);
+  const effectiveSmolMemory =
+    Number.isFinite(parsedSmolMemory) && parsedSmolMemory >= 512
+      ? Math.min(16384, parsedSmolMemory)
+      : SMOL_DEFAULT_MEMORY_MIB;
+  const parsedSmolPoll = Number.parseFloat(draftSmolPollInterval);
+  const isCustomSmolPoll =
+    draftSmolPollInterval.trim() !== "" && Number.isFinite(parsedSmolPoll) && parsedSmolPoll > 0;
+  const effectiveSmolPollInterval: number | "auto" = isCustomSmolPoll
+    ? Math.round(Math.min(60, Math.max(0.5, parsedSmolPoll)) * 10) / 10
+    : "auto";
+
+  const smolCopyCmd = buildSmolOneShotCommand({
+    masterApiUrl: nodeApiOrigin,
+    nodeName: smolNodeName,
+    region: dockerRegionArg,
+    maxSlots: smolSlots,
+    workerAuthToken: trimmedToken,
+    cpus: effectiveSmolCpus,
+    memoryMib: effectiveSmolMemory,
+    claimPollInterval: effectiveSmolPollInterval,
+    includeTokenPlaceholder: true,
+    maskToken: false,
+  });
+  const smolDisplayCmd = buildSmolOneShotCommand({
+    masterApiUrl: nodeApiOrigin,
+    nodeName: smolNodeName,
+    region: dockerRegionArg,
+    maxSlots: smolSlots,
+    workerAuthToken: trimmedToken,
+    cpus: effectiveSmolCpus,
+    memoryMib: effectiveSmolMemory,
+    claimPollInterval: effectiveSmolPollInterval,
+    includeTokenPlaceholder: true,
+    maskToken: !showPlainToken,
+  });
+  const smolCliInstallCmd = buildSmolCliInstallSnippet();
+  const smolOps = buildSmolOpsCommands(smolNodeName);
+
   const copySnippet = (key: string, text: string, okMessage: string) => {
     void navigator.clipboard
       .writeText(text)
@@ -233,6 +298,8 @@ export function NodeSetupModal({
             if (!userEditedSlotsRef.current && !provisionedOnce) {
               if (nextTab === "koyeb") {
                 setDraftMaxSlots(String(paasSuggestion.recommendedMaxSlots));
+              } else if (nextTab === "smol") {
+                setDraftMaxSlots(String(smolSuggestion.recommendedMaxSlots));
               } else if (nextTab === "docker") {
                 setDraftMaxSlots(String(customMaxSlots));
               }
@@ -250,6 +317,7 @@ export function NodeSetupModal({
               { id: "hf", label: "🤗 Hugging Face Spaces (Free 24/7)" },
               { id: "colab", label: "🧠 Google Colab & Kaggle (30GB RAM)" },
               { id: "koyeb", label: "⚡ Northflank / Koyeb (PaaS)" },
+              { id: "smol", label: "☁️ Smol Machines (Cloud MicroVM)" },
             ].map((tab) => (
               <TabsTrigger
                 key={tab.id}
@@ -298,7 +366,11 @@ export function NodeSetupModal({
                   onClick={() => {
                     const effectiveName =
                       draftNodeName.trim() ||
-                      (setupTab === "koyeb" ? paasSuggestion.suggestedNodeName : "");
+                      (setupTab === "koyeb"
+                        ? paasSuggestion.suggestedNodeName
+                        : setupTab === "smol"
+                          ? smolSuggestion.suggestedNodeName
+                          : "");
                     setCustomNodeName(effectiveName);
                     setCustomNodeRegion(draftRegion);
                     setCustomMaxSlots(safeSlots);
@@ -349,9 +421,11 @@ export function NodeSetupModal({
                     placeholder={
                       setupTab === "koyeb"
                         ? paasSuggestion.suggestedNodeName
-                        : setupTab === "linux"
-                          ? "edge-us-la-01"
-                          : "edge-vps-$(hostname)-$(date +%H%M%S)"
+                        : setupTab === "smol"
+                          ? smolSuggestion.suggestedNodeName
+                          : setupTab === "linux"
+                            ? "edge-us-la-01"
+                            : "edge-vps-$(hostname)-$(date +%H%M%S)"
                     }
                     value={draftNodeName}
                     onChange={(e) => setDraftNodeName(e.target.value)}
@@ -818,6 +892,242 @@ export function NodeSetupModal({
                   General → Read + Update.
                 </p>
               </div>
+            </TabsContent>
+
+            <TabsContent value="smol" className="mt-0 space-y-3">
+              <p className="text-xs text-muted-foreground">
+                Launch a hardware-isolated Cloud MicroVM on Smol Machines directly from your control
+                host (0 MB RAM used locally; /tmp backed by 20 GB overlay disk). Billed per second
+                on active CPU/RAM + $0.05/GB egress — automatically stops when prepaid credits reach
+                $0.
+              </p>
+
+              <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2.5 text-[11px]">
+                <div className="space-y-0.5 text-muted-foreground">
+                  <div className="font-semibold text-foreground">
+                    {isCustomSmolPoll
+                      ? `⏱️ Fixed CLAIM_POLL_INTERVAL: ${effectiveSmolPollInterval}s`
+                      : `🛡️ Tier-3 Overflow Polling: auto (expected ${smolSuggestion.claimPollInterval}s)`}
+                  </div>
+                  <div>
+                    {isCustomSmolPoll
+                      ? "Manual override active (Rust worker still applies ±15% jitter). Click Auto to keep Smol as Tier-3 credit-saving overflow."
+                      : `Detected ${smolSuggestion.smolCount} existing Smol node(s) → Master assigns ${smolSuggestion.claimPollInterval}s (after VPS 1.5s & free PaaS 12–30s, before Main VPS 45s fallback).`}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="setup-smol-cpus"
+                      className="block text-[11px] font-semibold text-foreground"
+                    >
+                      vCPU Cap (--cpus)
+                    </label>
+                    <select
+                      id="setup-smol-cpus"
+                      name="smol_cpus"
+                      value={draftSmolCpus}
+                      onChange={(e) => setDraftSmolCpus(e.target.value)}
+                      className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <option value="1">1 vCPU</option>
+                      <option value="2">2 vCPU (Recommended)</option>
+                      <option value="4">4 vCPU</option>
+                      <option value="8">8 vCPU (Standard Max)</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="setup-smol-memory"
+                      className="block text-[11px] font-semibold text-foreground"
+                    >
+                      RAM Cap (--memory)
+                    </label>
+                    <select
+                      id="setup-smol-memory"
+                      name="smol_memory"
+                      value={draftSmolMemoryMib}
+                      onChange={(e) => setDraftSmolMemoryMib(e.target.value)}
+                      className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <option value="512">512 MiB</option>
+                      <option value="1024">1024 MiB (1 GiB)</option>
+                      <option value="2048">2048 MiB (2 GiB · Recommended)</option>
+                      <option value="4096">4096 MiB (4 GiB)</option>
+                      <option value="8192">8192 MiB (8 GiB)</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="setup-smol-poll"
+                      className="block text-[11px] font-semibold text-foreground"
+                    >
+                      Poll Interval (s)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="setup-smol-poll"
+                        name="smol_claim_poll_interval"
+                        type="number"
+                        inputMode="decimal"
+                        step="0.5"
+                        min={0.5}
+                        max={60}
+                        placeholder="auto"
+                        value={draftSmolPollInterval}
+                        onChange={(e) => setDraftSmolPollInterval(e.target.value)}
+                        className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs tabular-nums text-foreground placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                      {isCustomSmolPoll ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => setDraftSmolPollInterval("")}
+                        >
+                          Auto
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="terminal p-4 text-success">
+                <div className="data-label flex items-center justify-between pb-2">
+                  <span>1. 1-Shot Cloud Deploy (Smol Machines)</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => {
+                      if (!trimmedToken) {
+                        toast.warning(
+                          'WORKER_AUTH_TOKEN not issued yet — click "Create node and issue token" above before running deploy.',
+                        );
+                      }
+                      copySnippet(
+                        "smol-oneshot",
+                        smolCopyCmd,
+                        "Copied 1-Shot Smol Machines command!",
+                      );
+                    }}
+                    className="font-semibold text-primary hover:underline"
+                  >
+                    {renderCopyIcon("smol-oneshot")} Copy 1-Click
+                  </Button>
+                </div>
+                {!trimmedToken ? (
+                  <p className="mb-2 rounded border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-[11px] font-medium text-warn">
+                    ⚠️ Click &quot;Create node and issue token&quot; above first so
+                    WORKER_AUTH_TOKEN is injected via --secret-env automatically.
+                  </p>
+                ) : null}
+                <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
+                  {smolDisplayCmd}
+                </pre>
+                <p className="mt-2 text-[10px] text-muted-foreground">
+                  💡 Uses per-node machine slug (--name) so multiple Smol nodes run side-by-side,
+                  passes WORKER_AUTH_TOKEN via --secret-env (never stored on host disk), and keeps
+                  ENABLE_DISTRIBUTED_EXPORT=false to avoid double egress.
+                </p>
+              </div>
+
+              <div className="terminal p-4 text-signal">
+                <div className="data-label flex flex-wrap items-center justify-between gap-2 pb-2">
+                  <span>2. Quick Management CLI (copy each action separately)</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  {[
+                    {
+                      key: "smol-op-list",
+                      cmd: smolOps.list,
+                      label: "List VMs",
+                      hint: "smol cloud ls",
+                    },
+                    {
+                      key: "smol-op-ps",
+                      cmd: smolOps.processes,
+                      label: "Processes",
+                      hint: "exec ps aux",
+                    },
+                    {
+                      key: "smol-op-start",
+                      cmd: smolOps.start,
+                      label: "Start VM",
+                      hint: "smol cloud start",
+                    },
+                    {
+                      key: "smol-op-stop",
+                      cmd: smolOps.stop,
+                      label: "Stop VM",
+                      hint: "smol cloud stop",
+                    },
+                    {
+                      key: "smol-op-rm",
+                      cmd: smolOps.remove,
+                      label: "Destroy VM",
+                      hint: "smol cloud rm",
+                    },
+                  ].map((item) => (
+                    <Button
+                      key={item.key}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => copySnippet(item.key, item.cmd, `Copied ${item.hint}!`)}
+                      className="h-auto flex-col items-start gap-0.5 border-border/70 bg-background/70 px-2.5 py-2 text-left hover:bg-accent"
+                    >
+                      <span className="flex w-full items-center justify-between gap-1 text-[11px] font-semibold text-foreground">
+                        <span>{item.label}</span>
+                        {renderCopyIcon(item.key)}
+                      </span>
+                      <code className="font-mono text-[10px] text-muted-foreground">
+                        {item.hint}
+                      </code>
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <details className="rounded-xl border border-border bg-surface-2/50 px-3.5 py-2.5 text-xs">
+                <summary className="cursor-pointer select-none font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  First time on this host? Install smol CLI &amp; sign in once
+                </summary>
+                <div className="mt-2.5 space-y-2">
+                  <p className="text-[11px] text-muted-foreground">
+                    Run once on any Linux/macOS host or your main VPS. When{" "}
+                    <code className="font-mono text-foreground">smol auth login</code> prints an
+                    activation URL, open it in your browser and click Approve.
+                  </p>
+                  <div className="terminal p-3 text-signal">
+                    <div className="data-label flex items-center justify-between pb-1.5">
+                      <span>Install smol CLI + Login</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() =>
+                          copySnippet(
+                            "smol-cli-install",
+                            smolCliInstallCmd,
+                            "Copied smol CLI install commands!",
+                          )
+                        }
+                        className="font-semibold text-primary hover:underline"
+                      >
+                        {renderCopyIcon("smol-cli-install")} Copy
+                      </Button>
+                    </div>
+                    <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
+                      {smolCliInstallCmd}
+                    </pre>
+                  </div>
+                </div>
+              </details>
             </TabsContent>
           </div>
         </Tabs>

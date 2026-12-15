@@ -143,12 +143,23 @@ export interface NodeSystemInfo {
   geo?: NodeSystemGeo;
 }
 
+export interface NodeSchedulerInfo {
+  tier: number;
+  tier_label: string;
+  hardware_weight: number;
+  health_multiplier: number;
+  effective_weight: number;
+  tier_share_pct: number;
+}
+
 /** `system_info` dạng có kiểu; BE luôn trả ít nhất fallback telemetry. */
 export type WorkerNodeWithInfo = Omit<WorkerNodeOut, "system_info"> & {
   system_info?: NodeSystemInfo;
+  scheduler?: NodeSchedulerInfo | null;
 };
 export type WorkerNodeDetailWithInfo = Omit<WorkerNodeDetailOut, "system_info"> & {
   system_info?: NodeSystemInfo;
+  scheduler?: NodeSchedulerInfo | null;
 };
 
 /** Doc references `QualityPref` — sinh tu dung enum cua BE. */

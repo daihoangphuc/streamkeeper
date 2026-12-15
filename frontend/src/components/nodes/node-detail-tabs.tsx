@@ -501,6 +501,8 @@ export function NodeSettingsTab({
   linuxOneShotDisplayCmd,
   paasEnvCmd,
   paasEnvDisplayCmd,
+  smolOneShotCmd,
+  smolOneShotDisplayCmd,
   copiedKey,
   onCopy,
 }: {
@@ -519,6 +521,8 @@ export function NodeSettingsTab({
   linuxOneShotDisplayCmd: string;
   paasEnvCmd?: string;
   paasEnvDisplayCmd?: string;
+  smolOneShotCmd?: string;
+  smolOneShotDisplayCmd?: string;
   copiedKey: string | null;
   onCopy: (text: string, key: string) => void;
 }) {
@@ -724,6 +728,34 @@ export function NodeSettingsTab({
           </div>
           <pre className="text-[11px] leading-relaxed select-all whitespace-pre-wrap">
             {paasEnvDisplayCmd ?? paasEnvCmd}
+          </pre>
+        </div>
+      ) : null}
+
+      {smolOneShotCmd ? (
+        <div className="terminal p-4 text-signal">
+          <div className="mb-2 flex items-center justify-between border-b border-border pb-2 data-label">
+            <span className="flex items-center gap-1.5">
+              <Terminal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              1-Shot Smol Machines (Cloud MicroVM)
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => onCopy(smolOneShotCmd, "smol-cmd")}
+              className="text-primary hover:underline font-semibold"
+            >
+              {copiedKey === "smol-cmd" ? (
+                <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              Copy Command
+            </Button>
+          </div>
+          <pre className="text-[11px] leading-relaxed select-all whitespace-pre-wrap">
+            {smolOneShotDisplayCmd ?? smolOneShotCmd}
           </pre>
         </div>
       ) : null}

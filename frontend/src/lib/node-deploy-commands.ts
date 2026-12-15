@@ -6,6 +6,8 @@
  */
 
 export const DEFAULT_CONSOLE_ORIGIN = "https://streamkeeper.dpdns.org";
+export const EDGE_WORKER_DOCKER_IMAGE =
+  "ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest";
 
 export function shellSingleQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
@@ -121,11 +123,27 @@ export interface FleetNodeIdentity {
 const PAAS_NODE_PATTERN =
   /(?:northflank|koyeb|render|railway|fly\.io|^edge-(?:nf|koyeb|render|paas)(?:-|$)|-nf-)/i;
 
+const SMOL_NODE_PATTERN = /(?:smolmachines|smolvm|^edge-smol(?:-|$)|-smol-|^smol-)/i;
+const SMOL_HOST_PATTERN = /(?:^machine-[0-9a-f]{32}$|smolmachines|smolvm)/i;
+
+/**
+ * Identify whether an edge worker node runs on metered Smol Machines Cloud
+ * ($0.05/GB egress) that should sit in Tier 3 behind VPS and free PaaS nodes,
+ * yet still claim jobs before the Main VPS local recorder (45s grace window).
+ */
+export function isSmolWorkerNode(node: FleetNodeIdentity): boolean {
+  const name = (node.node_name ?? "").trim();
+  const host = (node.hostname ?? "").trim();
+  const provider = (node.system_info?.os?.cloud_provider ?? "").trim();
+  return SMOL_NODE_PATTERN.test(name) || SMOL_HOST_PATTERN.test(host) || /smol/i.test(provider);
+}
+
 /**
  * Identify whether an edge worker node runs on a metered/free PaaS tier
  * (Northflank, Koyeb, Render, etc.) that should stagger claim polls behind VPS nodes.
  */
 export function isPaasWorkerNode(node: FleetNodeIdentity): boolean {
+  if (isSmolWorkerNode(node)) return false;
   const name = (node.node_name ?? "").trim();
   const host = (node.hostname ?? "").trim();
   const provider = (node.system_info?.os?.cloud_provider ?? "").trim();
@@ -152,6 +170,71 @@ export const PAAS_RECOMMENDED_MAX_SLOTS = 6;
 export const PAAS_BASE_CLAIM_POLL_INTERVAL = 12;
 export const PAAS_STEP_CLAIM_POLL_INTERVAL = 3;
 export const PAAS_MAX_CLAIM_POLL_INTERVAL = 30;
+
+export const SMOL_DEFAULT_CPUS = 2;
+export const SMOL_DEFAULT_MEMORY_MIB = 2048;
+export const SMOL_RECOMMENDED_MAX_SLOTS = 8;
+export const SMOL_BASE_CLAIM_POLL_INTERVAL = 32;
+export const SMOL_STEP_CLAIM_POLL_INTERVAL = 2;
+export const SMOL_MAX_CLAIM_POLL_INTERVAL = 36;
+
+export interface SmolAutoDefaults {
+  /** Number of other Smol Machines nodes currently present in the fleet. */
+  smolCount: number;
+  /** Tier-3 metered CLAIM_POLL_INTERVAL (32s, 34s, capped at 36s < 45s Main VPS grace). */
+  claimPollInterval: number;
+  /** Next unused Smol node name (e.g. edge-smol-01, edge-smol-02, ...). */
+  suggestedNodeName: string;
+  /** Safe slot recommendation for 2 vCPU / 2048 MiB Smol microVM. */
+  recommendedMaxSlots: number;
+  defaultCpus: number;
+  defaultMemoryMib: number;
+}
+
+/**
+ * Compute Tier-3 staggered defaults for Smol Machines nodes so they stay behind
+ * unmetered VPS (1.5s) and free PaaS (12..30s) while still claiming before Main VPS (45s).
+ */
+export function suggestSmolDefaults(
+  existingNodes: ReadonlyArray<FleetNodeIdentity>,
+  excludeNodeName?: string,
+): SmolAutoDefaults {
+  const excluded = (excludeNodeName ?? "").trim().toLowerCase();
+  const usedNames = new Set<string>();
+  let smolCount = 0;
+
+  for (const node of existingNodes) {
+    const cleanName = (node.node_name ?? "").trim().toLowerCase();
+    if (cleanName) usedNames.add(cleanName);
+    if (excluded && cleanName === excluded) continue;
+    if (isSmolWorkerNode(node)) smolCount += 1;
+  }
+
+  let nextIdx = 1;
+  let suggestedNodeName = "edge-smol-01";
+  while (nextIdx < 1000) {
+    const candidate = `edge-smol-${String(nextIdx).padStart(2, "0")}`;
+    if (!usedNames.has(candidate)) {
+      suggestedNodeName = candidate;
+      break;
+    }
+    nextIdx += 1;
+  }
+
+  const claimPollInterval = Math.min(
+    SMOL_MAX_CLAIM_POLL_INTERVAL,
+    SMOL_BASE_CLAIM_POLL_INTERVAL + smolCount * SMOL_STEP_CLAIM_POLL_INTERVAL,
+  );
+
+  return {
+    smolCount,
+    claimPollInterval,
+    suggestedNodeName,
+    recommendedMaxSlots: SMOL_RECOMMENDED_MAX_SLOTS,
+    defaultCpus: SMOL_DEFAULT_CPUS,
+    defaultMemoryMib: SMOL_DEFAULT_MEMORY_MIB,
+  };
+}
 
 /**
  * Compute staggered PaaS defaults from the existing fleet so admins never have
@@ -198,16 +281,19 @@ export function suggestPaasDefaults(
 
 /**
  * Compute the deterministic CLAIM_POLL_INTERVAL for an existing fleet node:
- * non-PaaS (VPS/SSH) nodes stay at 1.5s, while PaaS nodes stagger 12s, 15s, 18s...
+ * Tier 1 VPS/SSH = 1.5s, Tier 2 free PaaS = 12..30s, Tier 3 metered Smol = 32..36s.
  */
 export function computeExistingNodePollInterval(
   existingNodes: ReadonlyArray<FleetNodeIdentity>,
   targetNode: FleetNodeIdentity,
 ): number {
-  if (!isPaasWorkerNode(targetNode)) return 1.5;
+  const isSmol = isSmolWorkerNode(targetNode);
+  const isPaas = !isSmol && isPaasWorkerNode(targetNode);
+  if (!isSmol && !isPaas) return 1.5;
+
   const targetName = (targetNode.node_name ?? "").trim().toLowerCase();
-  const paasNodes = existingNodes
-    .filter((n) => isPaasWorkerNode(n))
+  const tierNodes = existingNodes
+    .filter((n) => (isSmol ? isSmolWorkerNode(n) : isPaasWorkerNode(n)))
     .slice()
     .sort((a, b) => {
       const ca = a.created_at ?? "";
@@ -215,8 +301,14 @@ export function computeExistingNodePollInterval(
       if (ca !== cb) return ca < cb ? -1 : 1;
       return (a.node_name ?? "").localeCompare(b.node_name ?? "");
     });
-  const rank = paasNodes.findIndex((n) => (n.node_name ?? "").trim().toLowerCase() === targetName);
-  const idx = rank >= 0 ? rank : paasNodes.length;
+  const rank = tierNodes.findIndex((n) => (n.node_name ?? "").trim().toLowerCase() === targetName);
+  const idx = rank >= 0 ? rank : tierNodes.length;
+  if (isSmol) {
+    return Math.min(
+      SMOL_MAX_CLAIM_POLL_INTERVAL,
+      SMOL_BASE_CLAIM_POLL_INTERVAL + idx * SMOL_STEP_CLAIM_POLL_INTERVAL,
+    );
+  }
   return Math.min(
     PAAS_MAX_CLAIM_POLL_INTERVAL,
     PAAS_BASE_CLAIM_POLL_INTERVAL + idx * PAAS_STEP_CLAIM_POLL_INTERVAL,
@@ -299,4 +391,133 @@ export function buildNorthflankAutoDeploySnippet(
     "# Format: project_id|service1,service2|api_token",
     `${cleanProject}|${cleanServices}|<NORTHFLANK_API_TOKEN>`,
   ].join("\n");
+}
+
+/**
+ * Sanitize a node name into a safe Smol Machines `--name` slug (`[a-z0-9-]`, max 63 chars)
+ * so multiple Smol workers on the same account never overwrite each other on `smol cloud rm`.
+ */
+export function sanitizeSmolMachineName(rawName?: string): string {
+  const slug = (rawName ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63)
+    .replace(/-+$/g, "");
+  return slug || "streamkeeper-edge";
+}
+
+function clampSmolCpus(cpus?: number): number {
+  if (cpus === undefined || !Number.isFinite(cpus) || cpus <= 0) return SMOL_DEFAULT_CPUS;
+  return Math.max(1, Math.min(8, Math.trunc(cpus)));
+}
+
+function clampSmolMemoryMib(memoryMib?: number): number {
+  if (memoryMib === undefined || !Number.isFinite(memoryMib) || memoryMib <= 0) {
+    return SMOL_DEFAULT_MEMORY_MIB;
+  }
+  return Math.max(512, Math.min(16384, Math.trunc(memoryMib)));
+}
+
+export interface SmolOneShotOptions {
+  masterApiUrl: string;
+  nodeName?: string;
+  region?: string;
+  maxSlots: number;
+  workerAuthToken?: string;
+  cpus?: number;
+  memoryMib?: number;
+  claimPollInterval?: number | "auto";
+  includeTokenPlaceholder?: boolean;
+  maskToken?: boolean;
+}
+
+/**
+ * Build a safe 1-shot Smol Machines deploy command:
+ * - Removes only the matching machine slug so parallel Smol nodes stay untouched.
+ * - Injects `WORKER_AUTH_TOKEN` via `--secret-env` (never persisted on host disk).
+ * - Disables distributed MP4 export to avoid double egress ($0.05/GB).
+ * - Defaults `CLAIM_POLL_INTERVAL=auto` so Master keeps Smol in Tier 3 (32..36s)
+ *   behind VPS/free PaaS while still claiming before Main VPS local fallback (45s).
+ */
+export function buildSmolOneShotCommand(opts: SmolOneShotOptions): string {
+  const masterApiUrl = stripTrailingSlashes(opts.masterApiUrl.trim());
+  const effectiveNodeName = (opts.nodeName ?? "").trim() || "edge-smol-01";
+  const machineName = sanitizeSmolMachineName(effectiveNodeName);
+  const region = (opts.region ?? "").trim() || "default";
+  const slots = clampSlots(opts.maxSlots);
+  const cpus = clampSmolCpus(opts.cpus);
+  const memoryMib = clampSmolMemoryMib(opts.memoryMib);
+  const pollValue =
+    opts.claimPollInterval === undefined || opts.claimPollInterval === "auto"
+      ? "auto"
+      : Number.isFinite(opts.claimPollInterval) && opts.claimPollInterval > 0
+        ? String(Math.round(Math.min(60, Math.max(0.5, opts.claimPollInterval)) * 10) / 10)
+        : "auto";
+  const trimmedToken = (opts.workerAuthToken ?? "").trim();
+
+  const rmLine = `smol cloud rm --name ${shellSingleQuote(machineName)} 2>/dev/null || true`;
+
+  const deployLines: string[] = [];
+  let hasSecretEnv = false;
+  if (trimmedToken) {
+    const shownToken = opts.maskToken ? maskWorkerToken(trimmedToken) : trimmedToken;
+    deployLines.push(`WORKER_AUTH_TOKEN=${shellSingleQuote(shownToken)} \\`);
+    hasSecretEnv = true;
+  } else if (opts.includeTokenPlaceholder) {
+    deployLines.push("WORKER_AUTH_TOKEN='<ISSUE_TOKEN_ABOVE>' \\");
+    hasSecretEnv = true;
+  }
+
+  deployLines.push(
+    "smol cloud deploy \\",
+    `  --name ${shellSingleQuote(machineName)} \\`,
+    `  --cpus ${cpus} \\`,
+    `  --memory ${memoryMib} \\`,
+    "  --network \\",
+    "  --disk-durability deferred \\",
+    `  -e MASTER_API_URL=${shellSingleQuote(masterApiUrl)} \\`,
+    `  -e NODE_NAME=${shellSingleQuote(effectiveNodeName)} \\`,
+    `  -e NODE_REGION=${shellSingleQuote(region)} \\`,
+    `  -e MAX_CONCURRENT_SLOTS=${slots} \\`,
+    `  -e CLAIM_POLL_INTERVAL=${shellSingleQuote(pollValue)} \\`,
+    "  -e ENABLE_DISTRIBUTED_EXPORT=false \\",
+  );
+  if (hasSecretEnv) {
+    deployLines.push("  --secret-env WORKER_AUTH_TOKEN=WORKER_AUTH_TOKEN \\");
+  }
+  deployLines.push(`  ${EDGE_WORKER_DOCKER_IMAGE}`);
+
+  return `${rmLine}\n${deployLines.join("\n")}`;
+}
+
+/**
+ * First-time Smol CLI installation & browser device login (run once per control host).
+ */
+export function buildSmolCliInstallSnippet(): string {
+  return [
+    "curl -sSL https://raw.githubusercontent.com/smol-machines/smol/main/scripts/install.sh | bash",
+    'export PATH="$HOME/.local/bin:$PATH"',
+    "smol auth login",
+  ].join("\n");
+}
+
+export interface SmolOpsCommands {
+  list: string;
+  processes: string;
+  stop: string;
+  start: string;
+  remove: string;
+}
+
+export function buildSmolOpsCommands(nodeName?: string): SmolOpsCommands {
+  const machine = shellSingleQuote(sanitizeSmolMachineName(nodeName || "edge-smol-01"));
+  return {
+    list: "smol cloud ls",
+    processes: `smol machine exec --cloud --name ${machine} -- ps aux`,
+    stop: `smol cloud stop --name ${machine}`,
+    start: `smol cloud start --name ${machine}`,
+    remove: `smol cloud rm --name ${machine}`,
+  };
 }

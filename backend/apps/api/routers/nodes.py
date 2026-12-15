@@ -23,12 +23,48 @@ from fastapi import (
     Request,
     status,
 )
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from apps.api.auth import require_role
 from apps.api.export_jobs import export_jobs
+from apps.api.routers._node_scheduler import (
+    PAAS_BASE_CLAIM_POLL_SECONDS as _PAAS_BASE_CLAIM_POLL_SECONDS,
+)
+from apps.api.routers._node_scheduler import (
+    PAAS_MAX_CLAIM_POLL_SECONDS as _PAAS_MAX_CLAIM_POLL_SECONDS,
+)
+from apps.api.routers._node_scheduler import (
+    PAAS_STEP_CLAIM_POLL_SECONDS as _PAAS_STEP_CLAIM_POLL_SECONDS,
+)
+from apps.api.routers._node_scheduler import (
+    SMOL_BASE_CLAIM_POLL_SECONDS as _SMOL_BASE_CLAIM_POLL_SECONDS,
+)
+from apps.api.routers._node_scheduler import (
+    SMOL_MAX_CLAIM_POLL_SECONDS as _SMOL_MAX_CLAIM_POLL_SECONDS,
+)
+from apps.api.routers._node_scheduler import (
+    SMOL_STEP_CLAIM_POLL_SECONDS as _SMOL_STEP_CLAIM_POLL_SECONDS,
+)
+from apps.api.routers._node_scheduler import (
+    TIER_LABELS,
+    build_node_scheduling_state,
+    compute_tier_share_map,
+    evaluate_claim_fairness,
+    is_active_claimer,
+    is_region_compatible,
+    record_claim_poll,
+)
+from apps.api.routers._node_scheduler import (
+    VPS_DEFAULT_CLAIM_POLL_SECONDS as _VPS_DEFAULT_CLAIM_POLL_SECONDS,
+)
+from apps.api.routers._node_scheduler import (
+    is_paas_worker_node as _is_paas_worker_node,
+)
+from apps.api.routers._node_scheduler import (
+    is_smol_worker_node as _is_smol_worker_node,
+)
 from apps.api.routers._nodes_schemas import (
     ClaimJobRequest,
     CompleteExportJobRequest,
@@ -41,6 +77,7 @@ from apps.api.routers._nodes_schemas import (
     NodeHeartbeatRequest,
     NodeRegisterRequest,
     NodeResponse,
+    NodeSchedulerInfo,
     NodeUpdateRequest,
     ProgressReportRequest,
     RefreshStreamRequest,
@@ -150,39 +187,11 @@ def _normalized_hls_container() -> str:
     return "fmp4" if raw in ("fmp4", "cmaf", "m4s") else "ts"
 
 
-_PAAS_NODE_RE = re.compile(
-    r"(?:northflank|koyeb|render|railway|fly\.io|^edge-(?:nf|koyeb|render|paas)(?:-|$)|-nf-)",
-    re.IGNORECASE,
-)
-_PAAS_PROVIDER_RE = re.compile(r"(?:northflank|koyeb|render|railway)", re.IGNORECASE)
-_PAAS_BASE_CLAIM_POLL_SECONDS = 12.0
-_PAAS_STEP_CLAIM_POLL_SECONDS = 3.0
-_PAAS_MAX_CLAIM_POLL_SECONDS = 30.0
-_VPS_DEFAULT_CLAIM_POLL_SECONDS = 1.5
-
-
-def _is_paas_worker_node(
-    node_name: str | None,
-    hostname: str | None,
-    system_info: dict[str, Any] | None,
-) -> bool:
-    name = (node_name or "").strip()
-    host = (hostname or "").strip()
-    provider = ""
-    if isinstance(system_info, dict):
-        os_info = system_info.get("os")
-        if isinstance(os_info, dict):
-            provider = str(os_info.get("cloud_provider") or "").strip()
-    return bool(
-        _PAAS_NODE_RE.search(name)
-        or _PAAS_NODE_RE.search(host)
-        or _PAAS_PROVIDER_RE.search(provider)
-    )
-
-
 async def _recommended_claim_poll_seconds(db: AsyncSession, node: WorkerNode) -> float:
-    """Compute staggered claim poll interval: 1.5s for VPS/SSH, 12/15/18..30s for PaaS nodes."""
-    if not _is_paas_worker_node(node.node_name, node.hostname, node.system_info):
+    """Compute tiered claim poll interval: 1.5s VPS, 12..30s free PaaS, 32..36s Smol metered."""
+    is_smol = _is_smol_worker_node(node.node_name, node.hostname, node.system_info)
+    is_paas = not is_smol and _is_paas_worker_node(node.node_name, node.hostname, node.system_info)
+    if not is_smol and not is_paas:
         return _VPS_DEFAULT_CLAIM_POLL_SECONDS
     rows = (
         await db.execute(
@@ -195,20 +204,32 @@ async def _recommended_claim_poll_seconds(db: AsyncSession, node: WorkerNode) ->
             )
         )
     ).all()
-    paas_rows = [
-        r for r in rows if _is_paas_worker_node(r.node_name, r.hostname, r.system_info)
-    ]
-    paas_rows.sort(
+    if is_smol:
+        tier_rows = [
+            r for r in rows if _is_smol_worker_node(r.node_name, r.hostname, r.system_info)
+        ]
+        base, step, cap = (
+            _SMOL_BASE_CLAIM_POLL_SECONDS,
+            _SMOL_STEP_CLAIM_POLL_SECONDS,
+            _SMOL_MAX_CLAIM_POLL_SECONDS,
+        )
+    else:
+        tier_rows = [
+            r for r in rows if _is_paas_worker_node(r.node_name, r.hostname, r.system_info)
+        ]
+        base, step, cap = (
+            _PAAS_BASE_CLAIM_POLL_SECONDS,
+            _PAAS_STEP_CLAIM_POLL_SECONDS,
+            _PAAS_MAX_CLAIM_POLL_SECONDS,
+        )
+    tier_rows.sort(
         key=lambda r: (
             as_utc(r.created_at).isoformat() if r.created_at else "",
             (r.node_name or "").lower(),
         )
     )
-    rank = next((idx for idx, r in enumerate(paas_rows) if r.id == node.id), len(paas_rows))
-    return min(
-        _PAAS_MAX_CLAIM_POLL_SECONDS,
-        _PAAS_BASE_CLAIM_POLL_SECONDS + rank * _PAAS_STEP_CLAIM_POLL_SECONDS,
-    )
+    rank = next((idx for idx, r in enumerate(tier_rows) if r.id == node.id), len(tier_rows))
+    return min(cap, base + rank * step)
 
 
 def _hash_node_token(token: str) -> str:
@@ -608,14 +629,20 @@ async def claim_job_for_node(
     req: ClaimJobRequest,
     auth: AuthenticatedNode = Depends(require_node_auth),
 ) -> dict[str, Any]:
-    """Allows an Edge Worker to atomically claim the oldest pending recording session."""
+    """Allows an Edge Worker to atomically claim a pending recording session with weighted fairness."""
     now = utc_now()
+    now_mono = time.monotonic()
     node = auth.node
     node_name = node.node_name
     if node.status in ("paused", "draining", "offline"):
         return {"has_job": False, "reason": f"node is {node.status}"}
 
+    record_claim_poll(node_name, now_mono=now_mono)
+    timeout_s = get_settings().edge_node_heartbeat_timeout_seconds
+    online_cutoff = now - timedelta(seconds=timeout_s)
+
     async with session_scope() as db:
+        pinned_first = case((RecordingSession.worker_id == node_name, 0), else_=1)
         query = select(RecordingSession).where(
             RecordingSession.status == "pending",
             RecordingSession.stop_requested.is_(False),
@@ -625,9 +652,95 @@ async def claim_job_for_node(
             query = query.where(
                 or_(RecordingSession.node_region == node.region, RecordingSession.node_region.is_(None))
             )
-        row = (await db.execute(query.order_by(RecordingSession.created_at).limit(1))).scalar_one_or_none()
-        if not row:
+        candidates = (
+            await db.execute(query.order_by(pinned_first, RecordingSession.created_at).limit(200))
+        ).scalars().all()
+        if not candidates:
             return {"has_job": False}
+
+        assigned_rows = (
+            await db.execute(
+                select(RecordingSession.worker_id, func.count(RecordingSession.id))
+                .where(
+                    RecordingSession.status.in_(("claimed", "recording")),
+                    RecordingSession.worker_id.is_not(None),
+                )
+                .group_by(RecordingSession.worker_id)
+            )
+        ).all()
+        assigned_by_worker: dict[str, int] = {
+            str(worker_id): int(cnt) for worker_id, cnt in assigned_rows if worker_id
+        }
+
+        requester_state = build_node_scheduling_state(
+            node_id=str(node.id),
+            node_name=node_name,
+            hostname=node.hostname,
+            region=node.region,
+            max_slots=node.max_slots,
+            assigned_slots=assigned_by_worker.get(node_name, 0),
+            cpu_usage_pct=node.cpu_usage_pct,
+            memory_usage_pct=node.memory_usage_pct,
+            disk_free_gb=node.disk_free_gb,
+            system_info=node.system_info,
+        )
+
+        row = candidates[0]
+        is_pinned = row.worker_id == node_name
+        eligible_peers = []
+        if not is_pinned and requester_state.assigned_slots < requester_state.max_slots:
+            online_peers = (
+                await db.execute(
+                    select(WorkerNode).where(
+                        WorkerNode.id != node.id,
+                        WorkerNode.status == "online",
+                        WorkerNode.last_heartbeat_at.is_not(None),
+                        WorkerNode.last_heartbeat_at >= online_cutoff,
+                    )
+                )
+            ).scalars().all()
+            for peer in online_peers:
+                if not is_region_compatible(peer.region, row.node_region):
+                    continue
+                peer_state = build_node_scheduling_state(
+                    node_id=str(peer.id),
+                    node_name=peer.node_name,
+                    hostname=peer.hostname,
+                    region=peer.region,
+                    max_slots=peer.max_slots,
+                    assigned_slots=assigned_by_worker.get(peer.node_name, 0),
+                    cpu_usage_pct=peer.cpu_usage_pct,
+                    memory_usage_pct=peer.memory_usage_pct,
+                    disk_free_gb=peer.disk_free_gb,
+                    system_info=peer.system_info,
+                )
+                if not is_active_claimer(peer.node_name, peer_state.tier, now_mono=now_mono):
+                    continue
+                eligible_peers.append(peer_state)
+
+        created_utc = as_utc(row.created_at) if row.created_at else None
+        job_age_seconds = max(0.0, (now - created_utc).total_seconds()) if created_utc else 0.0
+
+        decision = evaluate_claim_fairness(
+            requester=requester_state,
+            eligible_peers=eligible_peers,
+            pending_count=len(candidates),
+            job_age_seconds=job_age_seconds,
+            is_pinned_to_requester=is_pinned,
+        )
+        if not decision.allowed:
+            log.debug(
+                "edge_node.job_yielded",
+                node_name=node_name,
+                reason=decision.reason,
+                assigned=requester_state.assigned_slots,
+                max_slots=requester_state.max_slots,
+                effective_weight=round(requester_state.effective_weight, 2),
+                deficit=decision.deficit,
+                pending_count=len(candidates),
+                job_age_seconds=round(job_age_seconds, 2),
+            )
+            return {"has_job": False, "reason": decision.reason}
 
         session_id = row.id
         target_id = row.target_id
@@ -660,6 +773,9 @@ async def claim_job_for_node(
         node_id=str(node.id),
         node_name=node.node_name,
         session_id=str(session_id),
+        scheduler_reason=decision.reason,
+        scheduler_tier=requester_state.tier,
+        effective_weight=round(requester_state.effective_weight, 2),
         at=now.isoformat(),
     )
 
@@ -1494,6 +1610,45 @@ def _build_fallback_system_info(node: WorkerNode) -> dict[str, Any]:
     }
 
 
+def _build_scheduler_snapshots(
+    nodes: list[WorkerNode],
+    online_flags: dict[str, bool],
+) -> dict[str, NodeSchedulerInfo]:
+    states_by_id = {}
+    active_online_states = []
+    for n in nodes:
+        nid = str(n.id)
+        is_online = online_flags.get(nid, False)
+        st = build_node_scheduling_state(
+            node_id=nid,
+            node_name=n.node_name,
+            hostname=n.hostname,
+            region=n.region,
+            max_slots=n.max_slots,
+            assigned_slots=n.active_slots if is_online else 0,
+            cpu_usage_pct=n.cpu_usage_pct if is_online else 0.0,
+            memory_usage_pct=n.memory_usage_pct if is_online else 0.0,
+            disk_free_gb=n.disk_free_gb,
+            system_info=n.system_info,
+        )
+        states_by_id[nid] = st
+        if is_online and n.status == "online":
+            active_online_states.append(st)
+
+    share_map = compute_tier_share_map(active_online_states)
+    out: dict[str, NodeSchedulerInfo] = {}
+    for nid, st in states_by_id.items():
+        out[nid] = NodeSchedulerInfo(
+            tier=st.tier,
+            tier_label=TIER_LABELS.get(st.tier, "Primary VPS"),
+            hardware_weight=round(st.hardware_weight, 2),
+            health_multiplier=round(st.health_multiplier, 2),
+            effective_weight=round(st.effective_weight, 2),
+            tier_share_pct=share_map.get(nid, 0.0),
+        )
+    return out
+
+
 @router.get("", response_model=list[NodeResponse])
 async def list_nodes(
     _user: User = Depends(require_role(["admin", "owner"])),
@@ -1502,12 +1657,19 @@ async def list_nodes(
     """Lists all registered Edge Worker Nodes with online status and telemetry."""
     timeout_s = get_settings().edge_node_heartbeat_timeout_seconds
     nodes = (await db.execute(select(WorkerNode).order_by(WorkerNode.created_at.desc()))).scalars().all()
+    online_info: dict[str, tuple[bool, Any]] = {
+        str(n.id): _node_is_online(n.last_heartbeat_at, timeout_s) for n in nodes
+    }
+    sched_map = _build_scheduler_snapshots(
+        list(nodes), {nid: info[0] for nid, info in online_info.items()}
+    )
     result = []
     for n in nodes:
-        is_online, last_hb = _node_is_online(n.last_heartbeat_at, timeout_s)
+        nid = str(n.id)
+        is_online, last_hb = online_info[nid]
         result.append(
             NodeResponse(
-                id=str(n.id),
+                id=nid,
                 node_name=n.node_name,
                 hostname=n.hostname,
                 ip_address=n.ip_address,
@@ -1524,6 +1686,7 @@ async def list_nodes(
                 created_at=n.created_at,
                 updated_at=n.updated_at,
                 system_info=n.system_info or _build_fallback_system_info(n),
+                scheduler=sched_map.get(nid),
             )
         )
     return result
@@ -1542,9 +1705,11 @@ async def get_node_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
 
     now = utc_now()
-    is_online, last_hb = _node_is_online(
-        node.last_heartbeat_at, get_settings().edge_node_heartbeat_timeout_seconds
-    )
+    timeout_s = get_settings().edge_node_heartbeat_timeout_seconds
+    is_online, last_hb = _node_is_online(node.last_heartbeat_at, timeout_s)
+    fleet_nodes = (await db.execute(select(WorkerNode))).scalars().all()
+    fleet_online = {str(n.id): _node_is_online(n.last_heartbeat_at, timeout_s)[0] for n in fleet_nodes}
+    sched_info = _build_scheduler_snapshots(list(fleet_nodes), fleet_online).get(str(node.id))
 
     sessions_stmt = (
         select(RecordingSession, Target, Platform)
@@ -1623,6 +1788,7 @@ async def get_node_detail(
         active_sessions=active_items,
         recent_completed_count=completed_count,
         system_info=effective_system_info,
+        scheduler=sched_info,
         env_config=env_config,
     )
 

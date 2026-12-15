@@ -113,6 +113,32 @@ export const NodeCard = memo(function NodeCard({
                   {node.system_info.os.cloud_provider}
                 </span>
               ) : null}
+              {node.scheduler ? (
+                <span
+                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                    node.scheduler.health_multiplier < 0.85
+                      ? "border-warn/30 bg-warn/10 text-warn"
+                      : node.scheduler.tier === 1
+                        ? "border-success/25 bg-success/10 text-success"
+                        : node.scheduler.tier === 2
+                          ? "border-signal/25 bg-signal/10 text-signal"
+                          : "border-primary/25 bg-primary/10 text-primary"
+                  }`}
+                  title={`Tier ${node.scheduler.tier} (${node.scheduler.tier_label}) • Weight ${node.scheduler.effective_weight} (HW ${node.scheduler.hardware_weight} × Health ${Math.round(node.scheduler.health_multiplier * 100)}%) • Target share in tier: ${node.scheduler.tier_share_pct}%`}
+                >
+                  <span>T{node.scheduler.tier}</span>
+                  {node.is_online && node.status === "online" ? (
+                    <>
+                      <span aria-hidden="true">&middot;</span>
+                      <span>
+                        {node.scheduler.tier === 3 && node.scheduler.tier_share_pct >= 99.9
+                          ? "Overflow"
+                          : `${Math.round(node.scheduler.tier_share_pct)}%`}
+                      </span>
+                    </>
+                  ) : null}
+                </span>
+              ) : null}
             </div>
 
             <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">

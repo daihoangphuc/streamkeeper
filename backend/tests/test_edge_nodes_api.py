@@ -848,4 +848,50 @@ def test_recommended_claim_poll_interval_staggers_paas_behind_vps():
     assert hb_nf2.status_code == 200
     assert hb_nf2.json()["claim_poll_interval_seconds"] == poll_2
 
+    # 3) Metered Smol Machines nodes (by edge-smol-* name OR Smol microVM hostname)
+    #    stagger strictly behind free PaaS (32s, 34s, ..., cap 36s < 45s Main VPS grace).
+    smol1_name = f"edge-smol-{suffix}-a"
+    smol2_name = f"edge-zlegacy-{suffix}"
+    smol2_host = f"machine-{uuid.uuid4().hex}"
+    reg_smol1 = client.post(
+        "/api/v1/nodes/register",
+        json={
+            "node_name": smol1_name,
+            "hostname": f"machine-{uuid.uuid4().hex}",
+            "region": "us",
+            "max_slots": 8,
+            "version": "2.0.0-rust",
+        },
+    )
+    reg_smol2 = client.post(
+        "/api/v1/nodes/register",
+        json={
+            "node_name": smol2_name,
+            "hostname": smol2_host,
+            "region": "us",
+            "max_slots": 8,
+            "version": "2.0.0-rust",
+        },
+    )
+    assert reg_smol1.status_code == 200
+    assert reg_smol2.status_code == 200
+    smol_poll_1 = reg_smol1.json()["claim_poll_interval_seconds"]
+    smol_poll_2 = reg_smol2.json()["claim_poll_interval_seconds"]
+    assert 32.0 <= smol_poll_1 <= 36.0
+    assert smol_poll_2 == min(36.0, smol_poll_1 + 2.0)
+    assert smol_poll_1 > poll_2
+
+    hb_smol2 = client.post(
+        "/api/v1/nodes/heartbeat",
+        json={
+            "node_name": smol2_name,
+            "cpu_usage_pct": 0.5,
+            "memory_usage_pct": 6.0,
+            "disk_free_gb": 19.4,
+            "active_slots": 0,
+        },
+    )
+    assert hb_smol2.status_code == 200
+    assert hb_smol2.json()["claim_poll_interval_seconds"] == smol_poll_2
+
 

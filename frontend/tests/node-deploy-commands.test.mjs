@@ -201,6 +201,120 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
       nfTemplate,
       /^default\|northflank-node,northflank-node-2\|<NORTHFLANK_API_TOKEN>$/m,
     );
+
+    // Smol Machines slug sanitizer, Tier-3 detection, and 1-shot deploy builder
+    assert.equal(mod.sanitizeSmolMachineName("edge-13614299"), "edge-13614299");
+    assert.equal(mod.sanitizeSmolMachineName("My_Smol Node! #1"), "my-smol-node-1");
+    assert.equal(mod.sanitizeSmolMachineName("   "), "streamkeeper-edge");
+    assert.equal(mod.sanitizeSmolMachineName("a".repeat(80)).length, 63);
+
+    const smolFleet = [
+      ...fleet,
+      {
+        node_name: "edge-13614299",
+        hostname: "machine-10da23304b2a4796acca64ee403287a2",
+        created_at: "2026-12-05T00:00:00Z",
+      },
+      {
+        node_name: "edge-smol-01",
+        hostname: "machine-abcdef0123456789abcdef0123456789",
+        created_at: "2026-12-06T00:00:00Z",
+      },
+    ];
+    assert.equal(mod.isSmolWorkerNode(smolFleet[0]), false);
+    assert.equal(mod.isSmolWorkerNode(smolFleet[1]), false);
+    assert.equal(
+      mod.isSmolWorkerNode(smolFleet[3]),
+      true,
+      "must detect Smol 32-hex machine hostname",
+    );
+    assert.equal(mod.isSmolWorkerNode(smolFleet[4]), true, "must detect edge-smol-* naming");
+    assert.equal(
+      mod.isPaasWorkerNode(smolFleet[4]),
+      false,
+      "Smol nodes belong to Tier 3 and must not be classified as Tier-2 free PaaS",
+    );
+
+    const smolSug = mod.suggestSmolDefaults(smolFleet);
+    assert.equal(smolSug.smolCount, 2);
+    assert.equal(smolSug.claimPollInterval, 36);
+    assert.equal(smolSug.suggestedNodeName, "edge-smol-02");
+    assert.equal(smolSug.recommendedMaxSlots, 8);
+    assert.equal(mod.computeExistingNodePollInterval(smolFleet, smolFleet[3]), 32);
+    assert.equal(mod.computeExistingNodePollInterval(smolFleet, smolFleet[4]), 34);
+
+    const smolCopy = mod.buildSmolOneShotCommand({
+      masterApiUrl: "https://origin.streamkeeper.dpdns.org///",
+      nodeName: "edge-13614299",
+      region: "default",
+      maxSlots: 10,
+      workerAuthToken: token,
+      cpus: 2,
+      memoryMib: 2048,
+      claimPollInterval: "auto",
+      maskToken: false,
+    });
+    assert.match(smolCopy, /^smol cloud rm --name 'edge-13614299' 2>\/dev\/null \|\| true\n/);
+    assert.match(smolCopy, new RegExp(`WORKER_AUTH_TOKEN='${token}' \\\\`));
+    assert.match(smolCopy, /--name 'edge-13614299' \\/);
+    assert.match(smolCopy, /--cpus 2 \\/);
+    assert.match(smolCopy, /--memory 2048 \\/);
+    assert.match(smolCopy, /--network \\/);
+    assert.match(smolCopy, /--disk-durability deferred \\/);
+    assert.match(smolCopy, /-e MASTER_API_URL='https:\/\/origin\.streamkeeper\.dpdns\.org' \\/);
+    assert.match(smolCopy, /-e NODE_NAME='edge-13614299' \\/);
+    assert.match(smolCopy, /-e NODE_REGION='default' \\/);
+    assert.match(smolCopy, /-e MAX_CONCURRENT_SLOTS=10 \\/);
+    assert.match(smolCopy, /-e CLAIM_POLL_INTERVAL='auto' \\/);
+    assert.match(smolCopy, /-e ENABLE_DISTRIBUTED_EXPORT=false \\/);
+    assert.match(smolCopy, /--secret-env WORKER_AUTH_TOKEN=WORKER_AUTH_TOKEN \\/);
+    assert.equal(
+      smolCopy.includes("-e WORKER_AUTH_TOKEN="),
+      false,
+      "Smol deploy must inject token via --secret-env rather than plaintext -e",
+    );
+    assert.match(
+      smolCopy,
+      /ghcr\.io\/daihoangphuc\/streamkeeper\/streamkeeper-edge-worker:latest$/,
+    );
+
+    const smolMasked = mod.buildSmolOneShotCommand({
+      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      nodeName: "edge-smol-01",
+      region: "us",
+      maxSlots: 8,
+      workerAuthToken: token,
+      cpus: 99,
+      memoryMib: 999999,
+      claimPollInterval: 1.5,
+      maskToken: true,
+    });
+    assert.equal(smolMasked.includes(token), false, "masked Smol preview must hide raw token");
+    assert.match(smolMasked, /WORKER_AUTH_TOKEN='tok_abcd…123456' \\/);
+    assert.match(smolMasked, /--cpus 8 \\/, "Standard plan caps vCPU at 8");
+    assert.match(smolMasked, /--memory 16384 \\/, "Standard plan caps memory at 16384 MiB");
+    assert.match(smolMasked, /-e CLAIM_POLL_INTERVAL='1\.5' \\/);
+
+    const smolPlaceholder = mod.buildSmolOneShotCommand({
+      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      nodeName: "",
+      maxSlots: 8,
+      workerAuthToken: "",
+      includeTokenPlaceholder: true,
+    });
+    assert.match(smolPlaceholder, /WORKER_AUTH_TOKEN='<ISSUE_TOKEN_ABOVE>' \\/);
+    assert.match(smolPlaceholder, /--name 'edge-smol-01' \\/);
+
+    const smolCli = mod.buildSmolCliInstallSnippet();
+    assert.match(smolCli, /smol-machines\/smol\/main\/scripts\/install\.sh/);
+    assert.match(smolCli, /smol auth login$/);
+
+    const smolOps = mod.buildSmolOpsCommands("edge-13614299");
+    assert.equal(smolOps.list, "smol cloud ls");
+    assert.match(smolOps.processes, /smol machine exec --cloud --name 'edge-13614299' -- ps aux/);
+    assert.equal(smolOps.stop, "smol cloud stop --name 'edge-13614299'");
+    assert.equal(smolOps.start, "smol cloud start --name 'edge-13614299'");
+    assert.equal(smolOps.remove, "smol cloud rm --name 'edge-13614299'");
   } finally {
     fs.rmSync(outFile, { force: true });
   }
@@ -296,6 +410,17 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     /buildNorthflankAutoDeploySnippet\(/,
     "NodeSetupModal must expose ENV_NORTHFLANK auto-redeploy template in PaaS tab",
   );
+  assert.match(setupModalSrc, /value="smol"/, "NodeSetupModal must render Smol Machines tab");
+  assert.match(
+    setupModalSrc,
+    /buildSmolOneShotCommand\(/,
+    "NodeSetupModal must build Smol Machines 1-shot command via node-deploy-commands",
+  );
+  assert.match(
+    setupModalSrc,
+    /suggestSmolDefaults\(/,
+    "NodeSetupModal must auto-stagger Smol Machines Tier-3 polling from existing fleet nodes",
+  );
   const tokenIdx = setupModalSrc.indexOf('id="setup-worker-token"');
   const dockerTabIdx = setupModalSrc.indexOf('<TabsContent value="docker"');
   assert.ok(
@@ -335,6 +460,11 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     /paasEnvCmd/,
     "NodeSettingsTab must expose unified PaaS Runtime Variables block",
   );
+  assert.match(
+    detailTabsSrc,
+    /smolOneShotCmd/,
+    "NodeSettingsTab must expose 1-shot Smol Machines command block",
+  );
 
   const regionBadgeSrc = fs.readFileSync(
     path.resolve(root, "src/components/nodes/region-badge.ts"),
@@ -366,6 +496,11 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     nodeCardSrc,
     /used_mb[\s\S]*MB/,
     "NodeCard must show actual used RAM in MB alongside percentage",
+  );
+  assert.match(
+    nodeCardSrc,
+    /node\.scheduler[\s\S]*tier_share_pct/,
+    "NodeCard must render weighted scheduler tier and share percentage",
   );
 
   console.log("node-deploy-commands & install-edge.sh regressions: OK");

@@ -87,6 +87,15 @@ class CompleteExportJobRequest(BaseModel):
     size_bytes: int = Field(ge=1, le=5 * 1024 * 1024 * 1024)
 
 
+class NodeSchedulerInfo(BaseModel):
+    tier: int
+    tier_label: str
+    hardware_weight: float
+    health_multiplier: float
+    effective_weight: float
+    tier_share_pct: float
+
+
 class NodeResponse(BaseModel):
     id: str
     node_name: str
@@ -105,6 +114,7 @@ class NodeResponse(BaseModel):
     created_at: UtcDatetime
     updated_at: UtcDatetime | None = None
     system_info: dict[str, Any] = Field(default_factory=dict)
+    scheduler: NodeSchedulerInfo | None = None
 
 
 class NodeActiveSessionItem(BaseModel):
