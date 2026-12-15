@@ -832,5 +832,48 @@ await test("design system, a11y and modularity regressions", async () => {
     "routes/login.tsx must default post-login redirect to the localized Home page",
   );
 
+  const mobileNavSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/mobile-carousel-nav.tsx"),
+    "utf8",
+  );
+  const appShellSrc = fs.readFileSync(path.resolve(srcDir, "components/app-shell.tsx"), "utf8");
+  const sidebarRoutes = Array.from(
+    appShellSrc.matchAll(/\{\s*to:\s*"(\/[a-z]+)",\s*labelKey:/g),
+    (m) => m[1],
+  );
+  assert.deepEqual(
+    sidebarRoutes,
+    [
+      "/dashboard",
+      "/revenue",
+      "/discovery",
+      "/targets",
+      "/recordings",
+      "/nodes",
+      "/proxies",
+      "/webhooks",
+      "/users",
+      "/guide",
+      "/system",
+      "/settings",
+    ],
+    "AppSidebar NAV_DEFINITIONS must keep all 12 admin routes in canonical order",
+  );
+  const adminBlock = mobileNavSrc.match(
+    /if\s*\(role === "admin"\)\s*\{([\s\S]*?)if\s*\(role === "user"\)/,
+  );
+  assert.ok(adminBlock, "MobileCarouselNav must define dedicated admin items block");
+  const mobileAdminRoutes = Array.from(adminBlock[1].matchAll(/to:\s*"(\/[a-z]+)"/g), (m) => m[1]);
+  assert.deepEqual(
+    mobileAdminRoutes,
+    sidebarRoutes,
+    "MobileCarouselNav admin routes must match desktop AppSidebar 1:1 in exact order",
+  );
+  assert.match(
+    rootSrc,
+    /readyToRenderWorkspace\s*\?\s*currentUser\.isAdmin\s*\?\s*"admin"\s*:\s*"user"/,
+    "routes/__root.tsx must assign mobileNavRole='admin' for logged-in admins across all routes including Home",
+  );
+
   console.log("design system, a11y & modularity regressions: OK");
 });

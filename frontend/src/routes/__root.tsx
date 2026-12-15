@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { isAdminOnlyPath } from "@/lib/admin-routes";
 import { stripTrailingSlashes } from "@/lib/api-client";
-import { hasAnyAuthCredential } from "@/lib/auth-token";
+import { useLocalAuthCredential } from "@/lib/use-public-auth";
 import { isBffLoggingOut, useBffSelector } from "@/lib/bff-auth";
 import { isRtlLang, useLang, useT } from "@/lib/i18n";
 import { resolveSeoLandingPath } from "@/lib/seo-locales";
@@ -166,7 +166,7 @@ function RootContent() {
   const isPublicRoute = isPublicPath(pathname);
   const isPublicResolvedRoute = isPublicPath(resolvedPathname);
   const bootHint = readUiBootHint();
-  const hasLocalCred = hasAnyAuthCredential();
+  const hasLocalCred = useLocalAuthCredential();
   const bffKey = useBffSelector((s) => {
     if (isPublicRoute && pathname !== "/login" && !bootHint?.authenticated && !hasLocalCred) {
       return s.enabled && s.authenticated ? "1:1:1" : "public-guest";
@@ -309,12 +309,12 @@ function RootContent() {
   const mobileNavRole: MobileCarouselRole | null =
     resolvedPathname === "/login"
       ? "public"
-      : usePublicShell
-        ? readyToRenderWorkspace && !currentUser.isAdmin
-          ? "user"
-          : "public"
-        : readyToRenderWorkspace
+      : readyToRenderWorkspace
+        ? currentUser.isAdmin
           ? "admin"
+          : "user"
+        : isPublicResolvedRoute
+          ? "public"
           : null;
 
   return (
@@ -358,7 +358,10 @@ function RootContent() {
             className="relative z-10 flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain focus:outline-none"
           >
             <Suspense fallback={<RoutePageSkeleton />}>
-              <div key={resolvedPathname} className="sk-page-enter flex min-w-0 flex-1 flex-col">
+              <div
+                key={resolvedPathname}
+                className="sk-page-enter mobile-nav-safe-pad flex min-w-0 flex-1 flex-col md:pb-0"
+              >
                 <Outlet />
               </div>
             </Suspense>

@@ -444,7 +444,11 @@ export function LandingPage() {
           )}
 
           {/* Frequently Asked Questions — 100% parity with Edge FAQPage JSON-LD across all 11 languages */}
-          <section aria-labelledby="landing-faq-heading" className="cv-section space-y-6">
+          <section
+            id="faq"
+            aria-labelledby="landing-faq-heading"
+            className="cv-section scroll-mt-24 space-y-6"
+          >
             <div className="space-y-1.5">
               <h2
                 id="landing-faq-heading"

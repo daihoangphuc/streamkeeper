@@ -8,6 +8,7 @@ import {
   FileText,
   Film,
   Gauge,
+  HelpCircle,
   Home,
   LogIn,
   PlayCircle,
@@ -45,9 +46,23 @@ interface CarouselNavItem {
   to: string;
   hash?: string;
   label: string;
+  shortLabel?: string;
   icon: LucideIcon;
   matchPrefix?: boolean;
   isHome?: boolean;
+}
+
+function itemMatchesLocation(item: CarouselNavItem, pathname: string, cleanHash: string): boolean {
+  if (item.hash) {
+    return resolveSeoLandingPath(pathname) !== null && cleanHash === item.hash;
+  }
+  if (item.isHome) {
+    return resolveSeoLandingPath(pathname) !== null && !cleanHash;
+  }
+  if (item.matchPrefix) {
+    return pathname === item.to || pathname.startsWith(`${item.to}/`);
+  }
+  return pathname === item.to;
 }
 
 const ITEM_WIDTH = 78;
@@ -131,7 +146,17 @@ export function MobileCarouselNav({
 
   const items = useMemo<readonly CarouselNavItem[]>(() => {
     if (role === "admin") {
+      // 1:1 parity with desktop AppSidebar NAV_DEFINITIONS (plus Home right before Overview
+      // so admins visiting "/" see Home active and can glide straight into Overview & all 12 sections).
       return [
+        { id: "home", to: homePath, label: tr("nav.home"), icon: Home, isHome: true },
+        {
+          id: "dashboard",
+          to: "/dashboard",
+          label: tr("nav.overview"),
+          icon: Activity,
+          matchPrefix: false,
+        },
         {
           id: "revenue",
           to: "/revenue",
@@ -146,13 +171,6 @@ export function MobileCarouselNav({
           icon: Compass,
           matchPrefix: true,
         },
-        {
-          id: "dashboard",
-          to: "/dashboard",
-          label: tr("nav.overview"),
-          icon: Activity,
-          matchPrefix: false,
-        },
         { id: "targets", to: "/targets", label: tr("nav.targets"), icon: Radio, matchPrefix: true },
         {
           id: "recordings",
@@ -166,6 +184,7 @@ export function MobileCarouselNav({
           id: "proxies",
           to: "/proxies",
           label: tr("nav.proxies"),
+          shortLabel: "Proxies",
           icon: ShieldCheck,
           matchPrefix: true,
         },
@@ -190,7 +209,15 @@ export function MobileCarouselNav({
     }
 
     if (role === "user") {
+      // Authenticated regular user: landing sections + Privacy/Terms on the left of Home,
+      // and 1:1 desktop workspace links (Discovery, Channels, Recordings, Pricing) on the right.
       return [
+        { id: "faq", to: homePath, hash: "faq", label: "FAQ", icon: HelpCircle },
+        { id: "demo", to: homePath, hash: "demo-video", label: "Demo", icon: PlayCircle },
+        { id: "terms", to: "/terms", label: tr("nav.terms"), icon: FileText },
+        { id: "privacy", to: "/privacy", label: tr("nav.privacy"), icon: Shield },
+        { id: "features", to: homePath, hash: "how-it-works", label: "Features", icon: Sparkles },
+        { id: "home", to: homePath, label: tr("nav.home"), icon: Home, isHome: true },
         {
           id: "discovery",
           to: "/discovery",
@@ -205,7 +232,6 @@ export function MobileCarouselNav({
           icon: Radio,
           matchPrefix: true,
         },
-        { id: "home", to: homePath, label: tr("nav.home"), icon: Home, isHome: true },
         {
           id: "recordings",
           to: "/recordings",
@@ -213,27 +239,31 @@ export function MobileCarouselNav({
           icon: Film,
           matchPrefix: true,
         },
-        billingVisible
-          ? { id: "pricing", to: "/pricing", label: tr("nav.pricing"), icon: CreditCard }
-          : { id: "privacy", to: "/privacy", label: tr("nav.privacy"), icon: Shield },
+        ...(billingVisible
+          ? [{ id: "pricing", to: "/pricing", label: tr("nav.pricing"), icon: CreditCard }]
+          : []),
       ];
     }
 
+    // Guest / public: Home, Privacy, Terms, homepage sections (Features, Demo, FAQ), Pricing & Sign in.
     return [
+      { id: "faq", to: homePath, hash: "faq", label: "FAQ", icon: HelpCircle },
+      { id: "terms", to: "/terms", label: tr("nav.terms"), icon: FileText },
       { id: "privacy", to: "/privacy", label: tr("nav.privacy"), icon: Shield },
       { id: "features", to: homePath, hash: "how-it-works", label: "Features", icon: Sparkles },
       { id: "home", to: homePath, label: tr("nav.home"), icon: Home, isHome: true },
-      billingVisible
-        ? { id: "pricing", to: "/pricing", label: tr("nav.pricing"), icon: CreditCard }
-        : { id: "demo", to: homePath, hash: "demo-video", label: "Demo", icon: PlayCircle },
+      ...(billingVisible
+        ? [{ id: "pricing", to: "/pricing", label: tr("nav.pricing"), icon: CreditCard }]
+        : []),
+      { id: "demo", to: homePath, hash: "demo-video", label: "Demo", icon: PlayCircle },
       { id: "login", to: "/login", label: tr("nav.signIn"), icon: LogIn },
-      { id: "terms", to: "/terms", label: tr("nav.terms"), icon: FileText },
     ];
   }, [role, tr, homePath, billingVisible]);
 
+  const cleanHash = rawHash.replace(/^#/, "");
+
   const activeRouteIndex = useMemo(() => {
-    const cleanHash = rawHash.replace(/^#/, "");
-    if (cleanHash) {
+    if (cleanHash && resolveSeoLandingPath(pathname) !== null) {
       const hashIdx = items.findIndex((item) => item.hash === cleanHash);
       if (hashIdx >= 0) return hashIdx;
     }
@@ -252,7 +282,7 @@ export function MobileCarouselNav({
       (item) => item.id === (role === "admin" ? "dashboard" : "home"),
     );
     return defaultIdx >= 0 ? defaultIdx : Math.floor(items.length / 2);
-  }, [items, pathname, rawHash, role]);
+  }, [items, pathname, cleanHash, role]);
 
   const pillRef = useRef<HTMLDivElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
@@ -271,6 +301,8 @@ export function MobileCarouselNav({
   const pillWidthRef = useRef(pillWidth);
   const activeRouteIndexRef = useRef(activeRouteIndex);
   const pathnameRef = useRef(pathname);
+  const cleanHashRef = useRef(cleanHash);
+  const prevRoleRef = useRef<MobileCarouselRole>(role);
   const offsetRef = useRef(activeRouteIndex * ITEM_WIDTH);
   const dragTargetOffsetRef = useRef(activeRouteIndex * ITEM_WIDTH);
   const targetOffsetRef = useRef(activeRouteIndex * ITEM_WIDTH);
@@ -306,6 +338,7 @@ export function MobileCarouselNav({
   itemsRef.current = items;
   activeRouteIndexRef.current = activeRouteIndex;
   pathnameRef.current = pathname;
+  cleanHashRef.current = cleanHash;
 
   const preloadRouteForIndex = useCallback(
     (idx: number) => {
@@ -417,7 +450,16 @@ export function MobileCarouselNav({
           if (targetEl) {
             targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
           }
-          window.history.replaceState(null, "", `${curPath}#${item.hash}`);
+          if (cleanHashRef.current !== item.hash) {
+            startTransition(() => {
+              void navigate({
+                to: curPath as "/",
+                hash: item.hash,
+                replace: true,
+                resetScroll: false,
+              });
+            });
+          }
           return;
         }
         startTransition(() => {
@@ -428,8 +470,15 @@ export function MobileCarouselNav({
 
       if (item.isHome && resolveSeoLandingPath(curPath) !== null) {
         window.scrollTo({ top: 0, behavior: "smooth" });
-        if (window.location.hash) {
-          window.history.replaceState(null, "", curPath);
+        if (cleanHashRef.current || window.location.hash) {
+          startTransition(() => {
+            void navigate({
+              to: curPath as "/",
+              hash: undefined,
+              replace: true,
+              resetScroll: false,
+            });
+          });
         }
         return;
       }
@@ -451,7 +500,12 @@ export function MobileCarouselNav({
         navCommitRafRef.current = null;
         const item = itemsRef.current[commitIdx];
         setSelectedIndex(commitIdx);
-        if (item && (commitIdx !== activeRouteIndexRef.current || Boolean(item.hash))) {
+        if (
+          item &&
+          (!itemMatchesLocation(item, pathnameRef.current, cleanHashRef.current) ||
+            Boolean(item.hash) ||
+            Boolean(item.isHome))
+        ) {
           navigateToItem(item);
         }
       });
@@ -604,12 +658,25 @@ export function MobileCarouselNav({
     return () => ro.disconnect();
   }, [paintFrame]);
 
-  // Paint initial frame synchronously before browser paint and sync external route changes
+  // Paint initial frame synchronously before browser paint and sync external route or role changes
   useLayoutEffect(() => {
-    if (dragRef.current.active) return;
+    itemRefs.current.length = items.length;
+    orbWrapRefs.current.length = items.length;
+    orbBgRefs.current.length = items.length;
+    iconMutedRefs.current.length = items.length;
+    iconActiveRefs.current.length = items.length;
+    labelRefs.current.length = items.length;
+
+    const roleChanged = prevRoleRef.current !== role;
+    prevRoleRef.current = role;
+
+    if (dragRef.current.active && !roleChanged) return;
     const targetOffset = activeRouteIndex * ITEM_WIDTH;
-    if (!didMountRef.current) {
+    if (!didMountRef.current || roleChanged) {
       didMountRef.current = true;
+      stopLoop();
+      cancelPendingNavCommit();
+      lastPreloadedIdxRef.current = -1;
       offsetRef.current = targetOffset;
       dragTargetOffsetRef.current = targetOffset;
       targetOffsetRef.current = targetOffset;
@@ -626,7 +693,15 @@ export function MobileCarouselNav({
       return;
     }
     animateToIndex(activeRouteIndex, { instant: false, commitNav: false });
-  }, [activeRouteIndex, items.length, role, animateToIndex, paintFrame]);
+  }, [
+    activeRouteIndex,
+    items.length,
+    role,
+    animateToIndex,
+    cancelPendingNavCommit,
+    paintFrame,
+    stopLoop,
+  ]);
 
   // Attach NATIVE DOM pointer listeners to bypass React SyntheticEvent overhead on 120–240Hz inputs
   useEffect(() => {
@@ -917,6 +992,8 @@ export function MobileCarouselNav({
                   }}
                   role="tab"
                   tabIndex={isSelected ? 0 : -1}
+                  title={item.label}
+                  aria-label={item.label}
                   aria-selected={isSelected}
                   aria-current={isCurrentRoute ? "page" : undefined}
                   data-centered={isSelected ? "true" : "false"}
@@ -967,7 +1044,7 @@ export function MobileCarouselNav({
                     }}
                     className="sk-carousel-label"
                   >
-                    {item.label}
+                    {item.shortLabel ?? item.label}
                   </span>
                 </button>
               );
