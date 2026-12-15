@@ -13,6 +13,7 @@ import {
   buildNorthflankAutoDeploySnippet,
   buildPaasEnvSnippet,
   buildSmolCliInstallSnippet,
+  buildSmolHostCleanSnippet,
   buildSmolOneShotCommand,
   buildSmolOpsCommands,
   getEdgeInstallScriptUrl,
@@ -230,6 +231,7 @@ export function NodeSetupModal({
     maskToken: !showPlainToken,
   });
   const smolCliInstallCmd = buildSmolCliInstallSnippet();
+  const smolHostCleanCmd = buildSmolHostCleanSnippet(smolNodeName);
   const smolOps = buildSmolOpsCommands(smolNodeName);
 
   const copySnippet = (key: string, text: string, okMessage: string) => {
@@ -1124,6 +1126,45 @@ export function NodeSetupModal({
                     </div>
                     <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
                       {smolCliInstallCmd}
+                    </pre>
+                  </div>
+                </div>
+              </details>
+
+              <details className="rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-xs">
+                <summary className="cursor-pointer select-none font-semibold text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  Uninstall &amp; clean smol CLI completely from this host
+                </summary>
+                <div className="mt-2.5 space-y-2">
+                  <p className="text-[11px] text-muted-foreground">
+                    Logs out and removes all local{" "}
+                    <code className="font-mono text-foreground">smol</code> /{" "}
+                    <code className="font-mono text-foreground">smolvm</code> binaries, auth
+                    credentials, caches, and data directories without touching{" "}
+                    <code className="font-mono text-foreground">~/.local/bin</code> in PATH. Destroy
+                    any remote cloud VM first if you no longer need it.
+                  </p>
+                  <div className="terminal p-3 text-destructive">
+                    <div className="data-label flex items-center justify-between pb-1.5">
+                      <span>Full Host Cleanup (Uninstall smol CLI)</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() =>
+                          copySnippet(
+                            "smol-host-clean",
+                            smolHostCleanCmd,
+                            "Copied full smol CLI uninstall command!",
+                          )
+                        }
+                        className="font-semibold text-primary hover:underline"
+                      >
+                        {renderCopyIcon("smol-host-clean")} Copy
+                      </Button>
+                    </div>
+                    <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
+                      {smolHostCleanCmd}
                     </pre>
                   </div>
                 </div>

@@ -309,6 +309,16 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.match(smolCli, /smol-machines\/smol\/main\/scripts\/install\.sh/);
     assert.match(smolCli, /smol auth login$/);
 
+    const smolClean = mod.buildSmolHostCleanSnippet("edge-13614299");
+    assert.match(
+      smolClean,
+      /^# Optional: destroy cloud VM first -> smol cloud rm --name 'edge-13614299'/,
+    );
+    assert.match(smolClean, /smol auth logout 2>\/dev\/null \|\| true/);
+    assert.match(smolClean, /--uninstall/);
+    assert.match(smolClean, /~\/\.config\/smol ~\/\.config\/smolvm/);
+    assert.match(smolClean, /~\/\.local\/share\/smol ~\/\.local\/share\/smolvm/);
+
     const smolOps = mod.buildSmolOpsCommands("edge-13614299");
     assert.equal(smolOps.list, "smol cloud ls");
     assert.match(smolOps.processes, /smol machine exec --cloud --name 'edge-13614299' -- ps aux/);
@@ -420,6 +430,11 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     setupModalSrc,
     /suggestSmolDefaults\(/,
     "NodeSetupModal must auto-stagger Smol Machines Tier-3 polling from existing fleet nodes",
+  );
+  assert.match(
+    setupModalSrc,
+    /buildSmolHostCleanSnippet\(/,
+    "NodeSetupModal must expose full host smol CLI uninstall snippet",
   );
   const tokenIdx = setupModalSrc.indexOf('id="setup-worker-token"');
   const dockerTabIdx = setupModalSrc.indexOf('<TabsContent value="docker"');

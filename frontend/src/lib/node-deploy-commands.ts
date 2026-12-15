@@ -503,6 +503,25 @@ export function buildSmolCliInstallSnippet(): string {
   ].join("\n");
 }
 
+/**
+ * Complete host-side uninstall of `smol` / `smolvm` CLI, auth tokens, caches, and data
+ * while leaving `~/.local/bin` on PATH untouched for other host tools.
+ * Cloud VM removal stays commented so pasting never accidentally kills a running remote VM.
+ */
+export function buildSmolHostCleanSnippet(nodeName?: string): string {
+  const machine = shellSingleQuote(sanitizeSmolMachineName(nodeName || "edge-smol-01"));
+  return [
+    `# Optional: destroy cloud VM first -> smol cloud rm --name ${machine}`,
+    "smol auth logout 2>/dev/null || true",
+    "curl -sSL https://raw.githubusercontent.com/smol-machines/smol/main/scripts/install.sh | bash -s -- --uninstall 2>/dev/null || true",
+    "rm -rf ~/.smol ~/.smolvm \\",
+    "  ~/.local/bin/smol ~/.local/bin/smolvm \\",
+    "  ~/.config/smol ~/.config/smolvm \\",
+    "  ~/.cache/smol ~/.cache/smolvm \\",
+    "  ~/.local/share/smol ~/.local/share/smolvm",
+  ].join("\n");
+}
+
 export interface SmolOpsCommands {
   list: string;
   processes: string;
