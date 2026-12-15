@@ -72,7 +72,11 @@ function Login() {
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<
+    { kind: "key"; key: I18nKey } | { kind: "raw"; message: string } | null
+  >(null);
+  const error =
+    errorState === null ? "" : errorState.kind === "key" ? tr(errorState.key) : errorState.message;
   const [submitting, setSubmitting] = useState(false);
 
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
@@ -108,17 +112,17 @@ function Login() {
     event.preventDefault();
     const key = apiKey.trim();
     if (!key) {
-      setError(tr("page.login.apiKeyRequired"));
+      setErrorState({ kind: "key", key: "page.login.apiKeyRequired" });
       apiKeyInputRef.current?.focus();
       return;
     }
-    setError("");
+    setErrorState(null);
     setSubmitting(true);
     purgeGlobalQueryCache();
     const currentBff = bff.checked ? bff : await initBffSession();
     if (currentBff.enabled) {
       if (currentBff.turnstileSiteKey && !turnstileToken) {
-        setError(tr("page.login.turnstileRequired"));
+        setErrorState({ kind: "key", key: "page.login.turnstileRequired" });
         setSubmitting(false);
         return;
       }
@@ -126,7 +130,11 @@ function Login() {
         await loginBffWithApiKey(key, turnstileToken ?? undefined);
         void navigate({ to: redirect, replace: true });
       } catch (err) {
-        setError(err instanceof Error ? err.message : tr("page.login.reason"));
+        setErrorState(
+          err instanceof Error
+            ? { kind: "raw", message: err.message }
+            : { kind: "key", key: "page.login.reason" },
+        );
         if (currentBff.turnstileSiteKey) {
           setTurnstileResetNonce((n) => n + 1);
         }
@@ -139,7 +147,7 @@ function Login() {
   }
 
   return (
-    <div className="min-app-frame mobile-nav-safe-pad relative flex w-full items-center justify-center overflow-x-clip bg-background px-4 py-12 md:pb-12">
+    <div className="min-app-frame mobile-nav-safe-pad relative flex w-full items-center justify-center overflow-x-clip bg-background px-4 pt-20 pb-12 sm:py-12 md:pb-12">
       <AuroraBackground variant="hero" />
       <a
         href="#main-content"
@@ -237,7 +245,7 @@ function Login() {
                   >
                     {tr("nav.termsOfService")}
                   </Link>
-                  .
+                  {tr("common.sentenceEnd")}
                 </label>
               </div>
               {showConsentError ? (
@@ -288,7 +296,7 @@ function Login() {
                   id="api-key"
                   name="apiKey"
                   type="password"
-                  dir="ltr"
+                  dir={apiKey ? "ltr" : "auto"}
                   autoComplete="current-password"
                   spellCheck={false}
                   aria-invalid={Boolean(error) || undefined}
@@ -296,7 +304,7 @@ function Login() {
                   value={apiKey}
                   onChange={(event) => {
                     setApiKey(event.target.value);
-                    if (error) setError("");
+                    if (errorState) setErrorState(null);
                   }}
                   placeholder={tr("page.login.placeholder")}
                   className="w-full rounded-[10px] border border-input bg-input-bg px-3.5 py-2.5 font-mono text-sm text-foreground shadow-(--shadow-input) transition-colors hover:border-border-hover placeholder:text-text-muted focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"

@@ -744,13 +744,6 @@ function RecordingDetail() {
         loading={busy === "delete"}
         onConfirm={() => void remove()}
       />
-      {deleteProgress ? (
-        <div className="px-4 pt-4 sm:px-6">
-          <div className="panel p-4">
-            <DeleteProgressBar progress={deleteProgress} />
-          </div>
-        </div>
-      ) : null}
       <Topbar
         title={tr("page.recording.title")}
         subtitle={
@@ -761,6 +754,11 @@ function RecordingDetail() {
       />
 
       <div className="page-container">
+        {deleteProgress ? (
+          <div className="panel p-4">
+            <DeleteProgressBar progress={deleteProgress} />
+          </div>
+        ) : null}
         {inspectUserId ? (
           <section
             role="status"
@@ -813,7 +811,7 @@ function RecordingDetail() {
               }}
               className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground lg:min-h-7"
             >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+              <ArrowLeft className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />{" "}
               {`Back to ${inspectEmail || "user"}'s workspace`}
             </Link>
           ) : (
@@ -894,7 +892,7 @@ function RecordingDetail() {
             {!inspectUserId ? (
               <Button
                 type="button"
-                size="xs"
+                size="sm"
                 variant="outline"
                 className="touch-44 border-destructive/40 text-destructive hover:bg-destructive/10"
                 onClick={() => setConfirmOpen(true)}
@@ -1041,9 +1039,11 @@ function RecordingDetail() {
                     <div className="truncate text-sm font-medium">
                       {target.display_name || `@${target.username}`}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                       <PlatformDot platform={target.platform} />
-                      <span dir="ltr">@{target.username}</span>
+                      <span dir="ltr" className="min-w-0 truncate">
+                        @{target.username}
+                      </span>
                     </div>
                   </div>
                 </Link>

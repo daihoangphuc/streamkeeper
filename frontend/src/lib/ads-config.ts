@@ -4,7 +4,7 @@ export interface PublicAdSponsorConfig {
   url: string;
   title: string;
   desc: string;
-  cta: string;
+  cta?: string;
   badge?: string;
 }
 
@@ -15,6 +15,8 @@ export interface PublicAdsConfig {
   requiresConsent: boolean;
   /** Optional dedicated cross-origin SafeFrame origin (e.g. `https://ads.streamkeeper.dpdns.org`). */
   frameOrigin?: string;
+  /** Optional short-lived HMAC token authorizing geo-bypassed cross-origin SafeFrame loads. */
+  frameBypassToken?: string;
   aads?: {
     bannerId?: string;
     rectId?: string;
@@ -60,6 +62,7 @@ export type AdRenderPlan =
     };
 
 const AADS_ID_RE = /^\d{4,12}$/;
+const FRAME_BYPASS_TOKEN_RE = /^\d{9,12}\.[a-f0-9]{64}$/i;
 const SAFE_HOSTNAME_RE =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
@@ -205,14 +208,14 @@ function sanitizeSponsor(raw: unknown): PublicAdSponsorConfig | undefined {
   if (parsed.protocol !== "https:") return undefined;
   const desc = typeof obj.desc === "string" ? obj.desc.trim().slice(0, 160) : "";
   const cta =
-    typeof obj.cta === "string" && obj.cta.trim() ? obj.cta.trim().slice(0, 32) : "Learn more";
+    typeof obj.cta === "string" && obj.cta.trim() ? obj.cta.trim().slice(0, 32) : undefined;
   const badge =
     typeof obj.badge === "string" && obj.badge.trim() ? obj.badge.trim().slice(0, 24) : undefined;
   return {
     url: parsed.toString(),
     title,
     desc,
-    cta,
+    ...(cta ? { cta } : {}),
     ...(badge ? { badge } : {}),
   };
 }
@@ -248,6 +251,10 @@ export function parsePublicAdsConfig(raw: unknown): PublicAdsConfig | undefined 
   if (!hasAads && !hasAdsterra && !sponsor) return undefined;
 
   const frameOrigin = sanitizeFrameOrigin(obj.frameOrigin);
+  const frameBypassToken =
+    typeof obj.frameBypassToken === "string" && FRAME_BYPASS_TOKEN_RE.test(obj.frameBypassToken)
+      ? obj.frameBypassToken
+      : undefined;
   // Fail-safe GDPR default: require consent unless Edge explicitly confirms non-EEA (`false`).
   const requiresConsent = obj.requiresConsent !== false;
 
@@ -256,6 +263,7 @@ export function parsePublicAdsConfig(raw: unknown): PublicAdsConfig | undefined 
     hasCookieProviders: Boolean(obj.hasCookieProviders) && hasAdsterra,
     requiresConsent,
     ...(frameOrigin ? { frameOrigin } : {}),
+    ...(frameOrigin && frameBypassToken ? { frameBypassToken } : {}),
     ...(hasAads
       ? {
           aads: {
@@ -355,16 +363,22 @@ export function resolveAdRenderPlan(
     width: number,
     height: number,
     responsive = false,
-  ): AdRenderPlan => ({
-    kind: "iframe",
-    provider: "adsterra",
-    src: `${frameBase}?provider=adsterra&format=${format}&theme=${safeTheme}`,
-    width,
-    height,
-    cookieBased: true,
-    ...(responsive ? { responsive: true } : {}),
-    ...(crossOriginSafeFrame ? { crossOriginSafeFrame: true } : {}),
-  });
+  ): AdRenderPlan => {
+    const gbQuery =
+      crossOriginSafeFrame && config.frameBypassToken
+        ? `&gb=${encodeURIComponent(config.frameBypassToken)}`
+        : "";
+    return {
+      kind: "iframe",
+      provider: "adsterra",
+      src: `${frameBase}?provider=adsterra&format=${format}&theme=${safeTheme}${gbQuery}`,
+      width,
+      height,
+      cookieBased: true,
+      ...(responsive ? { responsive: true } : {}),
+      ...(crossOriginSafeFrame ? { crossOriginSafeFrame: true } : {}),
+    };
+  };
 
   if (placement === "recordings_bottom") {
     if (allowCookieAds && config.adsterra?.hasNative) {

@@ -30,7 +30,7 @@ function StoryboardTooltip({
 
   return (
     <div
-      className="pointer-events-none absolute bottom-6 z-10 w-28 -translate-x-1/2 overflow-hidden rounded-md border border-border bg-black shadow-xl"
+      className="pointer-events-none absolute bottom-6 z-10 w-28 -translate-x-1/2 overflow-hidden rounded-md border border-white/15 bg-black shadow-xl"
       style={{ left: `${clampedLeftPct.toFixed(1)}%` }}
     >
       {canCrop && spriteCue && story?.sheet ? (

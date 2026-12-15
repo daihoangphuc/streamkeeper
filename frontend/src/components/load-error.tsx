@@ -2,7 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useContext } from "react";
 
 import { describeApiError } from "@/lib/api-client";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import { UserShellContext } from "@/lib/user-shell-context";
 import { Button } from "@/components/ui/button";
 
@@ -34,6 +34,7 @@ export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => v
 }
 
 export function InlineApiError({ error }: { error: unknown }) {
+  useLang();
   const inUserShell = useContext(UserShellContext);
   if (!error) return null;
   const info = describeApiError(error);

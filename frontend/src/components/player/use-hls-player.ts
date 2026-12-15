@@ -291,7 +291,10 @@ export function useHlsPlayer({
             : `/api/v1/recordings/${recordingId}/playback`;
         const res = await api.get<PlaybackSource>(playbackUrl);
         if (cancelled) return;
-        if (!res.data?.url) throw new Error("Playback URL missing from backend response");
+        if (!res.data?.url) {
+          setError(translate("player.errNoSource"));
+          return;
+        }
         hasLoadedSourceRef.current = true;
         setSource({ url: apiUrl(res.data.url), format: res.data.format ?? "mp4" });
       } catch (err) {

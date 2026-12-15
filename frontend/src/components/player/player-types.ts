@@ -51,6 +51,8 @@ export function getPlayerLabels(tr: (key: I18nKey) => string) {
     seekUnit10: tr("player.seekUnit10"),
     jumpPct: tr("player.jumpPct"),
     playPauseKey: tr("player.playPauseKey"),
+    spaceKey: tr("player.spaceKey"),
+    pipKey: tr("player.pipKey"),
     volumeKey: tr("player.volumeKey"),
     fullscreenKey: tr("player.fullscreenKey"),
     muteKey: tr("player.muteKey"),

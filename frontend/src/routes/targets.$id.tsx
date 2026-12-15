@@ -14,7 +14,7 @@ import {
 import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
 import { lazyToast as toast } from "@/lib/lazy-toast";
-import { LoadError } from "@/components/load-error";
+import { InlineApiError, LoadError } from "@/components/load-error";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RecordingThumb } from "@/components/recording-thumb";
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
@@ -200,7 +200,7 @@ function TargetDetailPage() {
       <>
         <Topbar
           title={isAdmin ? tr("page.target.title") : tr("target.channelTitle")}
-          subtitle={tr("target.infoSubtitle")}
+          subtitle={isAdmin ? tr("target.infoSubtitle") : tr("target.channelInfoSubtitle")}
         />
         <div className="page-container">
           <Link
@@ -368,7 +368,7 @@ function TargetDetailPage() {
             }}
             className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
           >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+            <ArrowLeft className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />{" "}
             {`Back to ${inspectEmail || "user"}'s workspace`}
           </Link>
         ) : (
@@ -381,7 +381,7 @@ function TargetDetailPage() {
           </Link>
         )}
 
-        {actionError ? <InlineError error={actionError} /> : null}
+        {actionError ? <InlineApiError error={actionError} /> : null}
 
         {upload ? (
           <section className="panel p-4">
@@ -414,11 +414,8 @@ function TargetDetailPage() {
                   id {target.id}
                 </div>
               ) : target.display_name ? (
-                <div
-                  dir="ltr"
-                  className="mt-0.5 text-start font-mono text-xs text-muted-foreground"
-                >
-                  @{target.username}
+                <div className="mt-0.5 text-start font-mono text-xs text-muted-foreground">
+                  <bdi dir="ltr">@{target.username}</bdi>
                 </div>
               ) : null}
             </div>
@@ -697,19 +694,6 @@ function RowSkeleton({ rows }: { rows: number }) {
       {Array.from({ length: rows }).map((_, i) => (
         <div key={i} className="sk-shimmer h-12 rounded bg-surface-2" />
       ))}
-    </div>
-  );
-}
-
-function InlineError({ error }: { error: unknown }) {
-  const described = describeApiError(error);
-  return (
-    <div
-      role="alert"
-      className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3"
-    >
-      <div className="text-xs font-medium text-destructive">{described.title}</div>
-      <div className="mt-0.5 text-[11px] text-muted-foreground">{described.message}</div>
     </div>
   );
 }

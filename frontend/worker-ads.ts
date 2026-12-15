@@ -72,6 +72,8 @@ export interface PublicAdsConfig {
   requiresConsent: boolean;
   /** Optional verified cross-origin SafeFrame origin (e.g. `https://ads.streamkeeper.dpdns.org`). */
   frameOrigin?: string;
+  /** Optional short-lived HMAC token authorizing geo-bypassed SafeFrame `/bff/ad-frame` loads. */
+  frameBypassToken?: string;
   aads?: {
     bannerId?: string;
     rectId?: string;
@@ -643,7 +645,7 @@ export function handleAdFrameRequest(request: Request, url: URL, env: AdsEnv): R
   const theme: AdFrameTheme = rawTheme === "light" ? "light" : "dark";
   const frameAncestors = allowCrossOriginFraming ? `'self' ${allowedParents.join(" ")}` : "'self'";
   const postMessageTargets = allowCrossOriginFraming ? allowedParents : [url.origin.toLowerCase()];
-  const notifyHelperScript = `<script>(function(){var p=${JSON.stringify(postMessageTargets)};window.__skAdNotify=function(s){try{if(window.parent===window)return;var t=p[0];if(document.referrer){var r=new URL(document.referrer).origin.toLowerCase();if(p.indexOf(r)!==-1)t=r;}if(t)window.parent.postMessage({type:"sk-ad-status",status:s},t);}catch(e){}};})();</script>`;
+  const notifyHelperScript = `<script>(function(){var p=${JSON.stringify(postMessageTargets)};window.__skAdNotify=function(s){try{if(window.parent===window)return;var t=p[0];if(document.referrer){var r=new URL(document.referrer).origin.toLowerCase();if(p.indexOf(r)!==-1)t=r;}if(t)window.parent.postMessage({type:"sk-ad-status",status:s},t);}catch(e){}};window.__skAdNotify("frame_ready");})();</script>`;
 
   if (format === "native") {
     const nativeUnit = resolveAdsterraNativeUnit(

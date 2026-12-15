@@ -147,7 +147,7 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
         />
       </div>
 
-      <div className="relative pl-12 sm:pl-14">
+      <div className="relative pl-14">
         {/* Storage axis labels */}
         <div className="absolute left-0 top-0 flex h-44 w-12 flex-col justify-between text-right font-mono text-[10px] tabular-nums text-muted-foreground">
           <span>{fmtBytes(maxBytes)}</span>
@@ -268,7 +268,7 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
               <div className="mb-1 font-semibold text-foreground">{tooltip.day.dateStr}</div>
               <div className="space-y-0.5 text-muted-foreground">
                 <div>
-                  Storage: <strong className="text-chart-1">{fmtBytes(tooltip.day.bytes)}</strong>
+                  Storage: <strong className="text-primary">{fmtBytes(tooltip.day.bytes)}</strong>
                 </div>
                 <div>
                   Recordings: <strong className="text-chart-2">{tooltip.day.count}</strong>

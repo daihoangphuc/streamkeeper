@@ -228,7 +228,8 @@ socks5://103.1.2.3:1080`;
 
       <div className="page-container mx-auto w-full max-w-7xl">
         {/* Overview Banner */}
-        <section className="card-featured grid-lines relative overflow-hidden rounded-2xl p-4 sm:p-8">
+        <section className="card-featured relative overflow-hidden rounded-2xl p-4 sm:p-8">
+          <div aria-hidden="true" className="grid-lines pointer-events-none absolute inset-0" />
           <div className="relative z-10 space-y-4">
             <div className="inline-flex items-center gap-2 rounded-full border border-coral-border bg-coral-soft px-3 py-1 font-mono text-xs font-medium text-coral-text">
               <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
@@ -272,28 +273,28 @@ socks5://103.1.2.3:1080`;
           <TabsList className="grid h-auto w-full grid-cols-2 gap-1.5 rounded-xl border border-border-subtle bg-surface-2/75 p-1 sm:grid-cols-4">
             <TabsTrigger
               value="nodes"
-              className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground sm:py-2.5 sm:text-sm"
+              className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground data-[state=active]:ring-0 sm:py-2.5 sm:text-sm"
             >
               <Server className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="truncate">{t.tabs.nodes}</span>
             </TabsTrigger>
             <TabsTrigger
               value="proxies"
-              className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground sm:py-2.5 sm:text-sm"
+              className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground data-[state=active]:ring-0 sm:py-2.5 sm:text-sm"
             >
               <ShieldCheck className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="truncate">{t.tabs.proxies}</span>
             </TabsTrigger>
             <TabsTrigger
               value="webhooks"
-              className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground sm:py-2.5 sm:text-sm"
+              className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground data-[state=active]:ring-0 sm:py-2.5 sm:text-sm"
             >
               <WebhookIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="truncate">{t.tabs.webhooks}</span>
             </TabsTrigger>
             <TabsTrigger
               value="workflow"
-              className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground sm:py-2.5 sm:text-sm"
+              className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground data-[state=active]:ring-0 sm:py-2.5 sm:text-sm"
             >
               <Compass className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="truncate">{t.tabs.workflow}</span>

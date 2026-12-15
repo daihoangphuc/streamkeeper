@@ -46,7 +46,7 @@ export function ApiHealthChip() {
     <div className="hidden items-center gap-2 rounded-full border border-border-subtle bg-surface/80 px-3 py-1.5 font-mono text-[11px] text-muted-foreground md:flex">
       <span
         aria-hidden="true"
-        className={`pulse-live h-1.5 w-1.5 rounded-full ${health.status === "degraded" ? "bg-warn" : "bg-status-live"}`}
+        className={`pulse-live h-1.5 w-1.5 rounded-full ${health.status === "degraded" ? "bg-warn text-warn" : "bg-status-live text-status-live"}`}
       />
       api · {latency !== undefined ? `${latency}ms` : "—"}
     </div>

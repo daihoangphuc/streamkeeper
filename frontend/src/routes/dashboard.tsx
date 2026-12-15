@@ -457,30 +457,33 @@ function DashboardPage() {
                 </Button>
               }
             />
-            <div className="overflow-x-auto">
+            <div className="scroll-x">
               <table className="w-full min-w-[680px] text-left text-xs">
                 <caption className="sr-only">Recent billing orders</caption>
                 <thead>
                   <tr className="border-b border-border-subtle bg-surface-2/80 text-[11px] text-muted-foreground">
-                    <th scope="col" className="px-4 py-3 font-semibold">
+                    <th scope="col" className="whitespace-nowrap px-4 py-3 font-semibold">
                       Order
                     </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
+                    <th scope="col" className="whitespace-nowrap px-4 py-3 font-semibold">
                       Customer
                     </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
+                    <th scope="col" className="whitespace-nowrap px-4 py-3 font-semibold">
                       Plan
                     </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
+                    <th scope="col" className="whitespace-nowrap px-4 py-3 font-semibold">
                       Amount
                     </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
+                    <th scope="col" className="whitespace-nowrap px-4 py-3 font-semibold">
                       Status
                     </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
+                    <th scope="col" className="whitespace-nowrap px-4 py-3 font-semibold">
                       Date
                     </th>
-                    <th scope="col" className="px-4 py-3 text-right font-semibold">
+                    <th
+                      scope="col"
+                      className="whitespace-nowrap px-4 py-3 text-right font-semibold"
+                    >
                       Action
                     </th>
                   </tr>
@@ -511,15 +514,15 @@ function DashboardPage() {
                           ))}
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-mono uppercase text-muted-foreground">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono uppercase text-muted-foreground">
                         {ord.plan_tier} ({ord.duration_days}d)
                       </td>
-                      <td className="px-4 py-3 font-mono font-semibold tabular-nums text-foreground">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold tabular-nums text-foreground">
                         {(ord.currency || "USD").toUpperCase() === "USD"
                           ? fmtUsdCents(ord.amount_cents || ord.amount_vnd)
                           : `${ord.amount_vnd.toLocaleString("en-US")} ${(ord.currency || "USD").toUpperCase()}`}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="whitespace-nowrap px-4 py-3">
                         <span
                           className={
                             ord.status === "paid"
@@ -542,10 +545,10 @@ function DashboardPage() {
                                   : "Expired"}
                         </span>
                       </td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-muted-foreground">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono tabular-nums text-muted-foreground">
                         {fmtOrderShortDate(ord.paid_at || ord.created_at)}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
                         {ord.status === "paid" ? (
                           <Button
                             type="button"

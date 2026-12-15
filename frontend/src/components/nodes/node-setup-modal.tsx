@@ -351,7 +351,7 @@ export function NodeSetupModal({
                     inline: "nearest",
                   })
                 }
-                className="touch-44 shrink-0 whitespace-nowrap rounded-xl border border-border-subtle bg-surface-2/70 px-3 py-2 text-xs font-semibold text-muted-foreground hover:border-border-hover hover:bg-surface-2 hover:text-foreground data-[state=active]:border-primary-fill-border data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground"
+                className="touch-44 shrink-0 whitespace-nowrap rounded-xl border border-border-subtle bg-surface-2/70 px-3 py-2 text-xs font-semibold text-muted-foreground hover:border-border-hover hover:bg-surface-2 hover:text-foreground data-[state=active]:border-primary-fill-border data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground data-[state=active]:ring-0"
               >
                 {tab.label}
               </TabsTrigger>
@@ -422,7 +422,7 @@ export function NodeSetupModal({
                     placeholder="Paste your auth token here…"
                     value={workerAuthToken}
                     onChange={(e) => setWorkerAuthToken(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full rounded-lg border border-input bg-input-bg px-3 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 </div>
               </div>
@@ -512,8 +512,8 @@ export function NodeSetupModal({
                 Cloud Archive.
               </p>
 
-              <div className="terminal p-4 text-success">
-                <div className="data-label flex items-center justify-between pb-2">
+              <div className="terminal overflow-hidden p-4 text-success">
+                <div className="data-label flex items-center justify-between gap-2 pb-2">
                   <span>1. Launch Edge Worker</span>
                   <Button
                     type="button"
@@ -526,37 +526,39 @@ export function NodeSetupModal({
                       const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${nodeApiOrigin}" \\\n  -e NODE_NAME=${dockerNodeNameArg} \\\n  -e NODE_REGION="${dockerRegionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${safeSlots} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker logs -f streamkeeper-edge`;
                       copySnippet("docker-launch", cmd, "Copied Edge Worker command!");
                     }}
-                    className="font-semibold text-primary hover:underline"
+                    className="shrink-0 font-semibold text-primary hover:underline"
                   >
                     {renderCopyIcon("docker-launch")} Copy
                   </Button>
                 </div>
-                <code className="block select-all text-[11px] leading-relaxed">
-                  docker rm -f streamkeeper-edge 2&gt;/dev/null || true
-                  <br />
-                  docker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
-                  <br />
-                  docker run -d --name streamkeeper-edge \<br />
-                  &nbsp;&nbsp;--restart unless-stopped \<br />
-                  &nbsp;&nbsp;-e MASTER_API_URL="{nodeApiOrigin}" \<br />
-                  &nbsp;&nbsp;-e NODE_NAME={dockerNodeNameArg} \<br />
-                  &nbsp;&nbsp;-e NODE_REGION="{dockerRegionArg}" \<br />
-                  &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS={safeSlots} \<br />
-                  {trimmedToken ? (
-                    <span className="text-warn">
-                      &nbsp;&nbsp;-e WORKER_AUTH_TOKEN="
-                      {showPlainToken ? trimmedToken : maskedToken}
-                      " \<br />
-                    </span>
-                  ) : null}
-                  &nbsp;&nbsp;ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
-                  <br />
-                  docker logs -f streamkeeper-edge
-                </code>
+                <div className="scroll-x">
+                  <code className="block select-all whitespace-pre text-[11px] leading-relaxed">
+                    docker rm -f streamkeeper-edge 2&gt;/dev/null || true
+                    <br />
+                    docker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
+                    <br />
+                    docker run -d --name streamkeeper-edge \<br />
+                    &nbsp;&nbsp;--restart unless-stopped \<br />
+                    &nbsp;&nbsp;-e MASTER_API_URL="{nodeApiOrigin}" \<br />
+                    &nbsp;&nbsp;-e NODE_NAME={dockerNodeNameArg} \<br />
+                    &nbsp;&nbsp;-e NODE_REGION="{dockerRegionArg}" \<br />
+                    &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS={safeSlots} \<br />
+                    {trimmedToken ? (
+                      <span className="text-warn">
+                        &nbsp;&nbsp;-e WORKER_AUTH_TOKEN="
+                        {showPlainToken ? trimmedToken : maskedToken}
+                        " \<br />
+                      </span>
+                    ) : null}
+                    &nbsp;&nbsp;ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
+                    <br />
+                    docker logs -f streamkeeper-edge
+                  </code>
+                </div>
               </div>
 
-              <div className="terminal p-4 text-signal">
-                <div className="data-label flex items-center justify-between pb-2">
+              <div className="terminal overflow-hidden p-4 text-signal">
+                <div className="data-label flex items-center justify-between gap-2 pb-2">
                   <span>2. Auto-update 24/7 (Watchtower - Recommended)</span>
                   <Button
                     type="button"
@@ -570,25 +572,27 @@ export function NodeSetupModal({
                         "Copied Watchtower command!",
                       );
                     }}
-                    className="font-semibold text-primary hover:underline"
+                    className="shrink-0 font-semibold text-primary hover:underline"
                   >
                     {renderCopyIcon("docker-watchtower")} Copy
                   </Button>
                 </div>
-                <code className="block text-[11px] leading-relaxed">
-                  docker rm -f watchtower 2&gt;/dev/null || true
-                  <br />
-                  docker run -d \<br />
-                  &nbsp;&nbsp;--name watchtower \<br />
-                  &nbsp;&nbsp;--restart unless-stopped \<br />
-                  &nbsp;&nbsp;-e DOCKER_API_VERSION=1.44 \<br />
-                  &nbsp;&nbsp;-v /var/run/docker.sock:/var/run/docker.sock \<br />
-                  &nbsp;&nbsp;containrrr/watchtower \<br />
-                  &nbsp;&nbsp;--interval 300 \<br />
-                  &nbsp;&nbsp;--cleanup \<br />
-                  &nbsp;&nbsp;--include-restarting \<br />
-                  &nbsp;&nbsp;streamkeeper-edge
-                </code>
+                <div className="scroll-x">
+                  <code className="block whitespace-pre text-[11px] leading-relaxed">
+                    docker rm -f watchtower 2&gt;/dev/null || true
+                    <br />
+                    docker run -d \<br />
+                    &nbsp;&nbsp;--name watchtower \<br />
+                    &nbsp;&nbsp;--restart unless-stopped \<br />
+                    &nbsp;&nbsp;-e DOCKER_API_VERSION=1.44 \<br />
+                    &nbsp;&nbsp;-v /var/run/docker.sock:/var/run/docker.sock \<br />
+                    &nbsp;&nbsp;containrrr/watchtower \<br />
+                    &nbsp;&nbsp;--interval 300 \<br />
+                    &nbsp;&nbsp;--cleanup \<br />
+                    &nbsp;&nbsp;--include-restarting \<br />
+                    &nbsp;&nbsp;streamkeeper-edge
+                  </code>
+                </div>
               </div>
             </TabsContent>
 
@@ -683,8 +687,8 @@ export function NodeSetupModal({
                 running 24/7 with zero credit card required.
               </p>
 
-              <div className="terminal p-4 text-record">
-                <div className="data-label flex items-center justify-between pb-2">
+              <div className="terminal overflow-hidden p-4 text-record">
+                <div className="data-label flex items-center justify-between gap-2 pb-2">
                   <span>Dockerfile</span>
                   <Button
                     type="button"
@@ -697,27 +701,29 @@ export function NodeSetupModal({
                       const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\n\nENV MASTER_API_URL="${nodeApiOrigin}" \\\n${tokenEnv}    NODE_NAME="${hfNodeName}" \\\n    NODE_REGION="${hfRegion}" \\\n    MAX_CONCURRENT_SLOTS=${hfSlots}`;
                       copySnippet("hf-dockerfile", code, "Copied Dockerfile!");
                     }}
-                    className="font-semibold text-primary hover:underline"
+                    className="shrink-0 font-semibold text-primary hover:underline"
                   >
                     {renderCopyIcon("hf-dockerfile")} Copy
                   </Button>
                 </div>
-                <code className="block text-[11px] leading-relaxed">
-                  FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
-                  <br />
-                  <br />
-                  ENV MASTER_API_URL="{nodeApiOrigin}" \<br />
-                  {trimmedToken ? (
-                    <>
-                      &nbsp;&nbsp;&nbsp;&nbsp;WORKER_AUTH_TOKEN="
-                      {showPlainToken ? trimmedToken : shortMaskedToken}
-                      " \<br />
-                    </>
-                  ) : null}
-                  &nbsp;&nbsp;&nbsp;&nbsp;NODE_NAME="{hfNodeName}" \<br />
-                  &nbsp;&nbsp;&nbsp;&nbsp;NODE_REGION="{hfRegion}" \<br />
-                  &nbsp;&nbsp;&nbsp;&nbsp;MAX_CONCURRENT_SLOTS={hfSlots}
-                </code>
+                <div className="scroll-x">
+                  <code className="block whitespace-pre text-[11px] leading-relaxed">
+                    FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
+                    <br />
+                    <br />
+                    ENV MASTER_API_URL="{nodeApiOrigin}" \<br />
+                    {trimmedToken ? (
+                      <>
+                        &nbsp;&nbsp;&nbsp;&nbsp;WORKER_AUTH_TOKEN="
+                        {showPlainToken ? trimmedToken : shortMaskedToken}
+                        " \<br />
+                      </>
+                    ) : null}
+                    &nbsp;&nbsp;&nbsp;&nbsp;NODE_NAME="{hfNodeName}" \<br />
+                    &nbsp;&nbsp;&nbsp;&nbsp;NODE_REGION="{hfRegion}" \<br />
+                    &nbsp;&nbsp;&nbsp;&nbsp;MAX_CONCURRENT_SLOTS={hfSlots}
+                  </code>
+                </div>
               </div>
             </TabsContent>
 
@@ -727,8 +733,8 @@ export function NodeSetupModal({
                 Fiber networking.
               </p>
 
-              <div className="terminal p-4 text-success">
-                <div className="data-label flex items-center justify-between pb-2">
+              <div className="terminal overflow-hidden p-4 text-success">
+                <div className="data-label flex items-center justify-between gap-2 pb-2">
                   <span>1-Click Notebook (.ipynb)</span>
                   <Button
                     type="button"
@@ -741,36 +747,38 @@ export function NodeSetupModal({
                       const code = `!curl -fsSL https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest/streamkeeper-edge-worker-linux-amd64 -o /tmp/streamkeeper-edge-worker\n!chmod +x /tmp/streamkeeper-edge-worker\nimport os\nos.environ["MASTER_API_URL"] = "${nodeApiOrigin}"\n${tokenLine}os.environ["NODE_NAME"] = "${colabNodeName}"\nos.environ["NODE_REGION"] = "${colabRegion}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${colabSlots}"\n!/tmp/streamkeeper-edge-worker`;
                       copySnippet("colab-notebook", code, "Copied Colab code!");
                     }}
-                    className="font-semibold text-primary hover:underline"
+                    className="shrink-0 font-semibold text-primary hover:underline"
                   >
                     {renderCopyIcon("colab-notebook")} Copy
                   </Button>
                 </div>
-                <code className="block text-[11px] leading-relaxed">
-                  !curl -fsSL
-                  https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest/streamkeeper-edge-worker-linux-amd64
-                  -o /tmp/streamkeeper-edge-worker
-                  <br />
-                  !chmod +x /tmp/streamkeeper-edge-worker
-                  <br />
-                  import os
-                  <br />
-                  os.environ["MASTER_API_URL"] = "{nodeApiOrigin}"<br />
-                  {trimmedToken ? (
-                    <>
-                      os.environ["WORKER_AUTH_TOKEN"] = "
-                      {showPlainToken ? trimmedToken : shortMaskedToken}
-                      "<br />
-                    </>
-                  ) : null}
-                  os.environ["NODE_NAME"] = "{colabNodeName}"
-                  <br />
-                  os.environ["NODE_REGION"] = "{colabRegion}"
-                  <br />
-                  os.environ["MAX_CONCURRENT_SLOTS"] = "{colabSlots}"
-                  <br />
-                  !/tmp/streamkeeper-edge-worker
-                </code>
+                <div className="scroll-x">
+                  <code className="block whitespace-pre text-[11px] leading-relaxed">
+                    !curl -fsSL
+                    https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest/streamkeeper-edge-worker-linux-amd64
+                    -o /tmp/streamkeeper-edge-worker
+                    <br />
+                    !chmod +x /tmp/streamkeeper-edge-worker
+                    <br />
+                    import os
+                    <br />
+                    os.environ["MASTER_API_URL"] = "{nodeApiOrigin}"<br />
+                    {trimmedToken ? (
+                      <>
+                        os.environ["WORKER_AUTH_TOKEN"] = "
+                        {showPlainToken ? trimmedToken : shortMaskedToken}
+                        "<br />
+                      </>
+                    ) : null}
+                    os.environ["NODE_NAME"] = "{colabNodeName}"
+                    <br />
+                    os.environ["NODE_REGION"] = "{colabRegion}"
+                    <br />
+                    os.environ["MAX_CONCURRENT_SLOTS"] = "{colabSlots}"
+                    <br />
+                    !/tmp/streamkeeper-edge-worker
+                  </code>
+                </div>
               </div>
             </TabsContent>
 

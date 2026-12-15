@@ -183,7 +183,7 @@ function WebhookRow({
   }
 
   return (
-    <div className="flex items-start gap-4 px-5 py-4 transition-colors hover:bg-surface-2/45">
+    <div className="flex flex-wrap items-start gap-3 px-4 py-4 transition-colors hover:bg-surface-2/45 sm:flex-nowrap sm:gap-4 sm:px-5">
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
@@ -237,7 +237,7 @@ function WebhookRow({
           </div>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="ms-auto flex shrink-0 items-center gap-1.5">
         <Button
           type="button"
           variant="outline"

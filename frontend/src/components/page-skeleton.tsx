@@ -1,6 +1,8 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
+import { useT } from "@/lib/i18n";
+
 /**
  * Thanh tiến độ mảnh trên cùng màn hình chỉ hiển thị khi thực sự đang chờ tải
  * lazy chunk chậm (>120ms), tránh nháy thanh chạy trên các lần chuyển trang tức thì.
@@ -36,12 +38,13 @@ export function RouteProgressBar() {
  * Skeleton chuẩn cho nội dung trang khi lazy chunk tải chậm (>220ms) hoặc AdminGuard đang xác minh.
  */
 export function RoutePageSkeleton({ label }: { label?: string }) {
+  const tr = useT();
   return (
     <div
       className="sk-fade-in flex min-w-0 flex-1 flex-col"
       role="status"
       aria-busy="true"
-      aria-label={label ?? "Loading…"}
+      aria-label={label ?? tr("common.loading")}
     >
       <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/85 px-4 sm:px-8 lg:h-20">
         <div className="flex items-center gap-3">
@@ -81,12 +84,13 @@ export function RoutePageSkeleton({ label }: { label?: string }) {
  * (no duplicate header and no infinite shimmer animations).
  */
 export function PublicContentSkeleton({ label }: { label?: string }) {
+  const tr = useT();
   return (
     <div
       className="min-h-[60vh] space-y-6 py-4"
       role="status"
       aria-busy="true"
-      aria-label={label ?? "Loading…"}
+      aria-label={label ?? tr("common.loading")}
     >
       <div className="h-9 w-64 max-w-full rounded-md bg-surface-2" />
       <div className="h-44 w-full rounded-lg border border-border bg-surface-2/60" />
@@ -98,16 +102,17 @@ export function PublicContentSkeleton({ label }: { label?: string }) {
  * Skeleton toàn khung ứng dụng (Sidebar + Topbar + Content) khi khởi động/kiểm tra phiên.
  */
 export function AppShellSkeleton({ label }: { label?: string }) {
+  const tr = useT();
   return (
     <div
       className="app-frame relative flex w-full overflow-clip bg-background"
       role="status"
       aria-busy="true"
-      aria-label={label ?? "Loading…"}
+      aria-label={label ?? tr("common.loading")}
     >
       <aside
         aria-hidden="true"
-        className="hidden h-full w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex"
+        className="hidden h-full w-60 shrink-0 flex-col border-e border-sidebar-border bg-sidebar lg:flex"
       >
         <div className="flex h-20 shrink-0 items-center border-b border-sidebar-border px-4">
           <div className="sk-shimmer h-8 w-36 rounded-md" />
@@ -135,12 +140,13 @@ export function AppShellSkeleton({ label }: { label?: string }) {
  * tránh nháy khung sidebar Admin đối với user thường.
  */
 export function WorkspaceBootSkeleton({ label }: { label?: string }) {
+  const tr = useT();
   return (
     <div
       className="min-app-frame flex w-full flex-col bg-background"
       role="status"
       aria-busy="true"
-      aria-label={label ?? "Loading…"}
+      aria-label={label ?? tr("common.loading")}
     >
       <header aria-hidden="true" className="border-b border-border bg-background/85">
         <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:h-20">

@@ -187,7 +187,7 @@ if (typeof window !== "undefined") {
   syncHtmlAttributes(cached);
   window.addEventListener("storage", (e) => {
     if (e.key !== STORAGE_KEY) return;
-    const next = readInitialLang();
+    const next = normalizeStoredLang(e.newValue) ?? detectBrowserLang();
     if (next === cached) return;
     cached = next;
     syncHtmlAttributes(next);

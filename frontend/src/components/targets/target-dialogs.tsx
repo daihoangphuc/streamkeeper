@@ -127,7 +127,14 @@ export function AddTargetDialog({
                     ? tr("targetDialog.quotaBilling", {
                         used: targetsCount,
                         max: maxTargets,
-                        plan: (planTier === "free" ? "TRIAL" : planTier).toUpperCase(),
+                        plan:
+                          planTier === "free"
+                            ? tr("plan.trial")
+                            : planTier === "unlimited"
+                              ? tr("plan.unlimited")
+                              : planTier === "expired"
+                                ? tr("shell.planExpiredShort")
+                                : planTier.toUpperCase(),
                       })
                     : tr("targetDialog.quotaNoBilling", {
                         used: targetsCount,
@@ -428,7 +435,14 @@ export function BulkAddTargetDialog({
                         ? tr("targetDialog.bulkQuotaBilling", {
                             used: targetsCount,
                             max: maxTargets,
-                            plan: planTier.toUpperCase(),
+                            plan:
+                              planTier === "free"
+                                ? tr("plan.free")
+                                : planTier === "unlimited"
+                                  ? tr("plan.unlimited")
+                                  : planTier === "expired"
+                                    ? tr("shell.planExpiredShort")
+                                    : planTier.toUpperCase(),
                           })
                         : tr("targetDialog.bulkQuotaNoBilling", {
                             used: targetsCount,

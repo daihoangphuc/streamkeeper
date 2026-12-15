@@ -522,6 +522,13 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
     }
   }
 
+  @media (min-width: 640px) and (max-width: 767.98px) {
+    .mobile-curved-sheet {
+      margin-inline: -1.5rem;
+      padding-inline: 1.5rem;
+    }
+  }
+
   /* ── Mobile Center-Focus Spring Carousel Bottom Navigation Bar ────────────── */
   .sk-carousel-shell {
     position: fixed;
@@ -601,8 +608,8 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
   }
 
   .sk-carousel-item {
-    flex: 0 0 78px;
-    width: 78px;
+    flex: 0 0 70px;
+    width: 70px;
     height: 68px;
     display: flex;
     flex-direction: column;
@@ -692,7 +699,7 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
     position: relative;
     z-index: 1;
     margin-top: -5px;
-    max-width: 74px;
+    max-width: 66px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -189,7 +189,8 @@ function DiscoveryPage() {
                     aria-hidden="true"
                   />
                   <Input
-                    type="search"
+                    type="text"
+                    inputMode="search"
                     name="q"
                     autoComplete="off"
                     spellCheck={false}
@@ -386,8 +387,11 @@ function SuggestionCard({
               />
             )}
           </div>
-          <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-            <PlatformDot platform={p.platform} /> <span dir="ltr">@{p.username}</span>
+          <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+            <PlatformDot platform={p.platform} />{" "}
+            <span dir="ltr" className="min-w-0 truncate">
+              @{p.username}
+            </span>
           </div>
         </div>
         <LiveBadge live={p.is_live} friendly={!isAdmin} />

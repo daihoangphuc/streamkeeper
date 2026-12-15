@@ -117,7 +117,7 @@ export function NodeSystemTab({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(cpuPct)}
-            className="h-2 w-full overflow-hidden rounded-full bg-accent"
+            className="h-2 w-full overflow-hidden rounded-full border border-border-subtle bg-background/80"
           >
             <div
               className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
@@ -149,7 +149,7 @@ export function NodeSystemTab({
                     {cpuSourceLabel}
                   </span>
                 ) : null}
-                <span className="font-mono text-[10px] bg-accent px-1.5 py-0.5 rounded font-bold uppercase text-foreground">
+                <span className="rounded border border-border-subtle bg-background/80 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-foreground">
                   {cpu?.architecture || cpu?.arch || "--"}
                 </span>
               </span>
@@ -174,7 +174,7 @@ export function NodeSystemTab({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(memPct)}
-            className="h-2 w-full overflow-hidden rounded-full bg-accent"
+            className="h-2 w-full overflow-hidden rounded-full border border-border-subtle bg-background/80"
           >
             <div
               className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
@@ -234,7 +234,7 @@ export function NodeSystemTab({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={diskPct ?? 0}
-            className="h-2 w-full overflow-hidden rounded-full bg-accent"
+            className="h-2 w-full overflow-hidden rounded-full border border-border-subtle bg-background/80"
           >
             <div
               className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
@@ -286,7 +286,7 @@ export function NodeSystemTab({
             </div>
             <div className="flex items-center justify-between py-1">
               <span className="text-muted-foreground">Kernel Version:</span>
-              <code className="text-foreground font-mono bg-accent/40 px-1.5 py-0.5 rounded text-[11px]">
+              <code className="rounded border border-border-subtle bg-background/80 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                 {os?.kernel || "--"}
               </code>
             </div>
@@ -344,29 +344,35 @@ export function NodeSystemTab({
           <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           Host & Geo Network Identity
         </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-          <div className="space-y-1">
+        <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-4">
+          <div className="min-w-0 space-y-1">
             <span className="text-muted-foreground">Country:</span>
-            <div className="font-bold text-foreground py-1 px-2 rounded bg-accent/30 flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 rounded border border-border-subtle bg-background/80 px-2 py-1 font-bold text-foreground">
               <span>{regBadge.flag}</span>
-              <span>{geo?.country || regBadge.label}</span>
+              <span className="truncate">{geo?.country || regBadge.label}</span>
             </div>
           </div>
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <span className="text-muted-foreground">City / Zone:</span>
-            <div className="font-medium text-foreground py-1 px-2 rounded bg-accent/30 truncate">
+            <div className="truncate rounded border border-border-subtle bg-background/80 px-2 py-1 font-medium text-foreground">
               {geo?.city || "--"}
             </div>
           </div>
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <span className="text-muted-foreground">IP Address:</span>
-            <div className="font-mono text-foreground py-1 px-2 rounded bg-accent/30">
+            <div
+              className="truncate rounded border border-border-subtle bg-background/80 px-2 py-1 font-mono text-foreground"
+              title={node.ip_address || undefined}
+            >
               {node.ip_address || "--"}
             </div>
           </div>
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <span className="text-muted-foreground">Hostname:</span>
-            <div className="font-mono text-foreground py-1 px-2 rounded bg-accent/30 truncate">
+            <div
+              className="truncate rounded border border-border-subtle bg-background/80 px-2 py-1 font-mono text-foreground"
+              title={node.hostname || undefined}
+            >
               {node.hostname || "--"}
             </div>
           </div>
@@ -432,7 +438,7 @@ export function NodeWorkloadsTab({
                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground tabular-nums">
                   <span>
                     ID:{" "}
-                    <code className="font-mono bg-accent/40 px-1 rounded">
+                    <code className="rounded border border-border-subtle bg-background/80 px-1 font-mono text-foreground">
                       {sess.session_id.slice(0, 8)}…
                     </code>
                   </span>
@@ -453,7 +459,7 @@ export function NodeWorkloadsTab({
                     </span>
                   )}
                   {sess.phase && (
-                    <span className="text-accent-foreground font-mono text-[10px] bg-accent px-1.5 py-0.5 rounded">
+                    <span className="rounded border border-border-subtle bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-foreground">
                       {sess.phase}
                     </span>
                   )}
@@ -564,13 +570,13 @@ export function NodeSettingsTab({
               }}
               className="h-10 w-full rounded-lg border border-input bg-input-bg px-3 py-2 text-xs font-medium text-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             >
-              <option value="online" className="bg-popover text-popover-foreground">
+              <option value="online" className="bg-surface-2 text-foreground">
                 🟢 Online (Accepting jobs)
               </option>
-              <option value="paused" className="bg-popover text-popover-foreground">
+              <option value="paused" className="bg-surface-2 text-foreground">
                 ⏸️ Paused (Paused)
               </option>
-              <option value="draining" className="bg-popover text-popover-foreground">
+              <option value="draining" className="bg-surface-2 text-foreground">
                 🟡 Draining (Draining)
               </option>
             </select>

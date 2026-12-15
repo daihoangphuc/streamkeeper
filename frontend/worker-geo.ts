@@ -32,6 +32,7 @@ export type GeoCheckResult =
 
 const ISO_COUNTRY_RE = /^[A-Z]{2}$/;
 const GEO_BYPASS_COOKIE_TTL_SEC = 30 * 86400;
+const AD_FRAME_BYPASS_TOKEN_TTL_SEC = 3600;
 const GEO_UNLOCK_PATH = "/bff/geo-unlock";
 const GEO_LOCK_PATH = "/bff/geo-lock";
 const ALWAYS_ALLOWED_PATHS = new Set(["/healthz", "/readyz"]);
@@ -156,6 +157,47 @@ function isBypassIp(request: Request, rawIps?: string): boolean {
     if (part.trim() === clientIp) return true;
   }
   return false;
+}
+
+/**
+ * Resolve the HMAC secret used for geo-bypass tokens (prefers GEO_BYPASS_SECRET,
+ * falling back to MEDIA_SIGNING_SECRET for IP-bypassed operators).
+ */
+export function resolveGeoBypassSecret(env: GeoEnv): string | null {
+  const geoSecret = env.GEO_BYPASS_SECRET?.trim() ?? "";
+  if (geoSecret.length >= 16) return geoSecret;
+  const mediaSecret = env.MEDIA_SIGNING_SECRET?.trim() ?? "";
+  if (mediaSecret.length >= 16) return mediaSecret;
+  return null;
+}
+
+/**
+ * Mint a short-lived (1h) HMAC token scoped strictly to cross-origin `/bff/ad-frame`
+ * requests on `ADS_FRAME_ORIGIN`. Because `__Host-sk_geo_bypass` is a host-only cookie
+ * bound to the main SPA origin, browsers cannot send it to the isolated SafeFrame
+ * subdomain; this token allows geo-bypassed operators to load SafeFrame ads cleanly
+ * without relaxing geo-blocking on any other route or for unauthenticated visitors.
+ */
+export async function signAdFrameBypassToken(secret: string): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + AD_FRAME_BYPASS_TOKEN_TTL_SEC;
+  const sig = await hmacSha256Hex(secret, `sk-geo-adframe:${exp}`);
+  return `${exp}.${sig}`;
+}
+
+export async function verifyAdFrameBypassToken(
+  secret: string,
+  raw: string | null,
+): Promise<boolean> {
+  if (!raw) return false;
+  const dot = raw.indexOf(".");
+  if (dot <= 0) return false;
+  const expStr = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  if (!/^\d{9,12}$/.test(expStr) || !/^[a-f0-9]{64}$/i.test(sig)) return false;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp <= Math.floor(Date.now() / 1000)) return false;
+  const expected = await hmacSha256Hex(secret, `sk-geo-adframe:${exp}`);
+  return timingSafeEqualStr(sig.toLowerCase(), expected.toLowerCase());
 }
 
 /**

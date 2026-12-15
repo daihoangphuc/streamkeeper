@@ -106,9 +106,14 @@ export const enCore = {
   "common.close": "Close",
   "common.loading": "Loading…",
   "common.page": "Page",
+  "common.sentenceEnd": ".",
 
-  // Navigation (all 12 languages)
+  // Navigation (all 11 languages)
   "nav.home": "Home",
+  "nav.features": "Features",
+  "nav.demo": "Demo",
+  "nav.faq": "FAQ",
+  "nav.languagesCount": "{n} Languages",
   "nav.discovery": "Discovery",
   "nav.targets": "Targets",
   "nav.channels": "Channels",
@@ -121,6 +126,15 @@ export const enCore = {
   "nav.signIn": "Sign in",
   "nav.signUp": "Sign up",
   "nav.console": "Console",
+
+  // Plan & Quota Labels (all 11 languages)
+  "plan.free": "Free",
+  "plan.trial": "Trial",
+  "plan.unlimited": "Unlimited",
+  "checkin.plusDaysShort": "+{days}d",
+  "target.channelInfoSubtitle": "Channel details",
+  "player.spaceKey": "Space",
+  "player.pipKey": "PiP",
 
   // Shell, Header, Footer & Controls (all 12 languages)
   "shell.expandSidebar": "Expand sidebar",
@@ -653,12 +667,13 @@ export const enCore = {
     "Pause your ad blocker (or VPN ad filter) for {host}, then reload this page.",
   "ads.adblockReloadBtn": "I paused it — Reload",
   "ads.adblockContinueBtn": "Continue anyway",
+  "ads.sponsorDefaultCta": "Learn more",
 } as const;
 
 export type I18nKey = keyof typeof enCore;
 export type CoreDict = Partial<Record<I18nKey, string>>;
 
-/** Keys only used in the Admin Console (VI + EN only; other 10 locales fall back to EN). */
+/** Keys only used in the Admin Console (English operational views; other locales fall back to EN). */
 export const ADMIN_ONLY_CORE_KEYS: ReadonlySet<I18nKey> = new Set<I18nKey>([
   "app.overview",
   "overview.subtitle",
@@ -700,15 +715,6 @@ export const ADMIN_ONLY_CORE_KEYS: ReadonlySet<I18nKey> = new Set<I18nKey>([
   "page.webhooks.scope.target",
   "page.webhooks.enabled",
   "page.webhooks.disabled",
-  "nav.overview",
-  "nav.revenue",
-  "nav.nodes",
-  "nav.proxies",
-  "nav.webhooks",
-  "nav.users",
-  "nav.guide",
-  "nav.system",
-  "nav.settings",
   "page.targets.title",
   "page.targets.status",
   "page.recordings.allTargets",
@@ -721,7 +727,6 @@ export const ADMIN_ONLY_CORE_KEYS: ReadonlySet<I18nKey> = new Set<I18nKey>([
   "targets.subtitlePage",
   "target.deletedToast",
   "target.deletedToastDesc",
-  "target.infoSubtitle",
   "target.recentSessions",
   "target.noSessions",
   "target.notStarted",
@@ -729,16 +734,8 @@ export const ADMIN_ONLY_CORE_KEYS: ReadonlySet<I18nKey> = new Set<I18nKey>([
   "targets.bulkCount",
   "targets.bulkSubmit",
   "targets.bulkSuccess",
-  "page.login.missingEnv",
   "page.login.help",
   "page.login.note",
-  "auth.verifyingAdmin",
-  "shell.expandSidebar",
-  "shell.collapseSidebar",
-  "shell.openNav",
-  "shell.session",
-  "userMenu.manageUsers",
-  "userMenu.systemSettings",
   "player.bufferTitle",
   "player.ttffTitle",
 ]);

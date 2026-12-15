@@ -36,7 +36,7 @@ function SystemPage() {
   return (
     <>
       <Topbar title={tr("page.system.title")} subtitle={tr("page.system.subtitle")} />
-      <div className="page-container mx-auto w-full max-w-6xl space-y-5">
+      <div className="page-container mx-auto w-full max-w-6xl">
         <SystemStatusPanel />
         <SystemConfigPanel />
         <div className="cv-section">

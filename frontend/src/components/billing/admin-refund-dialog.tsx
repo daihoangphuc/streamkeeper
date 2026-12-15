@@ -189,7 +189,7 @@ export function AdminRefundDialog({
               Cancel
             </Button>
             <Button type="submit" variant="destructive" disabled={loading}>
-              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+              {loading && <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />}
               {target.hasPaidOrder && issueRefund ? "Confirm Refund & Revoke" : "Confirm Revoke"}
             </Button>
           </DialogFooter>

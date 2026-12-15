@@ -191,7 +191,7 @@ export function CreateUserDialog({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="create-override">Max Targets Override</Label>
               <Input
@@ -220,7 +220,7 @@ export function CreateUserDialog({
                   type="date"
                   value={expiresDate}
                   onChange={(e) => setExpiresDate(e.target.value)}
-                  className="flex-1"
+                  className="min-w-0 flex-1"
                 />
                 <Button
                   type="button"
@@ -275,7 +275,7 @@ export function CreateUserDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={loading}>
-              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+              {loading && <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />}
               Add User
             </Button>
           </DialogFooter>
@@ -440,7 +440,7 @@ export function EditUserDialog({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="edit-override">Max Targets Override</Label>
               <Input
@@ -469,7 +469,7 @@ export function EditUserDialog({
                   type="date"
                   value={expiresDate}
                   onChange={(e) => setExpiresDate(e.target.value)}
-                  className="flex-1"
+                  className="min-w-0 flex-1"
                 />
                 <Button
                   type="button"

@@ -46,7 +46,7 @@ function formatPlanLabel(
 ): string {
   if (tier === "studio") return "Studio";
   if (tier === "pro") return "Pro";
-  if (tier === "unlimited") return "Unlimited";
+  if (tier === "unlimited") return options.tr("plan.unlimited");
   if (tier === "expired" || options.isPlanExpired) {
     return options.tr("shell.planExpiredShort");
   }
@@ -264,7 +264,12 @@ function PublicPageShellInner({
               <ThemeToggle />
               {!effectiveAuthed ? (
                 <>
-                  <Button asChild variant="outline" size="sm" className="ms-1 px-2.5 sm:px-3">
+                  <Button
+                    asChild
+                    variant="outline"
+                    size="sm"
+                    className="ms-1 hidden px-2.5 min-[440px]:inline-flex sm:px-3"
+                  >
                     <Link to="/login">{tr("nav.signIn")}</Link>
                   </Button>
                   <Button asChild size="sm" className="px-2.5 sm:px-3">

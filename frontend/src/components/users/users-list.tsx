@@ -323,94 +323,25 @@ export function UsersList({
 
               return (
                 <div key={u.id} className="space-y-3 p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <UserAvatar u={u} />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate font-medium text-foreground">
-                            {u.name || u.email.split("@")[0]}
-                          </span>
-                          {isSelf ? (
-                            <Badge
-                              variant="outline"
-                              className="border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary"
-                            >
-                              You
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {u.email}
+                  <div className="flex min-w-0 items-center gap-3">
+                    <UserAvatar u={u} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">
+                          {u.name || u.email.split("@")[0]}
                         </span>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {canInspect ? (
-                        <Button
-                          asChild
-                          size="iconSm"
-                          variant="ghost"
-                          className="text-primary hover:bg-primary/10 hover:text-primary"
-                        >
-                          <Link
-                            to="/users/$id"
-                            params={{ id: u.id }}
-                            title={`Inspect channels & recordings of ${u.email} (Read-only)`}
-                            aria-label={`Inspect workspace of ${u.email}`}
+                        {isSelf ? (
+                          <Badge
+                            variant="outline"
+                            className="border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary"
                           >
-                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                          </Link>
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        size="iconSm"
-                        variant="ghost"
-                        disabled={!canEdit}
-                        title={editTitle}
-                        onClick={() => onEdit(u)}
-                        aria-label={`Edit ${u.email}`}
-                      >
-                        <Edit2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                      </Button>
-                      {onRevokePlan && !u.is_admin && !u.is_env_admin && !isSelf ? (
-                        <Button
-                          type="button"
-                          size="iconSm"
-                          variant="ghost"
-                          className="text-warn hover:bg-warn/10 hover:text-warn"
-                          title={`Revoke plan / Refund / Suspend ${u.email}`}
-                          aria-label={`Revoke and refund ${u.email}`}
-                          onClick={() => onRevokePlan(u)}
-                        >
-                          <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        size="iconSm"
-                        variant="ghost"
-                        className="text-signal hover:bg-signal/10 hover:text-signal"
-                        disabled={!canDelete}
-                        aria-label={`Merge data and delete ${u.email}`}
-                        title={mergeTitle}
-                        onClick={() => onMerge(u)}
-                      >
-                        <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="iconSm"
-                        variant="ghost"
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        disabled={!canDelete}
-                        aria-label={`Delete ${u.email}`}
-                        title={deleteTitle}
-                        onClick={() => onDelete(u)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Button>
+                            You
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        <bdi dir="ltr">{u.email}</bdi>
+                      </span>
                     </div>
                   </div>
 
@@ -454,6 +385,74 @@ export function UsersList({
                       </div>
                     </div>
                   </div>
+
+                  <div className="flex items-center justify-end gap-1 border-t border-border-subtle pt-2.5">
+                    {canInspect ? (
+                      <Button
+                        asChild
+                        size="iconSm"
+                        variant="ghost"
+                        className="text-primary hover:bg-primary/10 hover:text-primary"
+                      >
+                        <Link
+                          to="/users/$id"
+                          params={{ id: u.id }}
+                          title={`Inspect channels & recordings of ${u.email} (Read-only)`}
+                          aria-label={`Inspect workspace of ${u.email}`}
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Link>
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="iconSm"
+                      variant="ghost"
+                      disabled={!canEdit}
+                      title={editTitle}
+                      onClick={() => onEdit(u)}
+                      aria-label={`Edit ${u.email}`}
+                    >
+                      <Edit2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                    </Button>
+                    {onRevokePlan && !u.is_admin && !u.is_env_admin && !isSelf ? (
+                      <Button
+                        type="button"
+                        size="iconSm"
+                        variant="ghost"
+                        className="text-warn hover:bg-warn/10 hover:text-warn"
+                        title={`Revoke plan / Refund / Suspend ${u.email}`}
+                        aria-label={`Revoke and refund ${u.email}`}
+                        onClick={() => onRevokePlan(u)}
+                      >
+                        <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="iconSm"
+                      variant="ghost"
+                      className="text-signal hover:bg-signal/10 hover:text-signal"
+                      disabled={!canDelete}
+                      aria-label={`Merge data and delete ${u.email}`}
+                      title={mergeTitle}
+                      onClick={() => onMerge(u)}
+                    >
+                      <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="iconSm"
+                      variant="ghost"
+                      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      disabled={!canDelete}
+                      aria-label={`Delete ${u.email}`}
+                      title={deleteTitle}
+                      onClick={() => onDelete(u)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
                 </div>
               );
             })}
@@ -461,32 +460,32 @@ export function UsersList({
 
           {/* Desktop table view */}
           <div className="scroll-x hidden md:block">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[840px] text-left text-sm">
               <caption className="sr-only">System users list</caption>
               <thead>
                 <tr className="border-b border-border-subtle bg-surface-2/80 data-label">
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="whitespace-nowrap px-4 py-3">
                     User
                   </th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="whitespace-nowrap px-4 py-3">
                     Role
                   </th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="whitespace-nowrap px-4 py-3">
                     Plan
                   </th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="whitespace-nowrap px-4 py-3">
                     Sign-in
                   </th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="whitespace-nowrap px-4 py-3">
                     Targets &amp; Recs
                   </th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="whitespace-nowrap px-4 py-3">
                     Storage ID
                   </th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="whitespace-nowrap px-4 py-3">
                     Joined
                   </th>
-                  <th scope="col" className="px-4 py-3 text-right">
+                  <th scope="col" className="whitespace-nowrap px-4 py-3 text-right">
                     Actions
                   </th>
                 </tr>

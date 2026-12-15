@@ -61,7 +61,7 @@ export function TargetAvatar({
       {live ? (
         <span
           aria-hidden="true"
-          className="pulse-live absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-live"
+          className="pulse-live absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-live text-live"
         />
       ) : null}
     </div>

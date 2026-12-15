@@ -56,7 +56,9 @@ export function PlayerOverlays({
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white">
             <Volume2 className="h-6 w-6" aria-hidden="true" />
           </div>
-          <p className="text-xs font-medium text-white/85">{labels.audioOnlyBanner}</p>
+          <p dir="auto" className="text-xs font-medium text-white/85">
+            {labels.audioOnlyBanner}
+          </p>
         </div>
       ) : null}
 
@@ -108,7 +110,7 @@ export function PlayerOverlays({
 
       {loading ? (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-black/60">
-          <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+          <div dir="auto" className="flex items-center gap-2 font-mono text-[11px] text-white/80">
             <span
               aria-hidden="true"
               className="sk-spinner inline-block h-4 w-4 rounded-full border-2 border-white/25 border-t-primary-fill"
@@ -139,24 +141,33 @@ export function PlayerOverlays({
           aria-live="polite"
           className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center"
         >
-          <div className="rounded-full bg-black/75 px-3 py-1 font-mono text-xs font-semibold text-white shadow-lg ring-1 ring-white/15 backdrop-blur-sm">
-            {labels.speedBoost2x} »
+          <div
+            dir="auto"
+            className="rounded-full bg-black/75 px-3 py-1 font-mono text-xs font-semibold text-white shadow-lg ring-1 ring-white/15 backdrop-blur-sm"
+          >
+            {labels.speedBoost2x}
           </div>
         </div>
       ) : null}
 
       {seekFeedback ? (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
-          <div className="animate-in fade-in zoom-in-95 rounded-full bg-black/75 px-4 py-2 font-mono text-sm font-semibold text-white shadow-xl backdrop-blur-sm duration-150">
+          <div
+            dir="auto"
+            className="animate-in fade-in zoom-in-95 rounded-full bg-black/75 px-4 py-2 font-mono text-sm font-semibold text-white shadow-xl backdrop-blur-sm duration-150"
+          >
             {seekFeedback}
           </div>
         </div>
       ) : null}
 
       {resumePrompt !== null && !loading && !error ? (
-        <div className="absolute left-2.5 right-2.5 top-2.5 z-30 flex flex-wrap items-center gap-2 rounded-xl bg-black/85 px-3 py-1.5 text-xs text-white shadow-xl ring-1 ring-white/15 backdrop-blur-sm sm:bottom-16 sm:left-4 sm:right-auto sm:top-auto sm:rounded-full">
+        <div
+          dir="auto"
+          className="absolute left-2.5 right-2.5 top-2.5 z-30 flex flex-wrap items-center gap-2 rounded-xl bg-black/85 px-3 py-1.5 text-xs text-white shadow-xl ring-1 ring-white/15 backdrop-blur-sm sm:bottom-16 sm:left-4 sm:right-auto sm:top-auto sm:rounded-full"
+        >
           <span className="tabular-nums">
-            {labels.resumeFrom} {formatPlayerTime(resumePrompt)}
+            {labels.resumeFrom} <bdi dir="ltr">{formatPlayerTime(resumePrompt)}</bdi>
           </span>
           <button
             type="button"
@@ -172,7 +183,7 @@ export function PlayerOverlays({
             type="button"
             onClick={onDismissResume}
             aria-label={labels.dismissResume}
-            className="touch-expand ml-auto rounded-full px-1.5 text-white/75 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:ml-0"
+            className="touch-expand ms-auto rounded-full px-1.5 text-white/75 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:ms-0"
           >
             ×
           </button>
@@ -186,10 +197,10 @@ export function PlayerOverlays({
           className="absolute inset-0 z-40 grid place-items-center bg-black/80 px-4 text-center sm:px-6"
         >
           <div className="max-w-md" dir="auto">
-            <AlertTriangle className="mx-auto h-5 w-5 text-destructive" aria-hidden="true" />
-            <div className="mt-2 text-xs text-destructive">{error}</div>
+            <AlertTriangle className="mx-auto h-5 w-5 text-primary-fill" aria-hidden="true" />
+            <div className="mt-2 text-xs font-medium text-white">{error}</div>
             {isAdmin ? (
-              <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
+              <div dir="ltr" className="mt-1 break-all font-mono text-[10px] text-white/65">
                 GET /api/v1/recordings/{recordingId}/playback
               </div>
             ) : null}
@@ -235,49 +246,63 @@ export function PlayerFooterBar({
 }) {
   return (
     <div
+      dir="auto"
       className={cn(
-        "items-center justify-between gap-2 border-t border-border/40 bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground",
+        "items-center justify-between gap-2 border-t border-white/12 bg-brand-obsidian px-3 py-1.5 text-[11px] text-white/80",
         isAdmin ? "flex" : "hidden md:flex",
       )}
     >
       <div className="hidden flex-wrap items-center gap-3 font-mono md:flex">
         <span>
-          <kbd className="rounded border bg-muted px-1">←</kbd>{" "}
-          <kbd className="rounded border bg-muted px-1">→</kbd> {labels.seekUnit5}
+          <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">←</kbd>{" "}
+          <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">→</kbd>{" "}
+          {labels.seekUnit5}
         </span>
         <span>
-          <kbd className="rounded border bg-muted px-1">J</kbd>{" "}
-          <kbd className="rounded border bg-muted px-1">L</kbd> {labels.seekUnit10}
+          <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">J</kbd>{" "}
+          <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">L</kbd>{" "}
+          {labels.seekUnit10}
         </span>
         <span>
-          <kbd className="rounded border bg-muted px-1">0-9</kbd> {labels.jumpPct}
+          <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">0-9</kbd>{" "}
+          {labels.jumpPct}
         </span>
         <span>
-          <kbd className="rounded border bg-muted px-1">Space</kbd> {labels.playPauseKey}
+          <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">
+            {labels.spaceKey}
+          </kbd>{" "}
+          {labels.playPauseKey}
         </span>
         <span>
-          <kbd className="rounded border bg-muted px-1">↑</kbd>{" "}
-          <kbd className="rounded border bg-muted px-1">↓</kbd> {labels.volumeKey}
+          <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">↑</kbd>{" "}
+          <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">↓</kbd>{" "}
+          {labels.volumeKey}
         </span>
         <span>
-          <kbd className="rounded border bg-muted px-1">F</kbd> {labels.fullscreenKey}
+          <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">F</kbd>{" "}
+          {labels.fullscreenKey}
         </span>
         {pipSupported ? (
           <span>
-            <kbd className="rounded border bg-muted px-1">I</kbd> PiP
+            <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">I</kbd>{" "}
+            {labels.pipKey}
           </span>
         ) : null}
         <span>
-          <kbd className="rounded border bg-muted px-1">M</kbd> {labels.muteKey}
+          <kbd className="rounded border border-white/20 bg-white/10 px-1 text-white">M</kbd>{" "}
+          {labels.muteKey}
         </span>
       </div>
       {isAdmin ? (
-        <div className="ml-auto flex items-center gap-2 font-mono tabular-nums">
+        <div dir="ltr" className="ms-auto flex items-center gap-2 font-mono tabular-nums">
           {bufferedPct > 0 ? (
             <span title={labels.bufferTitle}>buf {bufferedPct.toFixed(0)}%</span>
           ) : null}
           {ttffMs !== null ? (
-            <span title={labels.ttffTitle} className={ttffMs < 1000 ? "text-success" : "text-warn"}>
+            <span
+              title={labels.ttffTitle}
+              className={ttffMs < 1000 ? "text-status-live" : "text-primary-fill"}
+            >
               TTFF {(ttffMs / 1000).toFixed(2)}s
             </span>
           ) : null}

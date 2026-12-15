@@ -65,15 +65,15 @@ function itemMatchesLocation(item: CarouselNavItem, pathname: string, cleanHash:
   return pathname === item.to;
 }
 
-const ITEM_WIDTH = 78;
+const ITEM_WIDTH = 70;
 const PILL_HEIGHT = 68;
 const DOME_HEIGHT = 16;
 const TOTAL_BG_HEIGHT = PILL_HEIGHT + DOME_HEIGHT; // 84px
 const PILL_RADIUS = PILL_HEIGHT / 2; // 34px
 
-// Critically-damped spring constants (snappy, silky settle, zero bounce across 60/120/144Hz)
-const SPRING_STIFFNESS = 320;
-const SPRING_DAMPING = 35;
+// Critically-damped spring constants (snappy ~180ms settle, silky 120fps glide, zero bounce)
+const SPRING_STIFFNESS = 380;
+const SPRING_DAMPING = 39;
 
 // Frame-rate-independent drag smoothing rate (eliminates 1px OS pointer polling steppiness
 // while staying glued under the finger with ~7ms lag)
@@ -212,11 +212,17 @@ export function MobileCarouselNav({
       // Authenticated regular user: landing sections + Privacy/Terms on the left of Home,
       // and 1:1 desktop workspace links (Discovery, Channels, Recordings, Pricing) on the right.
       return [
-        { id: "faq", to: homePath, hash: "faq", label: "FAQ", icon: HelpCircle },
-        { id: "demo", to: homePath, hash: "demo-video", label: "Demo", icon: PlayCircle },
+        { id: "faq", to: homePath, hash: "faq", label: tr("nav.faq"), icon: HelpCircle },
+        { id: "demo", to: homePath, hash: "demo-video", label: tr("nav.demo"), icon: PlayCircle },
         { id: "terms", to: "/terms", label: tr("nav.terms"), icon: FileText },
         { id: "privacy", to: "/privacy", label: tr("nav.privacy"), icon: Shield },
-        { id: "features", to: homePath, hash: "how-it-works", label: "Features", icon: Sparkles },
+        {
+          id: "features",
+          to: homePath,
+          hash: "how-it-works",
+          label: tr("nav.features"),
+          icon: Sparkles,
+        },
         { id: "home", to: homePath, label: tr("nav.home"), icon: Home, isHome: true },
         {
           id: "discovery",
@@ -247,15 +253,21 @@ export function MobileCarouselNav({
 
     // Guest / public: Home, Privacy, Terms, homepage sections (Features, Demo, FAQ), Pricing & Sign in.
     return [
-      { id: "faq", to: homePath, hash: "faq", label: "FAQ", icon: HelpCircle },
+      { id: "faq", to: homePath, hash: "faq", label: tr("nav.faq"), icon: HelpCircle },
       { id: "terms", to: "/terms", label: tr("nav.terms"), icon: FileText },
       { id: "privacy", to: "/privacy", label: tr("nav.privacy"), icon: Shield },
-      { id: "features", to: homePath, hash: "how-it-works", label: "Features", icon: Sparkles },
+      {
+        id: "features",
+        to: homePath,
+        hash: "how-it-works",
+        label: tr("nav.features"),
+        icon: Sparkles,
+      },
       { id: "home", to: homePath, label: tr("nav.home"), icon: Home, isHome: true },
       ...(billingVisible
         ? [{ id: "pricing", to: "/pricing", label: tr("nav.pricing"), icon: CreditCard }]
         : []),
-      { id: "demo", to: homePath, hash: "demo-video", label: "Demo", icon: PlayCircle },
+      { id: "demo", to: homePath, hash: "demo-video", label: tr("nav.demo"), icon: PlayCircle },
       { id: "login", to: "/login", label: tr("nav.signIn"), icon: LogIn },
     ];
   }, [role, tr, homePath, billingVisible]);
@@ -315,22 +327,31 @@ export function MobileCarouselNav({
   const pendingNavIndexRef = useRef<number | null>(null);
   const lastPreloadedIdxRef = useRef<number>(-1);
   const preloadedRoutesRef = useRef<Set<string>>(new Set());
+  const lastPointerTapTsRef = useRef(0);
   const didMountRef = useRef(false);
 
   const dragRef = useRef<{
     active: boolean;
     pointerId: number;
+    pointerType: string;
+    rawStartX: number;
     startX: number;
     startOffset: number;
+    downTime: number;
     moved: boolean;
+    captured: boolean;
     downIndex: number | null;
     samples: Array<{ x: number; t: number }>;
   }>({
     active: false,
     pointerId: -1,
+    pointerType: "touch",
+    rawStartX: 0,
     startX: 0,
     startOffset: 0,
+    downTime: 0,
     moved: false,
+    captured: false,
     downIndex: null,
     samples: [],
   });
@@ -368,8 +389,10 @@ export function MobileCarouselNav({
     const offset = offsetRef.current;
     const count = itemsRef.current.length;
     const pillHalf = pillWidthRef.current * 0.5;
-    const edgeStart = Math.max(ITEM_WIDTH * 1.35, pillHalf - 58);
-    const edgeEnd = Math.max(edgeStart + 28, pillHalf - 6);
+    // Keep ±2 peeking slots (e.g. Channels / Privacy) crisp and clearly tappable on 360–390px
+    // screens, while softly fading slots beyond ±2 into the rounded pill corners.
+    const edgeStart = Math.max(ITEM_WIDTH * 1.9, pillHalf - 22);
+    const edgeEnd = Math.max(edgeStart + 28, pillHalf + 26);
     const edgeSpan = Math.max(1, edgeEnd - edgeStart);
 
     const railX = -ITEM_WIDTH * 0.5 - offset;
@@ -547,8 +570,8 @@ export function MobileCarouselNav({
         offsetRef.current += velocityRef.current * dt;
 
         if (
-          Math.abs(offsetRef.current - targetOffsetRef.current) < 0.35 &&
-          Math.abs(velocityRef.current) < 6
+          Math.abs(offsetRef.current - targetOffsetRef.current) < 1.0 &&
+          Math.abs(velocityRef.current) < 20
         ) {
           offsetRef.current = targetOffsetRef.current;
           velocityRef.current = 0;
@@ -671,6 +694,16 @@ export function MobileCarouselNav({
     prevRoleRef.current = role;
 
     if (dragRef.current.active && !roleChanged) return;
+    // Do not yank the orb back to the previous route while a user-initiated tap/drag
+    // navigation is actively gliding to its destination.
+    if (
+      !roleChanged &&
+      pendingNavIndexRef.current !== null &&
+      pendingNavIndexRef.current !== activeRouteIndex
+    ) {
+      paintFrame();
+      return;
+    }
     const targetOffset = activeRouteIndex * ITEM_WIDTH;
     if (!didMountRef.current || roleChanged) {
       didMountRef.current = true;
@@ -708,6 +741,21 @@ export function MobileCarouselNav({
     const pill = pillRef.current;
     if (!pill) return;
 
+    const resolveIndexFromEvent = (event: PointerEvent): number | null => {
+      const targetEl = (event.target as Element | null)?.closest("[data-carousel-index]");
+      const rawIdx = targetEl?.getAttribute("data-carousel-index");
+      const parsedIdx = rawIdx !== null && rawIdx !== undefined ? Number(rawIdx) : Number.NaN;
+      if (Number.isInteger(parsedIdx)) return parsedIdx;
+
+      const count = itemsRef.current.length;
+      if (count === 0) return null;
+      const rect = pill.getBoundingClientRect();
+      const relX = event.clientX - (rect.left + rect.width * 0.5);
+      const estimated = Math.round((offsetRef.current + relX) / ITEM_WIDTH);
+      if (estimated >= 0 && estimated < count) return estimated;
+      return null;
+    };
+
     const handlePointerDown = (event: PointerEvent) => {
       if (event.pointerType === "mouse" && event.button !== 0) return;
 
@@ -718,10 +766,7 @@ export function MobileCarouselNav({
         wheelTimerRef.current = null;
       }
 
-      const targetEl = (event.target as Element | null)?.closest("[data-carousel-index]");
-      const rawIdx = targetEl?.getAttribute("data-carousel-index");
-      const parsedIdx = rawIdx !== null && rawIdx !== undefined ? Number(rawIdx) : Number.NaN;
-      const downIndex = Number.isInteger(parsedIdx) ? parsedIdx : null;
+      const downIndex = resolveIndexFromEvent(event);
 
       // Immediately start preloading tapped item even before pointerup
       if (downIndex !== null) {
@@ -733,28 +778,44 @@ export function MobileCarouselNav({
       dragRef.current = {
         active: true,
         pointerId: event.pointerId,
+        pointerType: event.pointerType || "touch",
+        rawStartX: event.clientX,
         startX: event.clientX,
         startOffset: offsetRef.current,
+        downTime: now,
         moved: false,
+        captured: false,
         downIndex,
         samples: [{ x: event.clientX, t: now }],
       };
-      velocityRef.current = 0;
-      modeRef.current = "drag";
-      pill.setPointerCapture?.(event.pointerId);
-      pill.dataset.dragging = "true";
-      ensureLoopRunning();
+      // Wait to capture pointer / enter drag loop until movement crosses tapSlop so
+      // normal mobile taps on edge buttons (e.g. Channels) are NEVER swallowed as micro-drags.
     };
 
     const handlePointerMove = (event: PointerEvent) => {
       const drag = dragRef.current;
       if (!drag.active || event.pointerId !== drag.pointerId) return;
 
-      const dx = event.clientX - drag.startX;
-      if (!drag.moved && Math.abs(dx) > 5) {
+      const tapSlop = drag.pointerType === "touch" ? 14 : 6;
+      const rawDx = event.clientX - drag.rawStartX;
+      if (!drag.moved) {
+        if (Math.abs(rawDx) <= tapSlop) return;
         drag.moved = true;
+        drag.startX = event.clientX;
+        drag.startOffset = offsetRef.current;
+        velocityRef.current = 0;
+        modeRef.current = "drag";
+        pill.dataset.dragging = "true";
+        try {
+          pill.setPointerCapture?.(event.pointerId);
+          drag.captured = true;
+        } catch {
+          drag.captured = false;
+        }
+        ensureLoopRunning();
       }
 
+      const dx = event.clientX - drag.startX;
       const maxOffset = Math.max(0, (itemsRef.current.length - 1) * ITEM_WIDTH);
       let nextOffset = drag.startOffset - dx;
       // Elastic rubber-band resistance beyond the first and last items
@@ -777,21 +838,28 @@ export function MobileCarouselNav({
       const drag = dragRef.current;
       if (!drag.active || event.pointerId !== drag.pointerId) return;
 
+      const isCancel = event.type === "pointercancel";
       const wasMoved = drag.moved;
+      const wasCaptured = drag.captured;
       const downIndex = drag.downIndex;
+      const downTime = drag.downTime;
+      const rawDx = event.clientX - drag.rawStartX;
       const samples = drag.samples;
       drag.active = false;
       drag.moved = false;
+      drag.captured = false;
       drag.downIndex = null;
       drag.samples = [];
 
       pill.dataset.dragging = "false";
-      try {
-        if (pill.hasPointerCapture?.(event.pointerId)) {
-          pill.releasePointerCapture(event.pointerId);
+      if (wasCaptured) {
+        try {
+          if (pill.hasPointerCapture?.(event.pointerId)) {
+            pill.releasePointerCapture(event.pointerId);
+          }
+        } catch {
+          /* ignore synthetic/cancelled pointer release errors */
         }
-      } catch {
-        /* ignore synthetic/cancelled pointer release errors */
       }
 
       const count = itemsRef.current.length;
@@ -800,7 +868,21 @@ export function MobileCarouselNav({
         return;
       }
 
-      if (!wasMoved) {
+      if (isCancel && !wasMoved) {
+        return;
+      }
+
+      const now = performance.now();
+      const quickTapWithTinyDrift =
+        !isCancel &&
+        now - downTime < 260 &&
+        Math.abs(rawDx) < 24 &&
+        downIndex !== null &&
+        downIndex >= 0 &&
+        downIndex < count;
+
+      if (!wasMoved || quickTapWithTinyDrift) {
+        lastPointerTapTsRef.current = now;
         if (downIndex !== null && downIndex >= 0 && downIndex < count) {
           animateToIndex(downIndex, { initialVelocity: 0, commitNav: true });
           return;
@@ -812,7 +894,6 @@ export function MobileCarouselNav({
 
       // Compute clean pointer velocity (px/s). If held steady > 65ms before release, drop
       // velocity to 0 so press-hold-and-place lands accurately on the centered target.
-      const now = performance.now();
       let vxPxPerSec = 0;
       if (samples.length >= 2) {
         const oldest = samples[0]!;
@@ -921,6 +1002,7 @@ export function MobileCarouselNav({
 
   return (
     <nav
+      dir="ltr"
       aria-label={tr("shell.mobileNav")}
       className={cn("sk-carousel-shell md:hidden", className)}
     >
@@ -998,9 +1080,13 @@ export function MobileCarouselNav({
                   aria-current={isCurrentRoute ? "page" : undefined}
                   data-centered={isSelected ? "true" : "false"}
                   onClick={(event) => {
-                    // Keyboard activation (Enter / Space) has event.detail === 0;
-                    // pointer clicks are handled directly in the native pointerup listener.
-                    if (event.detail === 0) {
+                    // Keyboard activation (event.detail === 0) OR fallback tap on mobile WebViews
+                    // where click fires without a preceding pointerup handled by finishPointerDrag.
+                    if (
+                      event.detail === 0 ||
+                      (!dragRef.current.moved &&
+                        performance.now() - lastPointerTapTsRef.current > 350)
+                    ) {
                       animateToIndex(idx, { initialVelocity: 0, commitNav: true });
                     }
                   }}
@@ -1042,6 +1128,7 @@ export function MobileCarouselNav({
                     ref={(el) => {
                       labelRefs.current[idx] = el;
                     }}
+                    dir="auto"
                     className="sk-carousel-label"
                   >
                     {item.shortLabel ?? item.label}

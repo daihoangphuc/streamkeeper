@@ -16,7 +16,7 @@ import { LandingDemoVideo } from "@/components/landing-demo-video";
 import { MobileCurvedSheet } from "@/components/mobile-curved-sheet";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
-import { interpolate, setLang, useLang, useLocaleBundle } from "@/lib/i18n";
+import { interpolate, setLang, useLang, useLocaleBundle, useT } from "@/lib/i18n";
 import { enLanding, LANDING_LOADERS } from "@/lib/i18n/landing/index";
 import { SEO_LOCALE_ENTRIES, getSeoLocaleByLang } from "@/lib/seo-locales";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
@@ -67,6 +67,7 @@ function splitHeroTitle(title: string): { lead: string; accent: string } {
 }
 
 export function LandingPage() {
+  const tr = useT();
   const lang = useLang();
   const seoLocale = getSeoLocaleByLang(lang);
   const copy = useLocaleBundle("landing", LANDING_LOADERS, enLanding);
@@ -158,26 +159,20 @@ export function LandingPage() {
 
             <div className="grid grid-cols-3 gap-3 border-t border-border-subtle pt-5 sm:gap-5">
               <div className="min-w-0">
-                <div
-                  dir="ltr"
-                  className="font-display whitespace-nowrap text-start text-[15px] font-bold tracking-[-0.025em] tabular-nums text-foreground sm:text-2xl"
-                >
-                  1080p60
+                <div className="font-display text-start text-[15px] font-bold tracking-[-0.025em] tabular-nums text-foreground sm:text-2xl">
+                  <bdi dir="ltr">1080p60</bdi>
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">{copy.stat1Desc}</div>
               </div>
               <div className="min-w-0">
-                <div className="font-display whitespace-nowrap text-[15px] font-bold tracking-[-0.025em] text-foreground sm:text-2xl">
+                <div className="font-display text-sm font-bold leading-tight tracking-[-0.025em] text-foreground sm:text-2xl">
                   {copy.stat2Title}
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">{copy.stat2Desc}</div>
               </div>
               <div className="min-w-0">
-                <div
-                  dir="ltr"
-                  className="font-display whitespace-nowrap text-start text-[15px] font-bold tracking-[-0.025em] tabular-nums text-foreground sm:text-2xl"
-                >
-                  24/7
+                <div className="font-display text-start text-[15px] font-bold tracking-[-0.025em] tabular-nums text-foreground sm:text-2xl">
+                  <bdi dir="ltr">24/7</bdi>
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">{copy.stat3Desc}</div>
               </div>
@@ -479,12 +474,12 @@ export function LandingPage() {
 
           {/* Crawlable 11-Language International Directory for Search Engine Discovery */}
           <nav
-            aria-label="Languages"
+            aria-label={tr("shell.langMenu")}
             className="flex flex-wrap items-center gap-x-2.5 gap-y-2 border-t border-border-subtle pt-6 text-xs text-muted-foreground"
           >
             <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
               <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              <span>11 Languages</span>
+              <span>{tr("nav.languagesCount", { n: SEO_LOCALE_ENTRIES.length })}</span>
             </span>
             {SEO_LOCALE_ENTRIES.map((entry) => {
               const active = entry.lang === lang;

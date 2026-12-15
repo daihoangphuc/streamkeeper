@@ -185,7 +185,7 @@ function TargetsPage() {
       : planTier === "pro"
         ? "Pro"
         : planTier === "unlimited"
-          ? "Unlimited"
+          ? tr("plan.unlimited")
           : planExpired
             ? tr("shell.planExpiredShort")
             : isTrial && trialDaysRemaining
@@ -348,7 +348,9 @@ function TargetsPage() {
             </span>
             <span>·</span>
             <span className="tabular-nums">
-              {targets.length} / {isUnlimited ? "∞" : maxTargets}{" "}
+              <bdi dir="ltr">
+                {targets.length} / {isUnlimited ? "∞" : maxTargets}
+              </bdi>{" "}
               {isAdmin ? "targets" : tr("userMenu.channelsUnit")}
             </span>
           </div>
@@ -366,7 +368,7 @@ function TargetsPage() {
                 <span>quality</span>
                 <span>interval</span>
                 <span>last checked</span>
-                <span className="text-right">actions</span>
+                <span className="text-end">actions</span>
               </div>
             ) : (
               <div
@@ -411,7 +413,7 @@ function TargetsPage() {
         !targetsState.error &&
         filtered.length > 0 &&
         (isAdmin || pageCount > 1) ? (
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
               {tr("page.targets.pageLabel")
                 .replace("{from}", String(from + 1))
@@ -430,7 +432,9 @@ function TargetsPage() {
                 {tr("common.previous")}
               </Button>
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                {safePage + 1}/{pageCount}
+                <bdi dir="ltr">
+                  {safePage + 1}/{pageCount}
+                </bdi>
               </span>
               <Button
                 type="button"
@@ -686,7 +690,7 @@ function TargetRowsSkeleton({ isAdmin, gridClass }: { isAdmin: boolean; gridClas
             </>
           ) : null}
           <div className="sk-shimmer h-4 w-20 rounded bg-surface-2" />
-          <div className="sk-shimmer ml-auto h-7 w-16 rounded bg-surface-2" />
+          <div className="sk-shimmer ms-auto h-7 w-16 rounded bg-surface-2" />
         </div>
       ))}
     </div>

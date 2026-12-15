@@ -7,6 +7,7 @@
  */
 export const ADMIN_ONLY_PREFIXES = [
   "/dashboard",
+  "/revenue",
   "/nodes",
   "/proxies",
   "/webhooks",

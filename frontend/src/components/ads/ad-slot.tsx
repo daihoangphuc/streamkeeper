@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 const SAME_ORIGIN_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms";
 const CROSS_ORIGIN_SAFEFRAME_SANDBOX =
   "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms";
+const AD_FRAME_CONNECT_TIMEOUT_MS = 4500;
 
 function useIsCompactViewport(): boolean {
   const [compact, setCompact] = useState<boolean>(() =>
@@ -79,7 +80,7 @@ function SponsorCard({
           rel="noopener noreferrer sponsored"
           className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-3 text-xs font-semibold text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span>{sponsor.cta}</span>
+          <span>{sponsor.cta || tr("ads.sponsorDefaultCta")}</span>
           <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         </a>
       </div>
@@ -134,6 +135,7 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
   const containerRef = useRef<HTMLElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [visible, setVisible] = useState<boolean>(eager);
+  const [readySrc, setReadySrc] = useState<string | null>(null);
   const [blockedSrc, setBlockedSrc] = useState<string | null>(null);
 
   const planSrc = plan.kind === "iframe" ? plan.src : null;
@@ -168,6 +170,16 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
     if (!visible || planProvider !== "adsterra" || !planSrc || typeof window === "undefined") {
       return;
     }
+    let receivedHandshake = false;
+    const timeoutId = window.setTimeout(() => {
+      if (!receivedHandshake) {
+        // SafeFrame failed to connect (e.g. blocked by ad blocker, DNS filter, or X-Frame-Options):
+        // swap cleanly to sponsor/recovery UI instead of exposing a broken white browser error page.
+        setBlockedSrc(planSrc);
+        markAdblockDetected();
+      }
+    }, AD_FRAME_CONNECT_TIMEOUT_MS);
+
     const handleMessage = (event: MessageEvent) => {
       if (
         !isTrustedAdFrameMessage(
@@ -184,15 +196,27 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
       if (!data || typeof data !== "object" || data.type !== "sk-ad-status") {
         return;
       }
-      if (data.status === "blocked") {
+      if (data.status === "frame_ready") {
+        receivedHandshake = true;
+        window.clearTimeout(timeoutId);
+        setReadySrc(planSrc);
+      } else if (data.status === "blocked") {
+        receivedHandshake = true;
+        window.clearTimeout(timeoutId);
         setBlockedSrc(planSrc);
         markAdblockDetected();
       } else if (data.status === "loaded") {
+        receivedHandshake = true;
+        window.clearTimeout(timeoutId);
+        setReadySrc(planSrc);
         setBlockedSrc((prev) => (prev === planSrc ? null : prev));
       }
     };
     window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
+    return () => {
+      window.clearTimeout(timeoutId);
+      window.removeEventListener("message", handleMessage);
+    };
   }, [visible, planProvider, planSrc, adsConfig?.frameOrigin, currentOrigin, useSafeFrameSandbox]);
 
   if (plan.kind === "none") {
@@ -250,6 +274,7 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
   }
 
   const sandboxAttr = useSafeFrameSandbox ? CROSS_ORIGIN_SAFEFRAME_SANDBOX : SAME_ORIGIN_SANDBOX;
+  const isFrameRevealed = plan.provider !== "adsterra" || readySrc === plan.src;
 
   return (
     <aside
@@ -257,7 +282,7 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
       aria-label={tr("ads.sponsoredLabel")}
       style={{ contain: "layout style paint" }}
       className={cn(
-        "flex flex-col items-center justify-center rounded-xl border border-border/80 bg-surface/50 px-3 py-2.5",
+        "flex flex-col items-center justify-center rounded-2xl border border-border-subtle bg-surface/60 px-3 py-2.5",
         className,
       )}
     >
@@ -268,9 +293,19 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
         <span>{tr("ads.keepsServiceFree")}</span>
       </div>
       <div
-        className="flex w-full items-center justify-center overflow-hidden"
+        className="relative flex w-full items-center justify-center overflow-hidden rounded-lg"
         style={{ minHeight: `${plan.height}px` }}
       >
+        {!visible || !isFrameRevealed ? (
+          <div
+            aria-hidden="true"
+            className="sk-shimmer pointer-events-none absolute inset-0 m-auto rounded-lg bg-surface-2/60"
+            style={{
+              width: plan.responsive ? "100%" : `min(100%, ${plan.width}px)`,
+              height: `${plan.height}px`,
+            }}
+          />
+        ) : null}
         {visible ? (
           <iframe
             ref={iframeRef}
@@ -282,23 +317,23 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
             loading={eager ? "eager" : "lazy"}
             referrerPolicy="origin"
             sandbox={sandboxAttr}
-            className="max-w-full border-0 bg-transparent"
+            onError={() => {
+              if (plan.provider === "adsterra") {
+                setBlockedSrc(plan.src);
+                markAdblockDetected();
+              }
+            }}
+            className={cn(
+              "max-w-full border-0 bg-transparent transition-opacity duration-200",
+              isFrameRevealed ? "opacity-100" : "opacity-0",
+            )}
             style={{
               width: plan.responsive ? "100%" : `${plan.width}px`,
               height: `${plan.height}px`,
               colorScheme: theme,
             }}
           />
-        ) : (
-          <div
-            aria-hidden="true"
-            className="rounded-md bg-surface-2/60"
-            style={{
-              width: plan.responsive ? "100%" : `min(100%, ${plan.width}px)`,
-              height: `${plan.height}px`,
-            }}
-          />
-        )}
+        ) : null}
       </div>
     </aside>
   );

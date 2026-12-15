@@ -294,7 +294,9 @@ export function LegalDocumentPage({
                 <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
                   <span className="data-label">{tr("legal.contents")}</span>
                   <span className="font-mono text-[11px] font-semibold tabular-nums text-foreground">
-                    {activeNumber} / {totalNumber}
+                    <bdi dir="ltr">
+                      {activeNumber} / {totalNumber}
+                    </bdi>
                   </span>
                 </div>
 
@@ -515,7 +517,9 @@ export function LegalDocumentPage({
           >
             <List className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
             <span className="shrink-0 rounded-sm bg-primary/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-primary">
-              {activeNumber}/{totalNumber}
+              <bdi dir="ltr">
+                {activeNumber}/{totalNumber}
+              </bdi>
             </span>
             <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
               {activeSection?.shortTitle ?? title}

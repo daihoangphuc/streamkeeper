@@ -73,7 +73,7 @@ interface ProxyPoolResponse {
 }
 
 const PROXY_LIST_GRID =
-  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(0,2.5fr)_90px_130px_100px_110px_100px_68px] md:gap-4";
+  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 xl:grid-cols-[minmax(0,2.5fr)_90px_130px_100px_110px_100px_68px] xl:gap-4";
 
 function maskProxyCredentials(rawUrl: string): { masked: string; hasSecret: boolean } {
   const match = /^([a-z0-9+.-]+:\/\/)([^:@/]+):([^@/]+)@(.+)$/i.exec(rawUrl);
@@ -326,7 +326,7 @@ function ProxiesPage() {
           ) : (
             <div className="sk-fade-in">
               <div
-                className={`${PROXY_LIST_GRID} hidden border-b border-border-subtle bg-surface-2/80 px-4 py-3 data-label md:grid`}
+                className={`${PROXY_LIST_GRID} hidden border-b border-border-subtle bg-surface-2/80 px-4 py-3 data-label xl:grid`}
               >
                 <span>Proxy URL</span>
                 <span>Protocol</span>
@@ -378,15 +378,15 @@ function ProxiesPage() {
                         ) : null}
                       </div>
 
-                      <div className="flex items-center justify-between md:block">
-                        <span className="data-label md:hidden">Protocol</span>
+                      <div className="col-span-2 flex items-center justify-between xl:col-span-1 xl:block">
+                        <span className="data-label xl:hidden">Protocol</span>
                         <span className="font-mono uppercase text-muted-foreground">
                           {p.protocol}
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between md:block">
-                        <span className="data-label md:hidden">Status</span>
+                      <div className="col-span-2 flex items-center justify-between xl:col-span-1 xl:block">
+                        <span className="data-label xl:hidden">Status</span>
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[11px] font-medium ${
                             p.status === "healthy"
@@ -410,8 +410,8 @@ function ProxiesPage() {
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between font-mono tabular-nums md:block">
-                        <span className="data-label md:hidden">Latency</span>
+                      <div className="col-span-2 flex items-center justify-between font-mono tabular-nums xl:col-span-1 xl:block">
+                        <span className="data-label xl:hidden">Latency</span>
                         {p.latency_ms > 0 ? (
                           <span
                             className={
@@ -429,8 +429,8 @@ function ProxiesPage() {
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 md:justify-start">
-                        <span className="data-label md:hidden">Score</span>
+                      <div className="col-span-2 flex items-center justify-between gap-2 xl:col-span-1 xl:justify-start">
+                        <span className="data-label xl:hidden">Score</span>
                         <div className="flex items-center gap-2">
                           <span className="font-semibold tabular-nums text-foreground">
                             {p.reputation_score}
@@ -444,15 +444,15 @@ function ProxiesPage() {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between font-mono tabular-nums text-muted-foreground md:block">
-                        <span className="data-label md:hidden">Pass / Fail</span>
+                      <div className="col-span-2 flex items-center justify-between font-mono tabular-nums text-muted-foreground xl:col-span-1 xl:block">
+                        <span className="data-label xl:hidden">Pass / Fail</span>
                         <span>
                           <span className="font-bold text-success">{p.success_count}</span> /{" "}
                           <span className="font-bold text-destructive">{p.failure_count}</span>
                         </span>
                       </div>
 
-                      <div className="flex justify-end max-md:col-start-2 max-md:row-start-1">
+                      <div className="flex justify-end max-xl:col-start-2 max-xl:row-start-1">
                         <Button
                           type="button"
                           variant="ghost"

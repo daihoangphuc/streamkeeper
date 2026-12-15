@@ -25,7 +25,7 @@ import { stripTrailingSlashes } from "@/lib/api-client";
 import { useLocalAuthCredential } from "@/lib/use-public-auth";
 import { isBffLoggingOut, useBffSelector } from "@/lib/bff-auth";
 import { isRtlLang, useLang, useT } from "@/lib/i18n";
-import { resolveSeoLandingPath } from "@/lib/seo-locales";
+import { getLocalizedLandingPath, resolveSeoLandingPath } from "@/lib/seo-locales";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useCurrentUser } from "@/lib/use-current-user";
 
@@ -48,6 +48,8 @@ const LazyToaster = lazy(() =>
 // Scripts, which only exist in an SSR build).
 function NotFoundComponent() {
   const tr = useT();
+  const lang = useLang();
+  const homePath = getLocalizedLandingPath(lang);
   return (
     <main
       id="main-content"
@@ -66,7 +68,7 @@ function NotFoundComponent() {
           {tr("notFound.description")}
         </p>
         <Button asChild size="lg" className="mt-6">
-          <Link to="/">{tr("notFound.action")}</Link>
+          <Link to={homePath as "/"}>{tr("notFound.action")}</Link>
         </Button>
       </div>
     </main>
@@ -77,6 +79,8 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   console.error(error);
   const router = useRouter();
   const tr = useT();
+  const lang = useLang();
+  const homePath = getLocalizedLandingPath(lang);
 
   return (
     <main
@@ -101,7 +105,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
             {tr("errorBoundary.retry")}
           </Button>
           <Button asChild variant="outline">
-            <Link to="/">{tr("errorBoundary.overview")}</Link>
+            <Link to={homePath as "/"}>{tr("errorBoundary.overview")}</Link>
           </Button>
         </div>
       </div>
@@ -124,7 +128,7 @@ function SidebarSkeletonFallback() {
   return (
     <aside
       aria-hidden="true"
-      className={`hidden h-full shrink-0 border-r border-sidebar-border bg-sidebar lg:flex ${
+      className={`hidden h-full shrink-0 border-e border-sidebar-border bg-sidebar lg:flex ${
         collapsed ? "w-16" : "w-60"
       }`}
     />
@@ -358,10 +362,7 @@ function RootContent() {
             className="relative z-10 flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain focus:outline-none"
           >
             <Suspense fallback={<RoutePageSkeleton />}>
-              <div
-                key={resolvedPathname}
-                className="sk-page-enter mobile-nav-safe-pad flex min-w-0 flex-1 flex-col md:pb-0"
-              >
+              <div key={resolvedPathname} className="sk-page-enter flex min-w-0 flex-1 flex-col">
                 <Outlet />
               </div>
             </Suspense>
@@ -376,7 +377,12 @@ function RootContent() {
       ) : null}
       {toasterReady ? (
         <Suspense fallback={null}>
-          <LazyToaster position={isRtl ? "bottom-left" : "bottom-right"} closeButton richColors />
+          <LazyToaster
+            position={isRtl ? "bottom-left" : "bottom-right"}
+            mobileOffset={{ bottom: "112px" }}
+            closeButton
+            richColors
+          />
         </Suspense>
       ) : null}
     </>

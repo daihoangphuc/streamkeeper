@@ -36,7 +36,14 @@ import {
   handleEdgeBillingWebhook,
   matchBillingWebhookProvider,
 } from "./worker-billing-queue";
-import { type GeoEnv, checkEdgeGeoAccess, signOriginGeoBypassToken } from "./worker-geo";
+import {
+  type GeoEnv,
+  checkEdgeGeoAccess,
+  resolveGeoBypassSecret,
+  signAdFrameBypassToken,
+  signOriginGeoBypassToken,
+  verifyAdFrameBypassToken,
+} from "./worker-geo";
 import {
   type R2AssetsEnv,
   extractCleanMediaKey,
@@ -327,9 +334,24 @@ function resolveOrigin(
 export default {
   async fetch(request: Request, env: WorkerEnv, ctx?: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url);
+    const safeFrameOriginEarly = sanitizePublicOrigin(env.ADS_FRAME_ORIGIN);
+    const isSafeFrameAdFrameRequest =
+      Boolean(safeFrameOriginEarly && url.origin.toLowerCase() === safeFrameOriginEarly) &&
+      url.pathname === "/bff/ad-frame";
+
     const geo = await checkEdgeGeoAccess(request, url, env);
     if (geo.response) {
-      return geo.response;
+      let allowSafeFrameWithToken = false;
+      if (isSafeFrameAdFrameRequest) {
+        const bypassSecret = resolveGeoBypassSecret(env);
+        const gbToken = url.searchParams.get("gb");
+        if (bypassSecret && gbToken) {
+          allowSafeFrameWithToken = await verifyAdFrameBypassToken(bypassSecret, gbToken);
+        }
+      }
+      if (!allowSafeFrameWithToken) {
+        return geo.response;
+      }
     }
 
     const originGeoBypassToken =
@@ -430,12 +452,22 @@ export default {
 
     if (isBffRoute) {
       const resolved = resolveOrigin(env, url);
+      let publicAds = getPublicAdsConfig(env, geo.country);
+      if (publicAds?.frameOrigin && geo.bypassed) {
+        const bypassSecret = resolveGeoBypassSecret(env);
+        if (bypassSecret) {
+          publicAds = {
+            ...publicAds,
+            frameBypassToken: await signAdFrameBypassToken(bypassSecret),
+          };
+        }
+      }
       return handleBffRequest(
         request,
         env,
         resolved.origin ?? null,
         originGeoBypassToken,
-        getPublicAdsConfig(env, geo.country),
+        publicAds,
       );
     }
 

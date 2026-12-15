@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { TrendStat } from "@/components/overview/kpi";
@@ -53,6 +53,17 @@ export function AdRevenueTrend({
   };
 }) {
   const [tooltip, setTooltip] = useState<TooltipState>(null);
+
+  useEffect(() => {
+    if (!tooltip) return;
+    const dismiss = () => setTooltip(null);
+    window.addEventListener("scroll", dismiss, { passive: true, capture: true });
+    window.addEventListener("resize", dismiss, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [tooltip]);
 
   const { days, maxRevenue, totalImpressions, points, linePath } = useMemo(() => {
     const days = rawDays.map((d) => ({ ...d, ...fmtShortDate(d.date) }));
@@ -172,6 +183,13 @@ export function AdRevenueTrend({
                     onMouseEnter={(e) => openTooltip(e.currentTarget, day)}
                     onFocus={(e) => openTooltip(e.currentTarget, day)}
                     onBlur={() => setTooltip(null)}
+                    onClick={(e) => {
+                      if (active) {
+                        setTooltip(null);
+                      } else {
+                        openTooltip(e.currentTarget, day);
+                      }
+                    }}
                     className="group relative flex h-full min-w-0 flex-1 items-end rounded-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   >
                     <span
@@ -191,8 +209,24 @@ export function AdRevenueTrend({
           <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-muted-foreground">
             {days.map((day, idx) => {
               const show = idx === 0 || idx === days.length - 1 || idx % labelStep === 0;
+              const hideOnNarrowMobile =
+                show &&
+                days.length > 7 &&
+                days.length <= 14 &&
+                idx !== 0 &&
+                idx !== days.length - 1 &&
+                idx % 2 === 1;
               return (
-                <span key={day.date} className={show ? "truncate" : "hidden"}>
+                <span
+                  key={day.date}
+                  className={
+                    show
+                      ? hideOnNarrowMobile
+                        ? "hidden truncate sm:inline"
+                        : "truncate"
+                      : "hidden"
+                  }
+                >
                   {day.short}
                 </span>
               );

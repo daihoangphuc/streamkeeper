@@ -117,7 +117,7 @@ export function RecordingsToolbar({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 sm:contents">
+      <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 sm:contents">
         <div>
           <label htmlFor="rec-filter-from" className="mb-1 block data-label">
             {tr("recordings.fromDate")}
@@ -128,7 +128,7 @@ export function RecordingsToolbar({
             value={from}
             max={to || undefined}
             onChange={(e) => onFromChange(e.target.value)}
-            className="bg-input-bg font-mono"
+            className="bg-input-bg px-2.5 font-mono sm:px-3.5"
           />
         </div>
 
@@ -142,7 +142,7 @@ export function RecordingsToolbar({
             value={to}
             min={from || undefined}
             onChange={(e) => onToChange(e.target.value)}
-            className="bg-input-bg font-mono"
+            className="bg-input-bg px-2.5 font-mono sm:px-3.5"
           />
         </div>
       </div>

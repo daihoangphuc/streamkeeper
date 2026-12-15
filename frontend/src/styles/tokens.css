@@ -41,7 +41,7 @@
 
   --text-primary: #02070a;
   --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-muted: #526074;
 
   /* Dual-role coral accent:
      - --accent-primary (#C2411D, 4.81:1 on #F4F7FC / 5.16:1 on #FFFFFF) for readable inline text & links
@@ -103,7 +103,7 @@
   --muted-foreground: #475569;
   --accent: #e5edf9;
   --accent-foreground: #02070a;
-  --destructive: #dc2626;
+  --destructive: #b91c1c;
   --destructive-foreground: #ffffff;
 
   --border: rgba(9, 49, 141, 0.11);
@@ -136,7 +136,7 @@
   --signal-foreground: #ffffff;
   --success: #047857;
   --success-foreground: #ffffff;
-  --warn: #b45309;
+  --warn: #92400e;
   --warn-foreground: #ffffff;
 
   /* Charts (Coral primary, Royal Cobalt / Blue secondary, Emerald positive) */
@@ -221,7 +221,7 @@
 
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --text-muted: #8b9cb5;
 
   --accent-primary: #fc734d;
   --accent-primary-display: #fc734d;
@@ -278,7 +278,7 @@
   --muted-foreground: #94a3b8;
   --accent: rgba(148, 163, 184, 0.1);
   --accent-foreground: #f8fafc;
-  --destructive: #ef4444;
+  --destructive: #dc2626;
   --destructive-foreground: #ffffff;
 
   --border: rgba(148, 163, 184, 0.13);

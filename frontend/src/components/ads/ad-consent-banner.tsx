@@ -54,7 +54,7 @@ export function AdConsentBanner({ hidden = false }: { hidden?: boolean }) {
             >
               {tr("nav.privacyPolicy")}
             </Link>
-            .
+            {tr("common.sentenceEnd")}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">

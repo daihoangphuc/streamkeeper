@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { getTurnstileLang, useT, type Lang } from "@/lib/i18n";
+import { themeStore } from "@/lib/theme";
 
 type TurnstileRenderOptions = {
   sitekey: string;
@@ -78,6 +79,11 @@ export function TurnstileWidget({
   onToken: (token: string | null) => void;
 }) {
   const tr = useT();
+  const theme = useSyncExternalStore(
+    themeStore.subscribe,
+    themeStore.getSnapshot,
+    themeStore.getServerSnapshot,
+  );
   const turnstileLang = getTurnstileLang(lang);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
@@ -91,11 +97,10 @@ export function TurnstileWidget({
     let cancelled = false;
     void loadTurnstileApi().then((api) => {
       if (cancelled || !api || !containerRef.current) return;
-      const isDark = document.documentElement.classList.contains("dark");
       try {
         widgetIdRef.current = api.render(containerRef.current, {
           sitekey: siteKey,
-          theme: isDark ? "dark" : "light",
+          theme,
           language: turnstileLang,
           callback: (token: string) => onTokenRef.current(token),
           "expired-callback": () => onTokenRef.current(null),
@@ -118,7 +123,7 @@ export function TurnstileWidget({
         widgetIdRef.current = null;
       }
     };
-  }, [turnstileLang, siteKey]);
+  }, [turnstileLang, siteKey, theme]);
 
   useEffect(() => {
     if (resetNonce === 0) return;
@@ -138,7 +143,7 @@ export function TurnstileWidget({
       ref={containerRef}
       role="group"
       aria-label={tr("page.login.turnstileAria")}
-      className="flex min-h-[65px] items-center justify-center"
+      className="flex min-h-[65px] items-center justify-center overflow-x-auto"
     />
   );
 }

@@ -16,7 +16,8 @@ import {
 } from "lucide-react";
 import { purgeGlobalQueryCache } from "@/lib/query-client";
 import { Button } from "@/components/ui/button";
-import { useT } from "@/lib/i18n";
+import { type I18nKey, useLang, useT } from "@/lib/i18n";
+import { getLocalizedLandingPath } from "@/lib/seo-locales";
 import { setApiKeyCredential } from "@/lib/auth-token";
 import { logoutBff, markBffLoggingOut, useBffSession } from "@/lib/bff-auth";
 import { usePwaInstall } from "@/lib/pwa-install";
@@ -36,11 +37,11 @@ const LazyFreeRenewalDialog = lazy(() =>
   import("@/components/free-renewal-dialog").then((m) => ({ default: m.FreeRenewalDialog })),
 );
 
-function formatMenuPlan(tier: string): string {
+function formatMenuPlan(tier: string, tr: (key: I18nKey) => string): string {
   if (tier === "studio") return "Studio";
   if (tier === "pro") return "Pro";
-  if (tier === "unlimited") return "Unlimited";
-  return "Free";
+  if (tier === "unlimited") return tr("plan.unlimited");
+  return tr("plan.free");
 }
 
 function useLogoutAction() {
@@ -154,6 +155,8 @@ function AccountAvatar({
 /** Avatar + dropdown menu hiển thị thông tin tài khoản, gói hiện tại và nút đăng xuất ở góc phải header. */
 export function UserAccountMenu({ className }: { className?: string }) {
   const tr = useT();
+  const lang = useLang();
+  const homePath = getLocalizedLandingPath(lang);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const {
     email,
@@ -235,7 +238,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
 
   const displayName = name || (email ? email.split("@")[0] : tr("userMenu.account"));
   const planLabel = isAdmin
-    ? "Admin · Unlimited"
+    ? `Admin · ${tr("plan.unlimited")}`
     : isPlanExpired || planTier === "expired"
       ? tr("userMenu.planExpired")
       : isTrial
@@ -246,7 +249,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
           : freeCheckinEnabled
             ? tr("checkin.planBadgeFree")
             : tr("shell.planTrial7d")
-        : tr("shell.planLabel", { plan: formatMenuPlan(planTier) });
+        : tr("shell.planLabel", { plan: formatMenuPlan(planTier, tr) });
   const menuItems = isAdmin
     ? [
         {
@@ -267,7 +270,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
           label: tr("userMenu.systemSettings"),
           badge: null,
         },
-        { to: "/", icon: Home, label: tr("nav.home"), badge: null },
+        { to: homePath, icon: Home, label: tr("nav.home"), badge: null },
       ]
     : [
         {
@@ -370,11 +373,10 @@ export function UserAccountMenu({ className }: { className?: string }) {
                 <div className="truncate text-sm font-semibold text-foreground">{displayName}</div>
                 {email ? (
                   <div
-                    dir="ltr"
                     className="truncate text-start font-mono text-[11px] text-muted-foreground"
                     title={email}
                   >
-                    {email}
+                    <bdi dir="ltr">{email}</bdi>
                   </div>
                 ) : null}
               </div>
@@ -383,7 +385,10 @@ export function UserAccountMenu({ className }: { className?: string }) {
             <div className="mt-2.5 flex items-center justify-between gap-2 rounded-md border border-border/70 bg-surface-2/60 px-2.5 py-1.5 text-xs">
               <span className="font-medium text-foreground">{planLabel}</span>
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                {targetsUsed} / {isUnlimited ? "∞" : maxTargets} {tr("userMenu.channelsUnit")}
+                <bdi dir="ltr">
+                  {targetsUsed} / {isUnlimited ? "∞" : maxTargets}
+                </bdi>{" "}
+                {tr("userMenu.channelsUnit")}
               </span>
             </div>
           </div>
@@ -437,7 +442,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
               </span>
               {canRenewFree || isPlanExpired ? (
                 <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                  +{freeCheckinDays}d
+                  {tr("checkin.plusDaysShort", { days: freeCheckinDays })}
                 </span>
               ) : null}
             </button>

@@ -251,7 +251,7 @@ function MobileNavTrigger() {
       size="icon"
       aria-label={tr("shell.openNav")}
       onClick={() => setMobileNavOpen(true)}
-      className="touch-44 h-9 w-9 shrink-0 text-muted-foreground lg:hidden"
+      className="touch-44 hidden h-9 w-9 shrink-0 text-muted-foreground md:inline-flex lg:hidden"
     >
       <Menu className="h-4 w-4" aria-hidden="true" />
     </Button>

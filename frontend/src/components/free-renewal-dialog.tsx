@@ -59,15 +59,15 @@ export function FreeRenewalDialog({ open, onOpenChange, onRenewed }: FreeRenewal
   const gateSeconds = hasGateAd && adsConfig ? adsConfig.renewGateSeconds : 0;
 
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
-  const [errorMsg, setErrorMsg] = useState<string>("");
+  const [errorObj, setErrorObj] = useState<unknown>(null);
 
   useEffect(() => {
     if (!open) {
       setSecondsLeft(0);
-      setErrorMsg("");
+      setErrorObj(null);
       return;
     }
-    setErrorMsg("");
+    setErrorObj(null);
     if (!canRenewFree || gateSeconds <= 0) {
       setSecondsLeft(0);
       return;
@@ -84,7 +84,7 @@ export function FreeRenewalDialog({ open, onOpenChange, onRenewed }: FreeRenewal
     onSuccess: (res) => {
       queryClient.setQueryData(qk.currentUser(), res.profile);
       void queryClient.invalidateQueries({ queryKey: qk.targets() });
-      setErrorMsg("");
+      setErrorObj(null);
       onOpenChange(false);
       onRenewed?.();
       toast.success(
@@ -97,7 +97,7 @@ export function FreeRenewalDialog({ open, onOpenChange, onRenewed }: FreeRenewal
       );
     },
     onError: (err) => {
-      setErrorMsg(describeApiError(err).message);
+      setErrorObj(err);
     },
   });
 
@@ -145,9 +145,9 @@ export function FreeRenewalDialog({ open, onOpenChange, onRenewed }: FreeRenewal
           <AdSlot placement="action_gate" eager hidden={isAdmin} />
         ) : null}
 
-        {errorMsg ? (
+        {errorObj ? (
           <p role="alert" className="text-xs text-destructive">
-            {errorMsg}
+            {describeApiError(errorObj).message}
           </p>
         ) : null}
 

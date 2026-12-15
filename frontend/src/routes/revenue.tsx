@@ -16,7 +16,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { AdminGuard } from "@/components/admin-guard";
 import { Topbar } from "@/components/app-shell";
@@ -148,14 +148,14 @@ function AdRevenuePage() {
             <div
               role="group"
               aria-label="Date range"
-              className="inline-flex rounded-xl border border-border-subtle bg-surface-2/75 p-0.5"
+              className="inline-flex h-8 items-center rounded-xl border border-border-subtle bg-surface-2/75 p-0.5"
             >
               {DAY_OPTIONS.map((d) => (
                 <button
                   key={d}
                   type="button"
                   onClick={() => setDays(d)}
-                  className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                  className={`h-full rounded-lg px-2.5 font-mono text-[11px] font-semibold transition-colors ${
                     days === d
                       ? "bg-primary-fill text-primary-fill-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -209,7 +209,7 @@ function AdRevenuePage() {
         }
       />
 
-      <div className="page-container space-y-6">
+      <div className="page-container">
         {query.error ? (
           <div className="panel">
             <LoadError error={query.error} onRetry={() => void query.refetch()} />
@@ -367,7 +367,7 @@ function AdRevenuePage() {
               title="Monetization Stack"
               action={
                 stack ? (
-                  <Badge variant={stack.adsEnabled ? "default" : "secondary"}>
+                  <Badge variant={stack.adsEnabled ? "success" : "secondary"}>
                     {stack.adsEnabled ? "Active" : "Paused"}
                   </Badge>
                 ) : null

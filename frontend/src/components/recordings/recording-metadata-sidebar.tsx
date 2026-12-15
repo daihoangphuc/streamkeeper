@@ -3,6 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { StatusPill } from "@/components/badges";
 import type { RecordingOut, SessionOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
+import { useLang } from "@/lib/i18n";
 
 function CompactField({ label, value }: { label: string; value: string }) {
   return (
@@ -24,6 +25,7 @@ export function RecordingMetadataSidebar({
   displayDurationSeconds: number | null | undefined;
   session: SessionOut | null;
 }) {
+  useLang();
   const codecSummary = [recording.video_codec, recording.audio_codec].filter(Boolean).join("/");
   const summaryChips = [
     fmtDuration(displayDurationSeconds),

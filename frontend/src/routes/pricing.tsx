@@ -22,8 +22,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError, describeApiError } from "@/lib/api-error";
 import { fmtDate } from "@/lib/format";
-import { interpolate, useLocaleBundle } from "@/lib/i18n";
+import {
+  getIntlLocale,
+  getLang,
+  interpolate,
+  translate,
+  useLang,
+  useLocaleBundle,
+} from "@/lib/i18n";
 import { enPricing, PRICING_LOADERS, type PricingCopy } from "@/lib/i18n/pricing/index";
+import { getLocalizedLandingPath } from "@/lib/seo-locales";
 import { qk } from "@/lib/queries";
 import {
   cancelBillingOrder,
@@ -75,7 +83,7 @@ function formatPlanName(tier: string, copy: PricingCopy): string {
   const norm = tier.toLowerCase();
   if (norm === "studio") return copy.tiers.studio.name;
   if (norm === "pro") return copy.tiers.pro.name;
-  if (norm === "unlimited") return "Unlimited";
+  if (norm === "unlimited") return translate("plan.unlimited");
   if (norm === "expired") return copy.expiredBadge;
   return copy.tiers.free.name;
 }
@@ -143,15 +151,16 @@ const FALLBACK_PRICES_USD_CENTS: Record<BillingPlanId, Record<BillingCycle, numb
 function formatUsdCents(cents: number): string {
   if (cents <= 0) return "$0";
   const dollars = cents / 100;
+  const locale = getIntlLocale(getLang());
   return Number.isInteger(dollars)
-    ? `$${dollars.toLocaleString("en-US")}`
-    : `$${dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    ? `$${dollars.toLocaleString(locale)}`
+    : `$${dollars.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function formatOrderAmount(order: PaymentOrderDto): string {
   const currency = (order.currency || "USD").toUpperCase();
   if (currency !== "USD") {
-    return `${new Intl.NumberFormat("en-US").format(order.amount_vnd)} ${currency}`;
+    return `${new Intl.NumberFormat(getIntlLocale(getLang())).format(order.amount_vnd)} ${currency}`;
   }
   return formatUsdCents(order.amount_cents || order.amount_vnd);
 }
@@ -164,6 +173,7 @@ function getMonthlyEquivalentCents(cents: number, cycle: BillingCycle): number {
 }
 
 function PricingPage() {
+  const lang = useLang();
   const copy = useLocaleBundle("pricing", PRICING_LOADERS, enPricing);
   const navigate = useNavigate();
   const routeNavigate = Route.useNavigate();
@@ -180,8 +190,9 @@ function PricingPage() {
 
   useEffect(() => {
     if (!visibilityResolved || canAccessPricingPage) return;
-    void navigate({ to: isAuthenticated ? "/targets" : "/", replace: true });
-  }, [visibilityResolved, canAccessPricingPage, isAuthenticated, navigate]);
+    const homePath = getLocalizedLandingPath(lang);
+    void navigate({ to: (isAuthenticated ? "/targets" : homePath) as "/", replace: true });
+  }, [visibilityResolved, canAccessPricingPage, isAuthenticated, lang, navigate]);
 
   const returningOrderCode =
     routeSearch.checkout === "success" && routeSearch.order ? routeSearch.order : null;
@@ -574,8 +585,10 @@ function PricingPage() {
                 <div>
                   <div className="text-[11px] text-muted-foreground">{copy.channelQuotaLabel}</div>
                   <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
-                    {currentUser.targetsUsed} /{" "}
-                    {currentUser.isUnlimited ? "∞" : currentUser.maxTargets}
+                    <bdi dir="ltr">
+                      {currentUser.targetsUsed} /{" "}
+                      {currentUser.isUnlimited ? "∞" : currentUser.maxTargets}
+                    </bdi>
                   </div>
                 </div>
                 <div>
@@ -892,21 +905,17 @@ function PricingPage() {
                       {myOrdersQuery.data.slice(0, 8).map((order) => (
                         <tr key={order.id} className="hover:bg-muted/30">
                           <td
-                            dir="ltr"
                             translate="no"
                             className="px-5 py-3 text-start font-mono text-xs font-semibold text-foreground"
                           >
-                            {order.order_code}
+                            <bdi dir="ltr">{order.order_code}</bdi>
                           </td>
                           <td className="px-4 py-3 text-xs text-muted-foreground">
                             {formatPlanName(order.plan_tier, copy)} (
                             {interpolate(copy.daysUnit, { days: order.duration_days })})
                           </td>
-                          <td
-                            dir="ltr"
-                            className="px-4 py-3 text-start font-mono text-xs font-semibold tabular-nums text-foreground"
-                          >
-                            {formatOrderAmount(order)}
+                          <td className="px-4 py-3 text-start font-mono text-xs font-semibold tabular-nums text-foreground">
+                            <bdi dir="ltr">{formatOrderAmount(order)}</bdi>
                           </td>
                           <td className="px-4 py-3">
                             <span
@@ -1006,13 +1015,13 @@ function PricingPage() {
                         scope="col"
                         className="px-4 py-3.5 text-center font-semibold text-primary"
                       >
-                        Pro
+                        {copy.tiers.pro.name}
                       </th>
                       <th
                         scope="col"
                         className="px-4 py-3.5 text-center font-semibold text-foreground"
                       >
-                        Studio
+                        {copy.tiers.studio.name}
                       </th>
                     </tr>
                   </thead>

@@ -3365,6 +3365,90 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(submittedPayload?.key, INDEXNOW_KEY);
         assert.equal(submittedPayload?.urlList?.length, 13);
         assert.equal(seoMod.listPublicSeoUrls("https://streamkeeper.dpdns.org").length, 13);
+
+        // (f) Cross-origin SafeFrame geo-bypass token: allows geo-bypassed VN operator sessions
+        //     to render ads.streamkeeper.dpdns.org/bff/ad-frame without HTTP 451 / X-Frame-Options: DENY,
+        //     while keeping unauthenticated VN direct hits and non-ad-frame paths strictly blocked.
+        const geoAdsEnv = {
+          ...seoEnv,
+          GEO_BYPASS_SECRET: "operator-geo-unlock-secret-at-least-24chars",
+          ADS_ENABLED: "true",
+          ADS_ADSTERRA_NATIVE_URL:
+            "https://pl999999.effectivegatecpm.com/abcdef1234567890/invoke.js",
+        };
+        const unlockRes = await w.default.fetch(
+          new Request(
+            `https://streamkeeper.dpdns.org/bff/geo-unlock?key=${geoAdsEnv.GEO_BYPASS_SECRET}`,
+            { headers: { "CF-IPCountry": "VN" } },
+          ),
+          geoAdsEnv,
+        );
+        assert.equal(unlockRes.status, 302);
+        const geoCookie = (unlockRes.headers.get("set-cookie") || "").split(";")[0];
+        assert.match(geoCookie, /^__Host-sk_geo_bypass=/);
+
+        // Direct VN request to SafeFrame WITHOUT token -> still 451 + X-Frame-Options: DENY
+        const blockedAdFrame = await w.default.fetch(
+          new Request(
+            "https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=native&theme=dark",
+            { headers: { "CF-IPCountry": "VN" } },
+          ),
+          geoAdsEnv,
+        );
+        assert.equal(blockedAdFrame.status, 451);
+
+        // Geo-bypassed /bff/session receives a signed short-lived frameBypassToken
+        const vnSessionRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/bff/session", {
+            headers: { "CF-IPCountry": "VN", Cookie: geoCookie },
+          }),
+          geoAdsEnv,
+        );
+        assert.equal(vnSessionRes.status, 200);
+        const vnSession = await vnSessionRes.json();
+        const gbToken = vnSession?.ads?.frameBypassToken;
+        assert.match(String(gbToken || ""), /^\d{9,12}\.[a-f0-9]{64}$/);
+
+        // Client resolveAdRenderPlan appends &gb=<token> to SafeFrame src
+        const adsClientForGeo = await import(pathToFileURL(adsClientProbeFile).href);
+        const parsedVnAds = adsClientForGeo.parsePublicAdsConfig(vnSession.ads);
+        const vnPlan = adsClientForGeo.resolveAdRenderPlan(
+          "home_mid",
+          parsedVnAds,
+          "all",
+          false,
+          "dark",
+        );
+        assert.equal(vnPlan.kind, "iframe");
+        assert.ok(vnPlan.src.includes(`&gb=${gbToken}`));
+
+        // SafeFrame request with valid ?gb= from VN -> 200, NO X-Frame-Options: DENY, emits frame_ready
+        const allowedAdFrame = await w.default.fetch(
+          new Request(vnPlan.src, { headers: { "CF-IPCountry": "VN" } }),
+          geoAdsEnv,
+        );
+        assert.equal(allowedAdFrame.status, 200);
+        assert.equal(allowedAdFrame.headers.get("x-frame-options"), null);
+        const allowedAdHtml = await allowedAdFrame.text();
+        assert.ok(allowedAdHtml.includes('window.__skAdNotify("frame_ready")'));
+
+        // Tampered token -> 451; valid token on non-ad-frame path -> still 451
+        const tamperedRes = await w.default.fetch(
+          new Request(
+            `https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=native&theme=dark&gb=${gbToken}0`,
+            { headers: { "CF-IPCountry": "VN" } },
+          ),
+          geoAdsEnv,
+        );
+        assert.equal(tamperedRes.status, 451);
+
+        const nonAdPathRes = await w.default.fetch(
+          new Request(`https://streamkeeper.dpdns.org/bff/session?gb=${gbToken}`, {
+            headers: { "CF-IPCountry": "VN" },
+          }),
+          geoAdsEnv,
+        );
+        assert.equal(nonAdPathRes.status, 451);
       } finally {
         fs.rmSync(seoMainFile, { force: true });
       }

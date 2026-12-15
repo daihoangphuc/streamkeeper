@@ -31,7 +31,7 @@ export function PrivacyConsentGate() {
 
   const checkboxId = useId();
   const [checked, setChecked] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [errorObj, setErrorObj] = useState<unknown>(null);
   const [autoSubmitting, setAutoSubmitting] = useState<boolean>(() => hasPendingPrivacyConsent());
   const autoSubmittedRef = useRef(false);
 
@@ -45,7 +45,7 @@ export function PrivacyConsentGate() {
     onSuccess: (updatedProfile, vars) => {
       clearPendingPrivacyConsent();
       queryClient.setQueryData(qk.currentUser(), updatedProfile);
-      setErrorMsg("");
+      setErrorObj(null);
       if (!vars.silent) {
         void import("sonner").then(({ toast }) => {
           toast.success(tr("privacy.gateRecordedToast"));
@@ -55,7 +55,7 @@ export function PrivacyConsentGate() {
     onError: (err) => {
       clearPendingPrivacyConsent();
       setAutoSubmitting(false);
-      setErrorMsg(describeApiError(err).message);
+      setErrorObj(err);
     },
   });
 
@@ -115,7 +115,7 @@ export function PrivacyConsentGate() {
             checked={checked}
             onCheckedChange={(next) => {
               setChecked(next === true);
-              if (errorMsg) setErrorMsg("");
+              if (errorObj) setErrorObj(null);
             }}
             aria-required="true"
             className="mt-0.5"
@@ -142,13 +142,13 @@ export function PrivacyConsentGate() {
             >
               {tr("nav.termsOfService")}
             </a>
-            .
+            {tr("common.sentenceEnd")}
           </label>
         </div>
 
-        {errorMsg ? (
+        {errorObj ? (
           <p role="alert" className="text-xs text-destructive">
-            {errorMsg}
+            {describeApiError(errorObj).message}
           </p>
         ) : null}
 

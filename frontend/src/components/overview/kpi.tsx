@@ -13,7 +13,7 @@ const ACCENT_CHIP = {
 
 /* Subtle channel-strip top accent edge. */
 const ACCENT_EDGE = {
-  live: "border-t-live",
+  live: "border-t-status-live",
   record: "border-t-primary-fill",
   signal: "border-t-chart-2",
   success: "border-t-success",
@@ -90,7 +90,7 @@ export function PanelHeader({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 items-center justify-between gap-3 border-b border-border-subtle px-4 py-3.5 sm:px-5">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-3.5 sm:gap-3 sm:px-5">
       <div className="min-w-0">
         <div className="section-eyebrow truncate">{eyebrow}</div>
         <h2 className="section-heading truncate">{title}</h2>

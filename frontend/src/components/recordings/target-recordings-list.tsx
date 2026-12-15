@@ -163,7 +163,7 @@ export function TargetRecordingsList({
                   {watchedPct > 0 ? (
                     <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-white/20">
                       <span
-                        className="block h-full origin-left bg-primary-fill"
+                        className="block h-full origin-left rtl:origin-right bg-primary-fill"
                         style={{
                           transform: `scaleX(${Math.min(1, Math.max(0, watchedPct / 100))})`,
                         }}

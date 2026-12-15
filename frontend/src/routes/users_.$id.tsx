@@ -247,6 +247,8 @@ function UserWorkspacePage() {
               size="sm"
               variant={userPreviewMode ? "default" : "outline"}
               onClick={() => setUserPreviewMode((prev) => !prev)}
+              aria-label={userPreviewMode ? "Switch to Admin view" : "Preview User UI"}
+              title={userPreviewMode ? "Switch to Admin view" : "Preview User UI"}
               className="touch-44"
             >
               {userPreviewMode ? (
@@ -481,11 +483,11 @@ function UserWorkspacePage() {
                   onChange={(e) => setTargetQuery(e.target.value)}
                   placeholder="Filter by username or name…"
                   aria-label="Filter monitored channels"
-                  className="bg-surface pl-9 font-mono"
+                  className="bg-input-bg pl-9 font-mono"
                 />
               </div>
               <Select value={targetStatus} onValueChange={setTargetStatus}>
-                <SelectTrigger className="h-9 w-full bg-surface sm:w-[160px]">
+                <SelectTrigger className="h-9 w-full bg-input-bg sm:w-[160px]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -597,22 +599,24 @@ function UserWorkspacePage() {
           /* TAB 2: RECORDINGS */
           <div className="space-y-4">
             <section className="panel grid grid-cols-1 gap-3 p-4 sm:flex sm:flex-wrap sm:items-end">
-              <div className="relative w-full sm:min-w-[200px] sm:flex-1">
+              <div className="w-full sm:min-w-[200px] sm:flex-1">
                 <label htmlFor="inspect-rec-q" className="mb-1 block data-label">
                   search
                 </label>
-                <Search
-                  className="pointer-events-none absolute left-3 top-[30px] h-4 w-4 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <Input
-                  id="inspect-rec-q"
-                  type="search"
-                  value={recQuery}
-                  onChange={(e) => setRecQuery(e.target.value)}
-                  placeholder="Search by channel or title…"
-                  className="bg-surface pl-9 font-mono"
-                />
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    id="inspect-rec-q"
+                    type="search"
+                    value={recQuery}
+                    onChange={(e) => setRecQuery(e.target.value)}
+                    placeholder="Search by channel or title…"
+                    className="bg-input-bg pl-9 font-mono"
+                  />
+                </div>
               </div>
 
               <div className="w-full sm:w-auto sm:min-w-[180px]">
@@ -626,7 +630,7 @@ function UserWorkspacePage() {
                     setRecOffset(0);
                   }}
                 >
-                  <SelectTrigger id="inspect-rec-target" className="bg-surface">
+                  <SelectTrigger id="inspect-rec-target" className="bg-input-bg">
                     <SelectValue placeholder="All channels" />
                   </SelectTrigger>
                   <SelectContent>
@@ -640,7 +644,7 @@ function UserWorkspacePage() {
                 </Select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:contents">
+              <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 sm:contents">
                 <div>
                   <label htmlFor="inspect-rec-from" className="mb-1 block data-label">
                     from
@@ -654,7 +658,7 @@ function UserWorkspacePage() {
                       setRecFrom(e.target.value);
                       setRecOffset(0);
                     }}
-                    className="bg-surface font-mono"
+                    className="bg-input-bg font-mono"
                   />
                 </div>
                 <div>
@@ -670,7 +674,7 @@ function UserWorkspacePage() {
                       setRecTo(e.target.value);
                       setRecOffset(0);
                     }}
-                    className="bg-surface font-mono"
+                    className="bg-input-bg font-mono"
                   />
                 </div>
               </div>

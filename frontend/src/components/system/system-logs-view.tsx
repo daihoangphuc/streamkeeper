@@ -122,7 +122,7 @@ export function SystemLogsView({
             className="h-10 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9"
           >
             {levels.map((l) => (
-              <option key={l} value={l} className="bg-popover text-popover-foreground">
+              <option key={l} value={l} className="bg-surface-2 text-foreground">
                 {l}+
               </option>
             ))}
@@ -136,7 +136,7 @@ export function SystemLogsView({
             onChange={(e) => onQueryInputChange(e.target.value)}
             placeholder="Search logs…"
             aria-label="Search logs"
-            className="h-10 min-w-0 flex-1 text-xs sm:h-9 sm:w-44 sm:flex-none"
+            className="h-10 min-w-[140px] flex-1 text-xs sm:h-9 sm:w-44 sm:flex-none"
           />
           <Button type="button" variant="outline" size="sm" onClick={onTogglePaused}>
             {paused ? (

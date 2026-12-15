@@ -335,7 +335,11 @@ await test("design system, a11y and modularity regressions", async () => {
 
   const pricingRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/pricing.tsx"), "utf8");
   assert.match(pricingRouteSrc, /Polar/, "routes/pricing.tsx must use Polar.sh checkout");
-  assert.match(pricingRouteSrc, /Studio/, "routes/pricing.tsx must offer capped Studio tier");
+  assert.match(
+    pricingRouteSrc,
+    /copy\.tiers\.studio\.name/,
+    "routes/pricing.tsx must offer localized capped Studio tier",
+  );
   assert.match(
     pricingRouteSrc,
     /createBillingPortalSession[\s\S]*cancelBillingOrder[\s\S]*hasActivePolarSubscription/,
@@ -873,6 +877,49 @@ await test("design system, a11y and modularity regressions", async () => {
     rootSrc,
     /readyToRenderWorkspace\s*\?\s*currentUser\.isAdmin\s*\?\s*"admin"\s*:\s*"user"/,
     "routes/__root.tsx must assign mobileNavRole='admin' for logged-in admins across all routes including Home",
+  );
+  assert.match(
+    mobileNavSrc,
+    /<nav[\s\S]*?dir="ltr"[\s\S]*?sk-carousel-shell/,
+    "MobileCarouselNav must pin dir='ltr' on outer nav shell so Arabic RTL never mirrors wheel geometry",
+  );
+  for (const key of ["nav.features", "nav.demo", "nav.faq"]) {
+    assert.ok(
+      mobileNavSrc.includes(`tr("${key}")`),
+      `MobileCarouselNav must localize ${key} via i18n`,
+    );
+  }
+  const pointerDownMatch = mobileNavSrc.match(
+    /const handlePointerDown\s*=\s*\([^)]*\)\s*=>\s*\{([\s\S]*?)\r?\n\s*\};/,
+  );
+  assert.ok(pointerDownMatch, "MobileCarouselNav must define handlePointerDown");
+  assert.doesNotMatch(
+    pointerDownMatch[1],
+    /setPointerCapture/,
+    "MobileCarouselNav must defer setPointerCapture until drag threshold so mobile taps on outer items like Channels fire reliably",
+  );
+  assert.match(
+    mobileNavSrc,
+    /onClick=\{\(event\)\s*=>\s*\{[\s\S]*?animateToIndex\(idx,\s*\{\s*initialVelocity:\s*0,\s*commitNav:\s*true\s*\}\)/,
+    "MobileCarouselNav buttons must keep a native onClick fallback calling animateToIndex with commitNav: true",
+  );
+
+  assert.match(
+    adSlotSrc,
+    /AD_FRAME_CONNECT_TIMEOUT_MS/,
+    "AdSlot must guard cross-origin SafeFrame iframes with a connect timeout watchdog",
+  );
+  assert.match(
+    adSlotSrc,
+    /frame_ready/,
+    "AdSlot must listen for SafeFrame frame_ready handshake before revealing the iframe",
+  );
+
+  const i18nSrc = fs.readFileSync(path.resolve(srcDir, "lib/i18n.ts"), "utf8");
+  assert.match(
+    i18nSrc,
+    /normalizeStoredLang\(e\.newValue\)/,
+    "i18n.ts cross-tab storage listener must apply normalizeStoredLang(e.newValue)",
   );
 
   console.log("design system, a11y & modularity regressions: OK");
