@@ -127,6 +127,8 @@ export type ApiRequestOptions = {
   skipAuth?: boolean;
   /** Do not clear the key / redirect on 401 (used by the connection tester). */
   suppressUnauthorizedRedirect?: boolean;
+  /** Internal guard: prevents infinite retry loops after forced BFF session refresh. */
+  _retriedAfterAuthRefresh?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
 };
@@ -314,6 +316,19 @@ export async function apiRequest<T = unknown>(
 
     if (response.status === 401) {
       const forceClearSession = response.headers.get("x-sk-clear-session") === "1";
+      if (
+        !forceClearSession &&
+        !options.skipAuth &&
+        !options._retriedAfterAuthRefresh &&
+        isBffEnabled()
+      ) {
+        // One silent BFF session refresh + retry absorbs transient token-expiry
+        // races (e.g. concurrent Refresh clicks right at Google's 1h id_token edge).
+        const refreshed = await initBffSession(true);
+        if (refreshed.enabled && refreshed.authenticated) {
+          return apiRequest<T>(path, { ...options, _retriedAfterAuthRefresh: true });
+        }
+      }
       // Do NOT wipe the persisted key on a single 401: a transient race during
       // a hard refresh would log the operator out. defaultUnauthorizedHandler
       // clears only the in-memory token and sends /login?reason=unauthorized,

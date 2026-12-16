@@ -280,8 +280,9 @@ async def verify_google_id_token(token: str) -> dict[str, Any]:
         decode_kwargs["audience"] = expected_client_id
 
     try:
-        payload = jwt.decode(token, public_key, **decode_kwargs)
+        payload = jwt.decode(token, public_key, leeway=30, **decode_kwargs)
     except jwt.ExpiredSignatureError:
+        log.warning("google_oidc.token_expired")
         raise HTTPException(status_code=401, detail="Google token has expired")
     except jwt.InvalidAudienceError:
         raise HTTPException(status_code=401, detail="Invalid Google token audience")

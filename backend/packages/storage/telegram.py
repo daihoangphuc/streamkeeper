@@ -511,76 +511,108 @@ class TelegramStorage(SignedUrlMixin):
         if not msg_groups:
             return
 
-        # Group unique remote messages by (chat_id, bot_id) so each bucket uses the
-        # exact owning bot and distinct (chat, bot) pairs run concurrently.
+        # Group unique remote messages by (chat_id, bot_id), then interleave 100-ID
+        # chunks round-robin across buckets and execute chunks concurrently up to
+        # `delete_telegram_concurrency`. This maximizes throughput both across
+        # multi-bot/multi-chat pools AND within a single large recording / legacy chat.
         buckets: dict[tuple[str, str | None], dict[int, list[_PendingDelete]]] = {}
         for (chat_id_str, msg_id), items in msg_groups.items():
             bot_id = msg_bot_id.get((chat_id_str, msg_id))
             buckets.setdefault((chat_id_str, bot_id), {})[msg_id] = items
 
+        per_bucket_chunks: list[
+            list[tuple[str, str | None, list[int], dict[int, list[_PendingDelete]]]]
+        ] = []
+        for (chat_id_str, bot_id), msg_to_items in buckets.items():
+            bot_token = self.client.token_for_bot_id(bot_id) if bot_id else None
+            unique_msg_ids = list(msg_to_items.keys())
+            bucket_work = [
+                (chat_id_str, bot_token, unique_msg_ids[i : i + 100], msg_to_items)
+                for i in range(0, len(unique_msg_ids), 100)
+            ]
+            if bucket_work:
+                per_bucket_chunks.append(bucket_work)
+
+        # Round-robin interleave so different (chat_id, bot_id) buckets share the
+        # concurrency pool evenly instead of hammering one chat sequentially.
+        work_items: list[tuple[str, str | None, list[int], dict[int, list[_PendingDelete]]]] = []
+        max_rounds = max((len(b) for b in per_bucket_chunks), default=0)
+        for round_idx in range(max_rounds):
+            for bucket_work in per_bucket_chunks:
+                if round_idx < len(bucket_work):
+                    work_items.append(bucket_work[round_idx])
+
         concurrency = max(1, int(getattr(self.settings, "delete_telegram_concurrency", 4) or 4))
         sem = asyncio.Semaphore(concurrency)
+        flush_lock = asyncio.Lock()
+        pending_ok: list[uuid.UUID] = []
+        pending_err: dict[str, list[uuid.UUID]] = {}
 
-        async def _process_bucket(
+        async def _process_chunk(
             chat_id_str: str,
-            bot_id: str | None,
+            bot_token: str | None,
+            chunk: list[int],
             msg_to_items: dict[int, list[_PendingDelete]],
         ) -> None:
             async with sem:
-                bot_token = self.client.token_for_bot_id(bot_id) if bot_id else None
-                unique_msg_ids = list(msg_to_items.keys())
-                chunks = [unique_msg_ids[i:i + 100] for i in range(0, len(unique_msg_ids), 100)]
+                if bot_token:
+                    delete_results = await self.client.delete_messages(
+                        chat_id_str, chunk, bot_token=bot_token
+                    )
+                else:
+                    delete_results = await self.client.delete_messages(chat_id_str, chunk)
 
-                pending_ok: list[uuid.UUID] = []
-                pending_err: dict[str, list[uuid.UUID]] = {}
+            chunk_ok: list[uuid.UUID] = []
+            chunk_err: dict[str, list[uuid.UUID]] = {}
+            for msg_id in chunk:
+                res = delete_results.get(msg_id, (False, "delete_messages failed"))
+                if isinstance(res, tuple):
+                    is_deleted, err_desc = res
+                else:
+                    is_deleted = bool(res)
+                    err_desc = "delete_messages returned False" if not is_deleted else None
 
-                for chunk in chunks:
-                    if bot_token:
-                        delete_results = await self.client.delete_messages(
-                            chat_id_str, chunk, bot_token=bot_token
+                associated_items = msg_to_items.get(msg_id, [])
+                if is_deleted:
+                    for item in associated_items:
+                        chunk_ok.append(item.row_id)
+                else:
+                    err_msg = (err_desc or "delete_messages returned False")[:300]
+                    err_bucket = chunk_err.setdefault(err_msg, [])
+                    for item in associated_items:
+                        err_bucket.append(item.row_id)
+                        log.warning(
+                            "telegram.delete_failed",
+                            storage_key=item.storage_key,
+                            message_id=item.message_id,
+                            error=err_msg,
                         )
-                    else:
-                        delete_results = await self.client.delete_messages(chat_id_str, chunk)
 
-                    for msg_id in chunk:
-                        res = delete_results.get(msg_id, (False, "delete_messages failed"))
-                        if isinstance(res, tuple):
-                            is_deleted, err_desc = res
-                        else:
-                            is_deleted = bool(res)
-                            err_desc = "delete_messages returned False" if not is_deleted else None
+            to_flush_ok: list[uuid.UUID] = []
+            to_flush_err: dict[str, list[uuid.UUID]] = {}
+            async with flush_lock:
+                pending_ok.extend(chunk_ok)
+                for err_msg, rids in chunk_err.items():
+                    pending_err.setdefault(err_msg, []).extend(rids)
+                if (
+                    len(pending_ok) >= _SQLITE_BIND_CHUNK
+                    or sum(len(v) for v in pending_err.values()) >= _SQLITE_BIND_CHUNK
+                ):
+                    to_flush_ok = list(pending_ok)
+                    to_flush_err = {k: list(v) for k, v in pending_err.items()}
+                    pending_ok.clear()
+                    pending_err.clear()
 
-                        associated_items = msg_to_items.get(msg_id, [])
-                        if is_deleted:
-                            for item in associated_items:
-                                pending_ok.append(item.row_id)
-                        else:
-                            err_msg = (err_desc or "delete_messages returned False")[:300]
-                            err_bucket = pending_err.setdefault(err_msg, [])
-                            for item in associated_items:
-                                err_bucket.append(item.row_id)
-                                log.warning(
-                                    "telegram.delete_failed",
-                                    storage_key=item.storage_key,
-                                    message_id=item.message_id,
-                                    error=err_msg,
-                                )
+            if to_flush_ok or to_flush_err:
+                await self._flush_object_delete_results(to_flush_ok, to_flush_err)
 
-                    if len(pending_ok) >= _SQLITE_BIND_CHUNK or sum(len(v) for v in pending_err.values()) >= _SQLITE_BIND_CHUNK:
-                        await self._flush_object_delete_results(pending_ok, pending_err)
-                        pending_ok.clear()
-                        pending_err.clear()
-
-                if pending_ok or pending_err:
-                    await self._flush_object_delete_results(pending_ok, pending_err)
-
-        if len(buckets) == 1:
-            (c_id, b_id), m_map = next(iter(buckets.items()))
-            await _process_bucket(c_id, b_id, m_map)
+        if len(work_items) == 1:
+            await _process_chunk(*work_items[0])
         else:
-            await asyncio.gather(
-                *(_process_bucket(c_id, b_id, m_map) for (c_id, b_id), m_map in buckets.items())
-            )
+            await asyncio.gather(*(_process_chunk(*item) for item in work_items))
+
+        if pending_ok or pending_err:
+            await self._flush_object_delete_results(pending_ok, pending_err)
 
     async def delete_object_rows_by_ids(self, object_ids: list[uuid.UUID]) -> None:
         """Delete multiple TelegramObject rows (across one or many recordings) in one coalesced pass."""

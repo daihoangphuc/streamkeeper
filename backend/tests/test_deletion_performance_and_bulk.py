@@ -524,3 +524,116 @@ async def test_bulk_delete_recordings_targets_and_user_delete_cleanup(monkeypatc
         assert (await session.get(RecordingFile, ids["r_uo"])).state == "deleting"
         assert (await session.get(RecordingFile, ids["r_us_personal"])).state == "deleting"
         assert (await session.get(RecordingFile, ids["r_us_u2"])).state == "active"
+
+
+@pytest.mark.asyncio
+async def test_telegram_storage_runs_single_chat_chunks_in_parallel() -> None:
+    import asyncio
+
+    await _ensure_tables()
+    settings = Settings(
+        telegram_bot_token="111:TOK1",
+        telegram_chat_id="6756065693",
+        telegram_api_base="https://api.telegram.org",
+        delete_telegram_concurrency=4,
+    )
+    storage = TelegramStorage(settings)
+    prefix = f"single_chat_par_{uuid4().hex[:8]}"
+
+    async with session_scope() as session:
+        objs = [
+            TelegramObject(
+                storage_key=f"{prefix}/seg_{i:04d}.ts",
+                file_id=f"sc_fid_{prefix}_{i}",
+                chat_id="6756065693",
+                message_id=50000 + i,
+                bot_id=None,
+                size_bytes=10,
+                sha256=f"sc_sha_{i}",
+                content_type="video/mp2t",
+                state="uploaded",
+            )
+            for i in range(400)
+        ]
+        session.add_all(objs)
+        await session.flush()
+        obj_ids = [o.id for o in objs]
+        await session.commit()
+
+    in_flight = 0
+    max_in_flight = 0
+
+    async def _slow_delete_messages(chat_id, msg_ids):
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        await asyncio.sleep(0.03)
+        in_flight -= 1
+        return {m: (True, None) for m in msg_ids}
+
+    storage.client.delete_messages = AsyncMock(side_effect=_slow_delete_messages)
+    await storage.delete_object_rows_by_ids(obj_ids)
+    await storage.client.close()
+
+    assert max_in_flight >= 2
+
+
+@pytest.mark.asyncio
+async def test_google_oidc_verify_honors_30s_clock_skew_leeway(monkeypatch) -> None:
+    import json
+    import time
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from fastapi import HTTPException
+
+    import apps.api.oidc as oidc_mod
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk_dict = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key()))
+    jwk_dict["kid"] = "test-leeway-kid"
+
+    monkeypatch.setattr(oidc_mod, "_TEST_JWKS_OVERRIDE", {"keys": [jwk_dict]})
+    monkeypatch.setattr(
+        oidc_mod,
+        "get_settings",
+        lambda: Settings(google_client_id="client-leeway.apps.googleusercontent.com"),
+    )
+
+    now = int(time.time())
+    # Expired by 10s -> accepted within 30s clock-skew leeway.
+    slightly_expired = jwt.encode(
+        {
+            "iss": "https://accounts.google.com",
+            "aud": "client-leeway.apps.googleusercontent.com",
+            "sub": "1234567890",
+            "email": "leeway@example.com",
+            "email_verified": True,
+            "iat": now - 3610,
+            "exp": now - 10,
+        },
+        private_key,
+        algorithm="RS256",
+        headers={"kid": "test-leeway-kid"},
+    )
+    payload = await oidc_mod.verify_google_id_token(slightly_expired)
+    assert payload["sub"] == "google|1234567890"
+
+    # Expired by 120s -> strictly rejected with 401.
+    truly_expired = jwt.encode(
+        {
+            "iss": "https://accounts.google.com",
+            "aud": "client-leeway.apps.googleusercontent.com",
+            "sub": "1234567890",
+            "email": "leeway@example.com",
+            "email_verified": True,
+            "iat": now - 3720,
+            "exp": now - 120,
+        },
+        private_key,
+        algorithm="RS256",
+        headers={"kid": "test-leeway-kid"},
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await oidc_mod.verify_google_id_token(truly_expired)
+    assert exc_info.value.status_code == 401

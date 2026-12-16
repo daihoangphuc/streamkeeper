@@ -569,7 +569,10 @@ type JwtClaims = {
   aud?: string | string[];
   nonce?: string;
   iat?: number;
+  exp?: number;
 };
+
+const PROACTIVE_GOOGLE_REFRESH_WINDOW_SEC = 300;
 
 function decodeJwtClaims(jwt?: string): JwtClaims | null {
   if (!jwt) return null;
@@ -591,10 +594,20 @@ function decodeJwtClaims(jwt?: string): JwtClaims | null {
           : undefined,
       nonce: typeof parsed.nonce === "string" ? parsed.nonce : undefined,
       iat: typeof parsed.iat === "number" && Number.isFinite(parsed.iat) ? parsed.iat : undefined,
+      exp: typeof parsed.exp === "number" && Number.isFinite(parsed.exp) ? parsed.exp : undefined,
     };
   } catch {
     return null;
   }
+}
+
+function resolveGoogleSessionExp(now: number, expiresIn: number, idToken?: string): number {
+  const fallbackExp = now + expiresIn;
+  const jwtExp = decodeJwtClaims(idToken)?.exp;
+  if (typeof jwtExp === "number" && Number.isFinite(jwtExp) && jwtExp > now) {
+    return Math.min(fallbackExp, Math.floor(jwtExp));
+  }
+  return fallbackExp;
 }
 
 function resolveSessionCreatedAt(session: BffSessionPayload): number {
@@ -657,6 +670,7 @@ type ReadSessionResult = {
   session: BffSessionPayload | null;
   setCookies: string[];
   blockedReason?: "revoked" | "banned";
+  transientRefreshError?: boolean;
   rawCookie?: string;
 };
 
@@ -664,6 +678,7 @@ async function readAndRefreshSession(
   request: Request,
   url: URL,
   env: BffEnv,
+  opts?: { forceRefresh?: boolean },
 ): Promise<ReadSessionResult> {
   if (!isBffConfigured(env)) {
     return { session: null, setCookies: [] };
@@ -717,11 +732,19 @@ async function readAndRefreshSession(
     return { session: parsed, setCookies: [], rawCookie };
   }
 
-  // Google OAuth session: attempt silent refresh when expiring within 120s.
-  if (parsed.exp > now + 120) {
+  // Respect the true `exp` claim embedded in the Google ID token (if earlier than
+  // our stored wall-clock expiry) and refresh proactively 5 minutes before expiry.
+  const embeddedJwtExp = decodeJwtClaims(parsed.idToken ?? parsed.token)?.exp;
+  const effectiveExp =
+    typeof embeddedJwtExp === "number" && Number.isFinite(embeddedJwtExp)
+      ? Math.min(parsed.exp, Math.floor(embeddedJwtExp))
+      : parsed.exp;
+
+  if (!opts?.forceRefresh && effectiveExp > now + PROACTIVE_GOOGLE_REFRESH_WINDOW_SEC) {
     return { session: parsed, setCookies: [], rawCookie };
   }
 
+  let refreshOutcome: "none" | "definitive_reject" | "transient_error" = "none";
   if (parsed.mode === "google" && parsed.refreshToken && isGoogleBffConfigured(env)) {
     try {
       const form = new URLSearchParams({
@@ -757,7 +780,7 @@ async function readAndRefreshSession(
             idToken: tokenData.id_token,
             refreshToken: tokenData.refresh_token || parsed.refreshToken,
             email: decodeJwtEmail(tokenData.id_token) ?? parsed.email,
-            exp: now + expiresIn,
+            exp: resolveGoogleSessionExp(now, expiresIn, tokenData.id_token),
             createdAt: resolveSessionCreatedAt(parsed),
           };
           const sealed = await sealJson(nextSession, secret);
@@ -768,13 +791,29 @@ async function readAndRefreshSession(
           });
           return { session: nextSession, setCookies, rawCookie };
         }
+        refreshOutcome = "transient_error";
+      } else if (tokenRes.status === 400 || tokenRes.status === 401) {
+        // Definitive OAuth rejection (e.g. invalid_grant / revoked refresh token).
+        refreshOutcome = "definitive_reject";
+      } else {
+        refreshOutcome = "transient_error";
       }
     } catch {
-      /* transient refresh error falls through to expiry check */
+      refreshOutcome = "transient_error";
     }
   }
 
-  if (parsed.exp <= now) {
+  if (effectiveExp <= now || opts?.forceRefresh) {
+    if (refreshOutcome === "transient_error") {
+      // Preserve the encrypted refresh_token cookie on transient Google 5xx/timeouts
+      // so a momentary hiccup never permanently logs the user out.
+      return {
+        session: null,
+        setCookies: [],
+        transientRefreshError: true,
+        rawCookie,
+      };
+    }
     return {
       session: null,
       setCookies: buildChunkedSetCookies(baseName, "", {
@@ -801,6 +840,7 @@ export async function prepareBffApiProxy(
   request: Request,
   url: URL,
   env: BffEnv,
+  opts?: { forceRefresh?: boolean },
 ): Promise<BffProxyAuthResult> {
   const headers = new Headers(request.headers);
   // Strip internal relay and session-meta headers so external clients can never spoof trusted Edge auth.
@@ -825,11 +865,8 @@ export async function prepareBffApiProxy(
     return { headers, setCookies: [] };
   }
 
-  const { session, setCookies, blockedReason, rawCookie } = await readAndRefreshSession(
-    request,
-    url,
-    env,
-  );
+  const { session, setCookies, blockedReason, transientRefreshError, rawCookie } =
+    await readAndRefreshSession(request, url, env, opts);
   if (blockedReason === "banned") {
     return {
       errorResponse: jsonResponse(403, { detail: "Account suspended" }, undefined, setCookies),
@@ -847,6 +884,17 @@ export async function prepareBffApiProxy(
       ),
       headers,
       setCookies,
+    };
+  }
+  if (transientRefreshError) {
+    return {
+      errorResponse: jsonResponse(
+        503,
+        { detail: "Session refresh temporarily unavailable. Please retry." },
+        { "Retry-After": "2" },
+      ),
+      headers,
+      setCookies: [],
     };
   }
   if (session) {
@@ -982,7 +1030,18 @@ async function handleGetSession(
   }
 
   const turnstileSiteKey = getTurnstileSiteKey(env);
-  const { session, setCookies } = await readAndRefreshSession(request, url, env);
+  const { session, setCookies, transientRefreshError } = await readAndRefreshSession(
+    request,
+    url,
+    env,
+  );
+  if (transientRefreshError) {
+    return jsonResponse(
+      503,
+      { detail: "Session refresh temporarily unavailable. Please retry." },
+      { "Retry-After": "2" },
+    );
+  }
   return jsonResponse(
     200,
     {
@@ -1274,7 +1333,7 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
     idToken: tokenData.id_token,
     refreshToken: tokenData.refresh_token,
     email: claims.email,
-    exp: issuedAt + expiresIn,
+    exp: resolveGoogleSessionExp(issuedAt, expiresIn, tokenData.id_token),
     createdAt: issuedAt,
   };
   const sealedSession = await sealJson(session, env.BFF_COOKIE_SECRET!.trim());

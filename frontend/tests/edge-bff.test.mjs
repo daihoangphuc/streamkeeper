@@ -3449,6 +3449,143 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           geoAdsEnv,
         );
         assert.equal(nonAdPathRes.status, 451);
+
+        // (g) Google OAuth silent refresh hardening:
+        //     - Uses embedded JWT `exp` claim & refreshes proactively within 300s
+        //     - Transient 5xx from Google token endpoint returns 503 & preserves refresh_token cookie
+        //     - Definitive 400 invalid_grant clears the cookie (max-age=0)
+        //     - Upstream 401 (without X-SK-Clear-Session: 1) triggers 1 transparent forced refresh + GET retry
+        const authTestEnv = {
+          ...seoEnv,
+          GOOGLE_CLIENT_ID: "test-google-client.apps.googleusercontent.com",
+          GOOGLE_CLIENT_SECRET: "test-google-secret",
+        };
+        const nowUnix = Math.floor(Date.now() / 1000);
+        const staleJwt = makeFakeJwt({
+          iss: "https://accounts.google.com",
+          sub: "u-refresh-test",
+          email: "user@example.com",
+          exp: nowUnix - 10,
+        });
+        const freshJwt = makeFakeJwt({
+          iss: "https://accounts.google.com",
+          sub: "u-refresh-test",
+          email: "user@example.com",
+          exp: nowUnix + 3600,
+        });
+        const expiredCookieVal = await bff.sealJson(
+          {
+            mode: "google",
+            token: staleJwt,
+            idToken: staleJwt,
+            refreshToken: "1//valid_rt_keep",
+            email: "user@example.com",
+            exp: nowUnix + 600, // Wall-clock higher, but JWT exp is already past!
+          },
+          SECRET,
+        );
+
+        // 1) Transient Google 503 MUST NOT clear the user's cookie
+        globalThis.fetch = async (url) => {
+          if (String(url) === "https://oauth2.googleapis.com/token") {
+            return new Response("upstream down", { status: 503 });
+          }
+          throw new Error(`Unexpected fetch: ${url}`);
+        };
+        const transientRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/api/v1/recordings", {
+            headers: { "CF-IPCountry": "US", Cookie: `__Host-sk_session=${expiredCookieVal}` },
+          }),
+          authTestEnv,
+        );
+        assert.equal(transientRes.status, 503);
+        assert.equal(getSetCookies(transientRes).length, 0);
+
+        // 2) Definitive 400 invalid_grant clears the cookie cleanly
+        globalThis.fetch = async (url) => {
+          if (String(url) === "https://oauth2.googleapis.com/token") {
+            return new Response(JSON.stringify({ error: "invalid_grant" }), {
+              status: 400,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          if (String(url).includes("/api/v1/recordings")) {
+            return new Response(JSON.stringify({ detail: "Unauthorized" }), {
+              status: 401,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          throw new Error(`Unexpected fetch: ${url}`);
+        };
+        const revokedRtRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/api/v1/recordings", {
+            headers: { "CF-IPCountry": "US", Cookie: `__Host-sk_session=${expiredCookieVal}` },
+          }),
+          authTestEnv,
+        );
+        assert.equal(revokedRtRes.status, 401);
+        assert.ok(getSetCookies(revokedRtRes).some((c) => /max-age=0/i.test(c)));
+
+        // 3) Upstream 401 (clock skew / rejected token) on a "fresh" cookie triggers ONE forced
+        //    Google refresh + transparent GET retry -> 200 OK with updated Set-Cookie!
+        const seeminglyFreshJwt = makeFakeJwt({
+          iss: "https://accounts.google.com",
+          sub: "u-refresh-test",
+          email: "user@example.com",
+          exp: nowUnix + 1800,
+        });
+        const seeminglyFreshCookie = await bff.sealJson(
+          {
+            mode: "google",
+            token: seeminglyFreshJwt,
+            idToken: seeminglyFreshJwt,
+            refreshToken: "1//valid_rt_retry",
+            email: "user@example.com",
+            exp: nowUnix + 1800,
+          },
+          SECRET,
+        );
+        let upstreamAttempts = 0;
+        let googleForcedRefreshes = 0;
+        globalThis.fetch = async (url, init) => {
+          const targetStr = String(url);
+          if (targetStr === "https://oauth2.googleapis.com/token") {
+            googleForcedRefreshes += 1;
+            return new Response(JSON.stringify({ id_token: freshJwt, expires_in: 3600 }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          if (targetStr.includes("/api/v1/recordings")) {
+            upstreamAttempts += 1;
+            const auth = new Headers(init?.headers).get("authorization");
+            if (upstreamAttempts === 1) {
+              assert.equal(auth, `Bearer ${seeminglyFreshJwt}`);
+              return new Response(JSON.stringify({ detail: "Google token has expired" }), {
+                status: 401,
+                headers: { "Content-Type": "application/json" },
+              });
+            }
+            assert.equal(auth, `Bearer ${freshJwt}`);
+            return new Response(JSON.stringify([{ id: "rec-ok" }]), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          throw new Error(`Unexpected fetch: ${targetStr}`);
+        };
+        const healedRes = await w.default.fetch(
+          new Request("https://streamkeeper.dpdns.org/api/v1/recordings?q=huong_linh97", {
+            headers: { "CF-IPCountry": "US", Cookie: `__Host-sk_session=${seeminglyFreshCookie}` },
+          }),
+          authTestEnv,
+        );
+        assert.equal(healedRes.status, 200);
+        assert.equal(upstreamAttempts, 2);
+        assert.equal(googleForcedRefreshes, 1);
+        assert.ok(getSetCookies(healedRes).some((c) => c.startsWith("__Host-sk_session=")));
+        const healedJson = await healedRes.json();
+        assert.equal(healedJson[0]?.id, "rec-ok");
       } finally {
         fs.rmSync(seoMainFile, { force: true });
       }

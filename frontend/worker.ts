@@ -658,7 +658,38 @@ export default {
     try {
       // Tra thang upstream Response (zero-copy streaming cho SSE va HLS Range 206,
       // giu nguyen status/headers va toi uu CPU time 10ms cua goi Free).
-      const upstream = await fetch(target, init);
+      let upstream = await fetch(target, init);
+      const effectiveSetCookies = [...proxyAuth.setCookies];
+      if (
+        upstream.status === 401 &&
+        upstream.headers.get("x-sk-clear-session") !== "1" &&
+        proxyAuth.hadBffSession &&
+        proxyAuth.googleRefreshToken
+      ) {
+        // Upstream rejected a Google ID token (e.g. slight clock drift or expired
+        // token that missed proactive refresh). Force ONE silent refresh so the
+        // user is never kicked to /login while their refresh_token is still valid.
+        const refreshedAuth = await prepareBffApiProxy(request, url, env, {
+          forceRefresh: true,
+        });
+        if (refreshedAuth.errorResponse) {
+          return refreshedAuth.errorResponse;
+        }
+        if (refreshedAuth.setCookies.length > 0) {
+          effectiveSetCookies.push(...refreshedAuth.setCookies);
+        }
+        const refreshedBearer = refreshedAuth.headers.get("authorization");
+        if (refreshedBearer && (request.method === "GET" || request.method === "HEAD")) {
+          const retryHeaders = new Headers(headers);
+          retryHeaders.set("Authorization", refreshedBearer);
+          const refreshedMeta = refreshedAuth.headers.get("x-sk-session-meta");
+          if (refreshedMeta) {
+            retryHeaders.set("X-SK-Session-Meta", refreshedMeta);
+          }
+          upstream = await fetch(target, { ...init, headers: retryHeaders });
+        }
+      }
+
       if (
         upstream.status === 401 &&
         upstream.headers.get("x-sk-clear-session") === "1" &&
@@ -702,13 +733,13 @@ export default {
         );
       }
 
-      if (proxyAuth.setCookies.length > 0 || !upstream.headers.has("x-content-type-options")) {
+      if (effectiveSetCookies.length > 0 || !upstream.headers.has("x-content-type-options")) {
         const res = new Response(upstream.body, upstream);
         if (!res.headers.has("x-content-type-options")) {
           res.headers.set("X-Content-Type-Options", "nosniff");
         }
-        if (proxyAuth.setCookies.length > 0) {
-          for (const cookie of proxyAuth.setCookies) {
+        if (effectiveSetCookies.length > 0) {
+          for (const cookie of effectiveSetCookies) {
             res.headers.append("Set-Cookie", cookie);
           }
           res.headers.set("Cache-Control", "private, no-store");

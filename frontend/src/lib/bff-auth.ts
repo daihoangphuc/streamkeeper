@@ -165,6 +165,11 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         window.location.reload();
         return state;
       }
+      if (res.status >= 500 && state.checked && state.enabled && state.authenticated) {
+        // Transient upstream/Google refresh outage: preserve current authenticated
+        // client state instead of forcing a false logout while the cookie is still valid.
+        return state;
+      }
       const billingMode = parseBillingMode(data?.billingMode);
       const webAnalyticsToken =
         typeof data?.webAnalyticsToken === "string" && data.webAnalyticsToken.trim()
