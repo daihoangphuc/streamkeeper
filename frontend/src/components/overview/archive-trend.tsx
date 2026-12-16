@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import { CHART_CLASSES } from "@/lib/chart-theme";
@@ -57,7 +57,7 @@ type TooltipState = {
   y: number;
 } | null;
 
-export function ArchiveTrend({
+export const ArchiveTrend = memo(function ArchiveTrend({
   days: rawDays,
   onSelectRange,
 }: {
@@ -343,4 +343,4 @@ export function ArchiveTrend({
         )}
     </div>
   );
-}
+});

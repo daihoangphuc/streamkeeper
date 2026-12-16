@@ -36,7 +36,18 @@ import { describeApiError, stripTrailingSlashes } from "@/lib/api-client";
 import type { TargetOut } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { qk, usePlatforms, useTargets } from "@/lib/queries";
+import {
+  patchTargetInCache,
+  prependTargetInCache,
+  removeTargetsFromCache,
+} from "@/lib/live-cache-patch";
+import {
+  invalidateLiveQueries,
+  qk,
+  scheduleCalmReconcile,
+  usePlatforms,
+  useTargets,
+} from "@/lib/queries";
 import { targetsRepository } from "@/lib/repositories/targets";
 import { useCurrentUser } from "@/lib/use-current-user";
 
@@ -115,6 +126,7 @@ function TargetsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const targetsState = useTargets();
   const platformsState = usePlatforms();
   const refetchTargets = targetsState.refetch;
@@ -123,6 +135,48 @@ function TargetsPage() {
     refetchTargets();
     void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
   }, [queryClient, refetchTargets]);
+
+  const handleManualRefresh = useCallback(() => {
+    setManualRefreshing(true);
+    void Promise.all([
+      queryClient.refetchQueries({ queryKey: qk.targets(), type: "active" }),
+      queryClient.invalidateQueries({ queryKey: qk.currentUser() }),
+    ]).finally(() => setManualRefreshing(false));
+  }, [queryClient]);
+
+  const handleTargetCreated = useCallback(
+    (created?: TargetOut) => {
+      if (created) {
+        prependTargetInCache(queryClient, created);
+        invalidateLiveQueries(["overview-live"]);
+        return;
+      }
+      refreshTargetsAndQuota();
+    },
+    [queryClient, refreshTargetsAndQuota],
+  );
+
+  const handleTargetUpdated = useCallback(
+    (updated: TargetOut) => {
+      patchTargetInCache(queryClient, updated.id, updated);
+    },
+    [queryClient],
+  );
+
+  const handleTargetDeleted = useCallback(
+    (id: string) => {
+      setSelected((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      removeTargetsFromCache(queryClient, [id]);
+      invalidateLiveQueries(["overview-live", "overview-storage", "overview-recordings"]);
+      scheduleCalmReconcile(["recordings-list"]);
+    },
+    [queryClient],
+  );
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -198,7 +252,9 @@ function TargetsPage() {
       }
       setBulkConfirmOpen(false);
       setSelected(new Set());
-      refreshTargetsAndQuota();
+      removeTargetsFromCache(queryClient, ids);
+      invalidateLiveQueries(["overview-live", "overview-storage", "overview-recordings"]);
+      scheduleCalmReconcile(["recordings-list"]);
     } catch (err) {
       const info = describeApiError(err);
       toast.error(info.title, { description: info.message });
@@ -220,7 +276,7 @@ function TargetsPage() {
     ) {
       return;
     }
-    void navigate({ search: nextSearch, replace: true });
+    void navigate({ search: nextSearch, replace: true, resetScroll: false });
   }, [
     navigate,
     router,
@@ -293,11 +349,11 @@ function TargetsPage() {
               type="button"
               size="sm"
               variant="outline"
-              onClick={refreshTargetsAndQuota}
-              disabled={targetsState.loading}
+              onClick={handleManualRefresh}
+              disabled={manualRefreshing}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${targetsState.loading ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 ${manualRefreshing ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />{" "}
               {tr("common.refresh")}
@@ -313,7 +369,7 @@ function TargetsPage() {
             ) : null}
             <AddTargetDialog
               platforms={platformsState.data ?? []}
-              onCreated={refreshTargetsAndQuota}
+              onCreated={handleTargetCreated}
               planTier={planTier}
               maxTargets={maxTargets}
               targetsCount={targets.length}
@@ -504,7 +560,7 @@ function TargetsPage() {
                   : tr("page.targets.emptyFiltered").replace("{q}", query)}
               </div>
             ) : (
-              <div className="sk-fade-in divide-y divide-border-subtle">
+              <div className="divide-y divide-border-subtle">
                 {paged.map((t, idx) => (
                   <TargetRow
                     key={t.id}
@@ -514,15 +570,8 @@ function TargetsPage() {
                     selected={selected.has(t.id)}
                     onToggleSelect={toggleSelect}
                     deferRender={idx >= 8}
-                    onChanged={() => {
-                      setSelected((prev) => {
-                        if (!prev.has(t.id)) return prev;
-                        const next = new Set(prev);
-                        next.delete(t.id);
-                        return next;
-                      });
-                      refreshTargetsAndQuota();
-                    }}
+                    onUpdated={handleTargetUpdated}
+                    onDeleted={handleTargetDeleted}
                   />
                 ))}
               </div>
@@ -586,7 +635,8 @@ const TargetRow = memo(function TargetRow({
   selected,
   onToggleSelect,
   deferRender = false,
-  onChanged,
+  onUpdated,
+  onDeleted,
 }: {
   target: TargetOut;
   isAdmin: boolean;
@@ -594,9 +644,11 @@ const TargetRow = memo(function TargetRow({
   selected: boolean;
   onToggleSelect: (id: string) => void;
   deferRender?: boolean;
-  onChanged: () => void;
+  onUpdated: (updated: TargetOut) => void;
+  onDeleted: (id: string) => void;
 }) {
   const tr = useT();
+  const queryClient = useQueryClient();
   const live = useIsLive(target);
   const upload = useUploadProgress(target.id);
   const [busy, setBusy] = useState<"toggle" | "delete" | null>(null);
@@ -606,12 +658,18 @@ const TargetRow = memo(function TargetRow({
   const isError = target.status === "error";
 
   async function toggleEnabled() {
+    const nextEnabled = paused || isError;
+    const prevStatus = target.status;
     setBusy("toggle");
     setError(null);
+    patchTargetInCache(queryClient, target.id, {
+      status: nextEnabled ? "active" : "paused",
+    });
     try {
-      await targetsRepository.update(target.id, { enabled: paused || isError });
-      onChanged();
+      const updated = await targetsRepository.update(target.id, { enabled: nextEnabled });
+      onUpdated(updated);
     } catch (err) {
+      patchTargetInCache(queryClient, target.id, { status: prevStatus });
       setError(err);
     } finally {
       setBusy(null);
@@ -633,7 +691,7 @@ const TargetRow = memo(function TargetRow({
         toast.success(tr("targets.removedChannelToast", { username: target.username }));
       }
       setConfirmOpen(false);
-      onChanged();
+      onDeleted(target.id);
     } catch (err) {
       setError(err);
       const info = describeApiError(err);

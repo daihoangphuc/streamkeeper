@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { AlertTriangle, GitMerge, RefreshCw, Search, UserPlus } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { AdminGuard } from "@/components/admin-guard";
@@ -29,7 +29,8 @@ import {
 import { UsersList } from "@/components/users/users-list";
 import { describeApiError, stripTrailingSlashes } from "@/lib/api-client";
 import { useLang } from "@/lib/i18n";
-import { qk } from "@/lib/queries";
+import { patchUserInCache, removeUserFromCache } from "@/lib/live-cache-patch";
+import { invalidateLiveQueries, qk } from "@/lib/queries";
 import { revokeUserSubscription, type AdminRefundPayload } from "@/lib/repositories/billing";
 import {
   usersRepository,
@@ -96,6 +97,7 @@ function UsersPage() {
   const [revokingUser, setRevokingUser] = useState<UserAdminItem | null>(null);
   const [mergingUser, setMergingUser] = useState<UserAdminItem | null>(null);
   const [deletingUser, setDeletingUser] = useState<UserAdminItem | null>(null);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -123,7 +125,7 @@ function UsersPage() {
     ) {
       return;
     }
-    void navigate({ search: nextSearch, replace: true });
+    void navigate({ search: nextSearch, replace: true, resetScroll: false });
   }, [
     navigate,
     router,
@@ -137,7 +139,7 @@ function UsersPage() {
     initialSearch.page,
   ]);
 
-  const { data, error, isLoading, isFetching, refetch } = useQuery({
+  const { data, error, isLoading, refetch } = useQuery({
     queryKey: qk.users({
       page,
       pageSize,
@@ -156,6 +158,15 @@ function UsersPage() {
     placeholderData: keepPreviousData,
   });
 
+  const handleManualRefresh = useCallback(() => {
+    setManualRefreshing(true);
+    void refetch().finally(() => setManualRefreshing(false));
+  }, [refetch]);
+
+  const handleRetry = useCallback(() => {
+    void refetch();
+  }, [refetch]);
+
   const createMutation = useMutation({
     mutationFn: (payload: UserCreateIn) => usersRepository.create(payload),
     onSuccess: (newUser) => {
@@ -171,9 +182,11 @@ function UsersPage() {
   const updateMutation = useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: UserUpdateIn }) =>
       usersRepository.update(id, payload),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: qk.users() });
-      void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
+    onSuccess: (updatedUser, variables) => {
+      patchUserInCache(queryClient, updatedUser);
+      if (variables.id === currentUser?.id) {
+        void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
+      }
       setEditingUser(null);
       toast.success("User updated successfully!");
     },
@@ -185,13 +198,14 @@ function UsersPage() {
   const mergeMutation = useMutation({
     mutationFn: ({ sourceId, targetUserId }: { sourceId: string; targetUserId: string }) =>
       usersRepository.merge(sourceId, targetUserId),
-    onSuccess: (res) => {
+    onSuccess: (res, variables) => {
+      removeUserFromCache(queryClient, variables.sourceId);
       void queryClient.invalidateQueries({ queryKey: qk.users() });
-      void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
+      if (variables.sourceId === currentUser?.id || variables.targetUserId === currentUser?.id) {
+        void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
+      }
       void queryClient.invalidateQueries({ queryKey: qk.targets() });
-      void queryClient.invalidateQueries({ queryKey: ["recordings"] });
-      void queryClient.invalidateQueries({ queryKey: ["recordings-page"] });
-      void queryClient.invalidateQueries({ queryKey: ["overview"] });
+      invalidateLiveQueries(["recordings-list", "overview"]);
       void queryClient.invalidateQueries({ queryKey: qk.webhooks() });
       setMergingUser(null);
       toast.success(res.message);
@@ -207,7 +221,7 @@ function UsersPage() {
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: qk.users() });
       void queryClient.invalidateQueries({ queryKey: qk.targets() });
-      void queryClient.invalidateQueries({ queryKey: ["overview"] });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewBilling() });
       setRevokingUser(null);
       toast.success(res.message);
     },
@@ -218,9 +232,11 @@ function UsersPage() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => usersRepository.delete(id),
-    onSuccess: () => {
+    onSuccess: (_res, deletedId) => {
+      removeUserFromCache(queryClient, deletedId);
       void queryClient.invalidateQueries({ queryKey: qk.users() });
       void queryClient.invalidateQueries({ queryKey: qk.targets() });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewBilling() });
       setDeletingUser(null);
       toast.success("User deleted successfully!");
     },
@@ -273,14 +289,14 @@ function UsersPage() {
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => void refetch()}
-              disabled={isFetching}
+              onClick={handleManualRefresh}
+              disabled={manualRefreshing}
               aria-label="Refresh"
               title="Refresh"
               className="touch-44"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 ${manualRefreshing ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
               <span className="hidden sm:inline">Refresh</span>
@@ -372,7 +388,7 @@ function UsersPage() {
           currentUserId={currentUser?.id}
           currentUserEmail={currentUser?.email}
           canManageOwners={Boolean(currentUser?.role === "owner" || currentUser?.is_env_admin)}
-          onRetry={() => void refetch()}
+          onRetry={handleRetry}
           onPageChange={setPage}
           onEdit={setEditingUser}
           onRevokePlan={setRevokingUser}

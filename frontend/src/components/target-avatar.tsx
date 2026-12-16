@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
  *
  * `referrerPolicy="no-referrer"`: CDN của TikTok trả 403 cho một số referrer.
  */
-export function TargetAvatar({
+export const TargetAvatar = memo(function TargetAvatar({
   username,
   displayName,
   avatarUrl,
@@ -66,4 +66,4 @@ export function TargetAvatar({
       ) : null}
     </div>
   );
-}
+});

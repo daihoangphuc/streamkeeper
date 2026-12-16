@@ -1,3 +1,4 @@
+import { memo, useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, Pause, Play, Trash2 } from "lucide-react";
 
@@ -6,7 +7,7 @@ import { PanelHeader, eventColor } from "@/components/overview/kpi";
 import { TargetActionMenu } from "@/components/overview/target-action-menu";
 import { TargetAvatar } from "@/components/target-avatar";
 import { Button } from "@/components/ui/button";
-import { useLiveEvents } from "@/hooks/use-live-events";
+import { useLiveEvents, useLiveOverrides } from "@/hooks/use-live-events";
 import type { SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtTime } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -128,20 +129,25 @@ function OverviewEventStreamPanel() {
   );
 }
 
-export function OverviewLivePanels({
+export const OverviewLivePanels = memo(function OverviewLivePanels({
   initialLoading,
-  liveTargets,
+  targets,
   sessionByTarget,
   activeSessions,
   targetById,
 }: {
   initialLoading: boolean;
-  liveTargets: TargetOut[];
+  targets: TargetOut[];
   sessionByTarget: Map<string, SessionOut>;
   activeSessions: SessionOut[];
   targetById: Map<string, TargetOut>;
 }) {
   const tr = useT();
+  const liveOverrides = useLiveOverrides();
+  const liveTargets = useMemo(
+    () => targets.filter((t) => liveOverrides[t.id] ?? t.is_live),
+    [targets, liveOverrides],
+  );
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -295,4 +301,4 @@ export function OverviewLivePanels({
       <OverviewEventStreamPanel />
     </div>
   );
-}
+});

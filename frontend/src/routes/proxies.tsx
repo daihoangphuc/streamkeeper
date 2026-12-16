@@ -14,7 +14,7 @@ import {
   Eye,
   EyeOff,
 } from "lucide-react";
-import { useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { AdminGuard } from "@/components/admin-guard";
@@ -32,6 +32,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { api, describeApiError } from "@/lib/api-client";
+import { removeProxyFromCache } from "@/lib/live-cache-patch";
 import { qk } from "@/lib/queries";
 
 function ProxiesGuard() {
@@ -80,6 +81,133 @@ function maskProxyCredentials(rawUrl: string): { masked: string; hasSecret: bool
   if (!match) return { masked: rawUrl, hasSecret: false };
   return { masked: `${match[1]}${match[2]}:••••••@${match[4]}`, hasSecret: true };
 }
+
+const ProxyRow = memo(function ProxyRow({
+  proxy: p,
+  revealed,
+  deferRender,
+  onToggleReveal,
+  onRequestRemove,
+}: {
+  proxy: ProxyItem;
+  revealed: boolean;
+  deferRender: boolean;
+  onToggleReveal: (url: string) => void;
+  onRequestRemove: (url: string) => void;
+}) {
+  const { masked, hasSecret } = maskProxyCredentials(p.url);
+  const displayUrl = revealed ? p.url : masked;
+  const repRatio = Math.min(1, Math.max(0, p.reputation_score / 100));
+
+  return (
+    <div
+      style={
+        deferRender ? { contentVisibility: "auto", containIntrinsicSize: "auto 68px" } : undefined
+      }
+      className={`${PROXY_LIST_GRID} px-4 py-3 text-xs transition-colors hover:bg-surface-2/55`}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          className="min-w-0 truncate font-mono font-semibold text-foreground"
+          title={displayUrl}
+        >
+          {displayUrl}
+        </span>
+        {hasSecret ? (
+          <button
+            type="button"
+            onClick={() => onToggleReveal(p.url)}
+            aria-label={revealed ? "Hide proxy credentials" : "Reveal proxy credentials"}
+            className="touch-expand grid h-7 w-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+          >
+            {revealed ? (
+              <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
+      </div>
+
+      <div className="col-span-2 flex items-center justify-between xl:col-span-1 xl:block">
+        <span className="data-label xl:hidden">Protocol</span>
+        <span className="font-mono uppercase text-muted-foreground">{p.protocol}</span>
+      </div>
+
+      <div className="col-span-2 flex items-center justify-between xl:col-span-1 xl:block">
+        <span className="data-label xl:hidden">Status</span>
+        <span
+          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[11px] font-medium ${
+            p.status === "healthy"
+              ? "border-status-live-border bg-status-live-soft text-status-live-text"
+              : p.status === "cooldown"
+                ? "border-warn/30 bg-warn/12 text-warn"
+                : "border-destructive/30 bg-destructive/12 text-destructive"
+          }`}
+        >
+          {p.status === "healthy" && <CheckCircle2 className="h-3 w-3" aria-hidden="true" />}
+          {p.status === "cooldown" && <Clock className="h-3 w-3" aria-hidden="true" />}
+          {p.status === "dead" && <XCircle className="h-3 w-3" aria-hidden="true" />}
+          {p.status}
+          {p.status === "cooldown" && ` (${p.cooldown_remaining_seconds}s)`}
+        </span>
+      </div>
+
+      <div className="col-span-2 flex items-center justify-between font-mono tabular-nums xl:col-span-1 xl:block">
+        <span className="data-label xl:hidden">Latency</span>
+        {p.latency_ms > 0 ? (
+          <span
+            className={
+              p.latency_ms < 500
+                ? "font-semibold text-success"
+                : p.latency_ms < 1500
+                  ? "font-semibold text-warn"
+                  : "font-semibold text-destructive"
+            }
+          >
+            {p.latency_ms} ms
+          </span>
+        ) : (
+          <span className="text-muted-foreground">--</span>
+        )}
+      </div>
+
+      <div className="col-span-2 flex items-center justify-between gap-2 xl:col-span-1 xl:justify-start">
+        <span className="data-label xl:hidden">Score</span>
+        <div className="flex items-center gap-2">
+          <span className="font-semibold tabular-nums text-foreground">{p.reputation_score}</span>
+          <div className="h-1.5 w-12 overflow-hidden rounded-full bg-surface-2">
+            <div
+              className="h-full origin-left rounded-full bg-gradient-to-r from-cobalt to-primary-fill"
+              style={{ transform: `scaleX(${repRatio})` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="col-span-2 flex items-center justify-between font-mono tabular-nums text-muted-foreground xl:col-span-1 xl:block">
+        <span className="data-label xl:hidden">Pass / Fail</span>
+        <span>
+          <span className="font-bold text-success">{p.success_count}</span> /{" "}
+          <span className="font-bold text-destructive">{p.failure_count}</span>
+        </span>
+      </div>
+
+      <div className="flex justify-end max-xl:col-start-2 max-xl:row-start-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="iconSm"
+          onClick={() => onRequestRemove(p.url)}
+          aria-label={`Remove ${masked}`}
+          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </div>
+    </div>
+  );
+});
 
 function ProxiesPage() {
   const queryClient = useQueryClient();
@@ -158,9 +286,9 @@ function ProxiesPage() {
       const res = await api.delete<Record<string, unknown>>("/api/v1/proxies", { body: { url } });
       return res.data;
     },
-    onSuccess: () => {
+    onSuccess: (_res, removedUrl) => {
+      removeProxyFromCache(queryClient, removedUrl);
       toast.success("Proxy removed");
-      void queryClient.invalidateQueries({ queryKey: qk.proxies() });
     },
     onError: (err: unknown) => {
       toast.error(describeApiError(err).message);
@@ -173,14 +301,14 @@ function ProxiesPage() {
   const deadCount = proxies.filter((p) => p.status === "dead").length;
   const captchaStatus = captchaMutation.data;
 
-  function toggleRevealUrl(url: string) {
+  const toggleRevealUrl = useCallback((url: string) => {
     setRevealedUrls((prev) => {
       const next = new Set(prev);
       if (next.has(url)) next.delete(url);
       else next.add(url);
       return next;
     });
-  }
+  }, []);
 
   return (
     <>
@@ -324,7 +452,7 @@ function ProxiesPage() {
               </Button>
             </div>
           ) : (
-            <div className="sk-fade-in">
+            <div>
               <div
                 className={`${PROXY_LIST_GRID} hidden border-b border-border-subtle bg-surface-2/80 px-4 py-3 data-label xl:grid`}
               >
@@ -337,136 +465,16 @@ function ProxiesPage() {
                 <span className="text-right">Action</span>
               </div>
               <div className="divide-y divide-border-subtle">
-                {proxies.map((p, idx) => {
-                  const { masked, hasSecret } = maskProxyCredentials(p.url);
-                  const revealed = revealedUrls.has(p.url);
-                  const displayUrl = revealed ? p.url : masked;
-                  const repRatio = Math.min(1, Math.max(0, p.reputation_score / 100));
-
-                  return (
-                    <div
-                      key={p.url || idx}
-                      style={
-                        idx >= 8
-                          ? { contentVisibility: "auto", containIntrinsicSize: "auto 68px" }
-                          : undefined
-                      }
-                      className={`${PROXY_LIST_GRID} px-4 py-3 text-xs transition-colors hover:bg-surface-2/55`}
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className="min-w-0 truncate font-mono font-semibold text-foreground"
-                          title={displayUrl}
-                        >
-                          {displayUrl}
-                        </span>
-                        {hasSecret ? (
-                          <button
-                            type="button"
-                            onClick={() => toggleRevealUrl(p.url)}
-                            aria-label={
-                              revealed ? "Hide proxy credentials" : "Reveal proxy credentials"
-                            }
-                            className="touch-expand grid h-7 w-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
-                          >
-                            {revealed ? (
-                              <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                            ) : (
-                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                            )}
-                          </button>
-                        ) : null}
-                      </div>
-
-                      <div className="col-span-2 flex items-center justify-between xl:col-span-1 xl:block">
-                        <span className="data-label xl:hidden">Protocol</span>
-                        <span className="font-mono uppercase text-muted-foreground">
-                          {p.protocol}
-                        </span>
-                      </div>
-
-                      <div className="col-span-2 flex items-center justify-between xl:col-span-1 xl:block">
-                        <span className="data-label xl:hidden">Status</span>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[11px] font-medium ${
-                            p.status === "healthy"
-                              ? "border-status-live-border bg-status-live-soft text-status-live-text"
-                              : p.status === "cooldown"
-                                ? "border-warn/30 bg-warn/12 text-warn"
-                                : "border-destructive/30 bg-destructive/12 text-destructive"
-                          }`}
-                        >
-                          {p.status === "healthy" && (
-                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                          )}
-                          {p.status === "cooldown" && (
-                            <Clock className="h-3 w-3" aria-hidden="true" />
-                          )}
-                          {p.status === "dead" && (
-                            <XCircle className="h-3 w-3" aria-hidden="true" />
-                          )}
-                          {p.status}
-                          {p.status === "cooldown" && ` (${p.cooldown_remaining_seconds}s)`}
-                        </span>
-                      </div>
-
-                      <div className="col-span-2 flex items-center justify-between font-mono tabular-nums xl:col-span-1 xl:block">
-                        <span className="data-label xl:hidden">Latency</span>
-                        {p.latency_ms > 0 ? (
-                          <span
-                            className={
-                              p.latency_ms < 500
-                                ? "font-semibold text-success"
-                                : p.latency_ms < 1500
-                                  ? "font-semibold text-warn"
-                                  : "font-semibold text-destructive"
-                            }
-                          >
-                            {p.latency_ms} ms
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground">--</span>
-                        )}
-                      </div>
-
-                      <div className="col-span-2 flex items-center justify-between gap-2 xl:col-span-1 xl:justify-start">
-                        <span className="data-label xl:hidden">Score</span>
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold tabular-nums text-foreground">
-                            {p.reputation_score}
-                          </span>
-                          <div className="h-1.5 w-12 overflow-hidden rounded-full bg-surface-2">
-                            <div
-                              className="h-full origin-left rounded-full bg-gradient-to-r from-cobalt to-primary-fill"
-                              style={{ transform: `scaleX(${repRatio})` }}
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="col-span-2 flex items-center justify-between font-mono tabular-nums text-muted-foreground xl:col-span-1 xl:block">
-                        <span className="data-label xl:hidden">Pass / Fail</span>
-                        <span>
-                          <span className="font-bold text-success">{p.success_count}</span> /{" "}
-                          <span className="font-bold text-destructive">{p.failure_count}</span>
-                        </span>
-                      </div>
-
-                      <div className="flex justify-end max-xl:col-start-2 max-xl:row-start-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="iconSm"
-                          onClick={() => setProxyToRemove(p.url)}
-                          aria-label={`Remove ${masked}`}
-                          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </Button>
-                      </div>
-                    </div>
-                  );
-                })}
+                {proxies.map((p, idx) => (
+                  <ProxyRow
+                    key={p.url || idx}
+                    proxy={p}
+                    revealed={revealedUrls.has(p.url)}
+                    deferRender={idx >= 8}
+                    onToggleReveal={toggleRevealUrl}
+                    onRequestRemove={setProxyToRemove}
+                  />
+                ))}
               </div>
             </div>
           )}

@@ -5,6 +5,7 @@ import { lazyToast as toast } from "@/lib/lazy-toast";
 import { describeApiError } from "@/lib/api-client";
 import type { WorkerNodeWithInfo } from "@/lib/api-types";
 import type { Lang } from "@/lib/i18n";
+import { patchNodeInCache } from "@/lib/live-cache-patch";
 import { qk } from "@/lib/queries";
 import { nodesRepository } from "@/lib/repositories/nodes";
 
@@ -90,7 +91,8 @@ export function useNodeProvisioning(
       setRevokingNodeId(id);
       try {
         await nodesRepository.revoke(id);
-        await queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
+        patchNodeInCache(queryClient, id, { status: "revoked" });
+        void queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
         toast.success("Node token revoked");
       } catch (err) {
         toast.error(describeApiError(err).message);

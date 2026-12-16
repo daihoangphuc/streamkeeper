@@ -5,9 +5,15 @@ import { openEventStream, type EventStreamStatus } from "@/lib/events-stream";
 import { hasAnyAuthCredential, subscribeAuthChange } from "@/lib/auth-token";
 import { qk } from "@/lib/queries";
 import {
+  patchRecordingInCache,
+  patchTargetLiveInCache,
+  removeRecordingsFromCache,
+} from "@/lib/live-cache-patch";
+import {
   getGlobalQueryClient,
   invalidateLiveQueries,
   registerCachePurger,
+  scheduleCalmReconcile,
 } from "@/lib/query-client";
 
 export type LiveEvent = {
@@ -342,7 +348,7 @@ function handleIncomingSnapshot(snapshot: {
   // immediately double-fetched; invalidate on subsequent reconnect snapshots
   // to resync any state missed while disconnected.
   if (hasReceivedSnapshot) {
-    invalidateLiveQueries();
+    invalidateLiveQueries(["targets", "recordings-list", "overview", "worker-nodes"]);
   } else {
     hasReceivedSnapshot = true;
   }
@@ -359,33 +365,71 @@ function handleIncomingFrame(frame: Record<string, unknown>): void {
   if (frame.type === "hello") return;
   applyProgressFrame(frame);
 
+  const qc = getGlobalQueryClient();
   const fType = String(frame.type || "");
+  const fTargetId = typeof frame.target_id === "string" ? frame.target_id : null;
+  const fRecordingId = typeof frame.recording_id === "string" ? frame.recording_id : null;
+  const frameAt = typeof frame.at === "string" ? frame.at : undefined;
+
   if (fType === "target.went_live" || fType === "target.went_offline") {
-    invalidateLiveQueries(["targets", "overview"]);
-  } else if (fType.startsWith("session.")) {
-    if (
-      fType === "session.started" ||
-      fType === "session.completed" ||
-      fType === "session.failed"
-    ) {
-      invalidateLiveQueries(["targets", "overview", "recordings"]);
+    const isLive = fType === "target.went_live";
+    if (fTargetId) {
+      patchTargetLiveInCache(qc, fTargetId, isLive, frameAt);
     }
-  } else if (fType.startsWith("recording.")) {
-    if (
-      fType === "recording.completed" ||
-      fType === "recording.deleted" ||
-      fType === "recording.finished"
-    ) {
-      invalidateLiveQueries(["recordings", "overview"]);
-    } else if (
-      fType === "recording.delete_progress" &&
-      (frame.state === "deleted" || frame.state === "active")
-    ) {
-      invalidateLiveQueries(["recordings", "overview"]);
+    invalidateLiveQueries(["overview-live", ...(fTargetId ? [`target:${fTargetId}`] : [])]);
+  } else if (fType === "session.started") {
+    if (fTargetId) {
+      patchTargetLiveInCache(qc, fTargetId, true, frameAt);
+    }
+    invalidateLiveQueries(["overview-live", ...(fTargetId ? [`target:${fTargetId}`] : [])]);
+  } else if (fType === "session.completed" || fType === "session.failed") {
+    invalidateLiveQueries([
+      "overview-live",
+      "overview-recordings",
+      "overview-storage",
+      "recordings-list",
+      ...(fTargetId ? [`target:${fTargetId}`] : []),
+    ]);
+  } else if (fType === "recording.completed" || fType === "recording.finished") {
+    invalidateLiveQueries([
+      "recordings-list",
+      "overview-recordings",
+      "overview-storage",
+      ...(fRecordingId ? [`recording:${fRecordingId}`] : []),
+    ]);
+  } else if (fType === "recording.deleted") {
+    if (fRecordingId) {
+      removeRecordingsFromCache(qc, [fRecordingId]);
+    }
+    invalidateLiveQueries([
+      "overview-recordings",
+      "overview-storage",
+      ...(fRecordingId ? [`recording:${fRecordingId}`] : []),
+    ]);
+    scheduleCalmReconcile(["recordings-list"]);
+  } else if (fType === "recording.delete_progress" && fRecordingId) {
+    const nextState = str(frame.state, "deleting");
+    if (nextState === "deleted") {
+      removeRecordingsFromCache(qc, [fRecordingId]);
+      invalidateLiveQueries([
+        "overview-recordings",
+        "overview-storage",
+        `recording:${fRecordingId}`,
+      ]);
+      scheduleCalmReconcile(["recordings-list"]);
+    } else {
+      patchRecordingInCache(qc, fRecordingId, {
+        state: nextState,
+        delete_progress_done: num(frame.done),
+        delete_progress_total: num(frame.total),
+        delete_error: typeof frame.error === "string" ? frame.error : null,
+      });
+      if (nextState === "active") {
+        invalidateLiveQueries([`recording:${fRecordingId}`]);
+      }
     }
   }
 
-  const fTargetId = typeof frame.target_id === "string" ? frame.target_id : null;
   const liveUpdate =
     fType === "target.went_live" ? true : fType === "target.went_offline" ? false : undefined;
 

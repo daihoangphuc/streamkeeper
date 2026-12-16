@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { TargetActionMenu } from "@/components/overview/target-action-menu";
@@ -16,7 +16,7 @@ type TargetRow = {
   count: number;
 };
 
-export function ByTarget({
+export const ByTarget = memo(function ByTarget({
   recordings,
   targetByRecording,
   topTargets,
@@ -151,4 +151,4 @@ export function ByTarget({
       })}
     </div>
   );
-}
+});

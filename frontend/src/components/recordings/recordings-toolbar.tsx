@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { memo, useId, useState } from "react";
 import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 
 const ALL = "__all__";
 
-export function RecordingsToolbar({
+export const RecordingsToolbar = memo(function RecordingsToolbar({
   query,
   onQueryChange,
   targetId,
@@ -236,4 +236,4 @@ export function RecordingsToolbar({
       </div>
     </section>
   );
-}
+});

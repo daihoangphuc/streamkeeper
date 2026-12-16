@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { describeApiError } from "@/lib/api-client";
 import type { WorkerNodeWithInfo } from "@/lib/api-types";
 import { useLang } from "@/lib/i18n";
+import { patchNodeInCache, removeNodeFromCache } from "@/lib/live-cache-patch";
 import { qk } from "@/lib/queries";
 import { nodesRepository } from "@/lib/repositories/nodes";
 
@@ -46,6 +47,7 @@ function NodesPage() {
   const [showSetupModal, setShowSetupModal] = useState(false);
   const [selectedDetailNode, setSelectedDetailNode] = useState<WorkerNodeWithInfo | null>(null);
   const [nodeToDelete, setNodeToDelete] = useState<WorkerNodeWithInfo | null>(null);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
 
   const openSetupModal = useCallback(() => setShowSetupModal(true), []);
   const provisioning = useNodeProvisioning(lang, openSetupModal);
@@ -55,7 +57,6 @@ function NodesPage() {
     isLoading,
     error,
     refetch,
-    isFetching,
   } = useQuery<WorkerNodeWithInfo[]>({
     queryKey: qk.workerNodes(),
     queryFn: () => nodesRepository.list(),
@@ -64,6 +65,11 @@ function NodesPage() {
     refetchOnWindowFocus: false,
     staleTime: 10_000,
   });
+
+  const handleManualRefresh = useCallback(() => {
+    setManualRefreshing(true);
+    void refetch().finally(() => setManualRefreshing(false));
+  }, [refetch]);
 
   const updateNodeMutation = useMutation({
     mutationFn: async ({
@@ -83,20 +89,35 @@ function NodesPage() {
       if (region !== undefined) payload.region = region;
       return nodesRepository.update(id, payload);
     },
+    onMutate: async (variables) => {
+      await queryClient.cancelQueries({ queryKey: qk.workerNodes() });
+      const prev = queryClient.getQueryData<WorkerNodeWithInfo[]>(qk.workerNodes());
+      const optimisticPatch: Partial<WorkerNodeWithInfo> = {};
+      if (variables.status !== undefined) optimisticPatch.status = variables.status;
+      if (variables.max_slots !== undefined) optimisticPatch.max_slots = variables.max_slots;
+      if (variables.region !== undefined) optimisticPatch.region = variables.region;
+      patchNodeInCache(queryClient, variables.id, optimisticPatch);
+      return { prev };
+    },
     onSuccess: () => {
       toast.success("Node configuration updated");
-      void queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
     },
-    onError: (err: unknown) => {
+    onError: (err: unknown, _variables, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData(qk.workerNodes(), ctx.prev);
+      }
       toast.error(describeApiError(err).message);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
     },
   });
 
   const deleteNodeMutation = useMutation({
     mutationFn: (id: string) => nodesRepository.remove(id),
-    onSuccess: () => {
+    onSuccess: (_res, deletedId) => {
+      removeNodeFromCache(queryClient, deletedId);
       toast.success("Node deleted");
-      void queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
     },
     onError: (err: unknown) => {
       toast.error(describeApiError(err).message);
@@ -104,11 +125,24 @@ function NodesPage() {
   });
 
   const { mutate: mutateNode } = updateNodeMutation;
+  const { revokeNode, rotateNode } = provisioning;
   const handleUpdateNode = useCallback(
     (patch: { id: string; status?: string; max_slots?: number }) => {
       mutateNode(patch);
     },
     [mutateNode],
+  );
+  const handleRevokeNode = useCallback(
+    (id: string) => {
+      void revokeNode(id);
+    },
+    [revokeNode],
+  );
+  const handleRotateNode = useCallback(
+    (node: WorkerNodeWithInfo) => {
+      void rotateNode(node);
+    },
+    [rotateNode],
   );
 
   const { onlineNodes, totalSlots, activeSlots, avgCpu, regionCount } = useMemo(() => {
@@ -148,11 +182,11 @@ function NodesPage() {
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => void refetch()}
-              disabled={isFetching}
+              onClick={handleManualRefresh}
+              disabled={manualRefreshing}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 ${manualRefreshing ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />{" "}
               Refresh
@@ -241,7 +275,7 @@ function NodesPage() {
               </Button>
             </div>
           ) : (
-            <div className="sk-fade-in grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {nodes.map((node) => (
                 <NodeCard
                   key={node.id}
@@ -251,8 +285,8 @@ function NodesPage() {
                   onSelectDetail={setSelectedDetailNode}
                   onUpdateNode={handleUpdateNode}
                   onRequestDelete={setNodeToDelete}
-                  onRevoke={(id) => void provisioning.revokeNode(id)}
-                  onRotate={(n) => void provisioning.rotateNode(n)}
+                  onRevoke={handleRevokeNode}
+                  onRotate={handleRotateNode}
                 />
               ))}
             </div>

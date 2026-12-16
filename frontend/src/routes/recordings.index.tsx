@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { Grid2X2, List, RefreshCw, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { Topbar } from "@/components/app-shell";
@@ -18,17 +18,26 @@ import { RecordingsListTable } from "@/components/recordings/recordings-list-row
 import { RecordingsToolbar } from "@/components/recordings/recordings-toolbar";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { useDeleteProgressMap } from "@/hooks/use-live-events";
 import { describeApiError, stripTrailingSlashes } from "@/lib/api-client";
 import type { SessionOut, TargetOut } from "@/lib/api-types";
 import { useT } from "@/lib/i18n";
+import {
+  patchRecordingInCache,
+  removeRecordingsFromCache,
+  type RecordingsPageRawData,
+} from "@/lib/live-cache-patch";
 import {
   loadRecordingsUiPrefs,
   RECORDINGS_PAGE_SIZES,
   type RecordingsPageSize,
   saveRecordingsUiPrefs,
 } from "@/lib/player-prefs";
-import { getGlobalQueryClient, qk } from "@/lib/queries";
+import {
+  getGlobalQueryClient,
+  invalidateLiveQueries,
+  qk,
+  scheduleCalmReconcile,
+} from "@/lib/queries";
 import { recordingsRepository } from "@/lib/repositories/recordings";
 import { sessionsRepository } from "@/lib/repositories/sessions";
 import { targetsRepository } from "@/lib/repositories/targets";
@@ -92,6 +101,8 @@ function scrollToTopAccessible() {
 }
 
 const SESSION_CACHE_MAX = 500;
+const EMPTY_TARGETS: TargetOut[] = [];
+const EMPTY_ROWS: JoinedRecording[] = [];
 
 function getSessionCache(): Map<string, SessionOut> {
   const qc = getGlobalQueryClient();
@@ -127,12 +138,7 @@ function useRecordingsPage(params: {
     to: params.to,
   });
 
-  const query = useQuery<{
-    rows: JoinedRecording[];
-    pageLength: number;
-    targets: TargetOut[];
-    hasMore: boolean;
-  }>({
+  const query = useQuery<RecordingsPageRawData>({
     queryKey: key,
     queryFn: async () => {
       const qc = getGlobalQueryClient();
@@ -166,41 +172,103 @@ function useRecordingsPage(params: {
         for (const s of fetched) cacheSession(sessionCache, s);
       }
 
-      const targetById = new Map(targets.map((t) => [t.id, t]));
-      const rows = recordings.map((recording) => {
-        const session =
-          sessionCache.get(recording.session_id) ??
-          (recording.target_id
-            ? ({
-                id: recording.session_id,
-                target_id: recording.target_id,
-                title: recording.title ?? null,
-                started_at: recording.session_started_at ?? null,
-                status: "completed",
-                created_at: recording.created_at,
-              } as SessionOut)
-            : null);
-        const resolvedTargetId = recording.target_id ?? session?.target_id ?? null;
-        return {
-          recording,
-          session,
-          target: resolvedTargetId ? (targetById.get(resolvedTargetId) ?? null) : null,
-        };
-      });
-      return { rows, pageLength: recordings.length, targets, hasMore: page.hasMore };
+      const sessionsById: Record<string, SessionOut> = {};
+      for (const recording of recordings) {
+        const cached = sessionCache.get(recording.session_id);
+        if (cached) {
+          sessionsById[recording.session_id] = cached;
+        }
+      }
+
+      return {
+        recordings,
+        sessionsById,
+        targets,
+        pageLength: recordings.length,
+        hasMore: page.hasMore,
+      };
     },
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
 
-  return {
-    data: query.data ?? null,
-    error: query.error ?? null,
-    loading: query.isFetching,
-    initialLoading: query.isPending && query.data === undefined,
-    refetch: () => void query.refetch(),
-  };
+  // Stabilize JoinedRecording identities per recording ID so when a single
+  // recording is patched/removed in cache, every untouched RecordingCard /
+  // RecordingsListRow keeps its exact `row` reference and skips re-rendering.
+  const prevRowsByIdRef = useRef<Map<string, JoinedRecording>>(new Map());
+  const rows = useMemo<JoinedRecording[]>(() => {
+    const raw = query.data;
+    if (!raw || raw.recordings.length === 0) {
+      prevRowsByIdRef.current = new Map();
+      return EMPTY_ROWS;
+    }
+    const targetById = new Map(raw.targets.map((t) => [t.id, t]));
+    const prevMap = prevRowsByIdRef.current;
+    const nextMap = new Map<string, JoinedRecording>();
+
+    const joined = raw.recordings.map((recording) => {
+      const cachedSession = raw.sessionsById[recording.session_id] ?? null;
+      const resolvedTargetId = recording.target_id ?? cachedSession?.target_id ?? null;
+      const target = resolvedTargetId ? (targetById.get(resolvedTargetId) ?? null) : null;
+      const prev = prevMap.get(recording.id);
+      if (
+        prev &&
+        prev.recording === recording &&
+        prev.target === target &&
+        (cachedSession
+          ? prev.session === cachedSession
+          : prev.session !== null || !recording.target_id)
+      ) {
+        nextMap.set(recording.id, prev);
+        return prev;
+      }
+      const session =
+        cachedSession ??
+        (recording.target_id
+          ? ({
+              id: recording.session_id,
+              target_id: recording.target_id,
+              title: recording.title ?? null,
+              started_at: recording.session_started_at ?? null,
+              status: "completed",
+              created_at: recording.created_at,
+            } as SessionOut)
+          : null);
+      const entry: JoinedRecording = { recording, session, target };
+      nextMap.set(recording.id, entry);
+      return entry;
+    });
+
+    prevRowsByIdRef.current = nextMap;
+    return joined;
+  }, [query.data]);
+
+  const rawRefetch = query.refetch;
+  const refetch = useCallback(() => rawRefetch(), [rawRefetch]);
+
+  return useMemo(
+    () => ({
+      rows,
+      pageLength: query.data?.pageLength ?? 0,
+      targets: query.data?.targets ?? EMPTY_TARGETS,
+      hasMore: query.data?.hasMore ?? null,
+      error: query.error ?? null,
+      loading: query.isFetching,
+      isPlaceholderData: query.isPlaceholderData,
+      initialLoading: query.isPending && query.data === undefined,
+      refetch,
+    }),
+    [
+      rows,
+      query.data,
+      query.error,
+      query.isFetching,
+      query.isPlaceholderData,
+      query.isPending,
+      refetch,
+    ],
+  );
 }
 
 function RecordingsPage() {
@@ -224,6 +292,7 @@ function RecordingsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -259,7 +328,7 @@ function RecordingsPage() {
     ) {
       return;
     }
-    void navigate({ search: nextSearch, replace: true });
+    void navigate({ search: nextSearch, replace: true, resetScroll: false });
   }, [
     navigate,
     router,
@@ -279,16 +348,15 @@ function RecordingsPage() {
   ]);
 
   const state = useRecordingsPage({ limit, offset, targetId, q: debouncedQuery, from, to });
-  const deleteProgress = useDeleteProgressMap();
 
-  const rows = state.data?.rows ?? [];
-  const pageLength = state.data?.pageLength ?? 0;
-  const targets = state.data?.targets ?? [];
-  const hasNextPage = state.data?.hasMore ?? pageLength === limit;
+  const rows = state.rows;
+  const pageLength = state.pageLength;
+  const targets = state.targets;
+  const hasNextPage = state.hasMore ?? pageLength === limit;
 
   // When filtering by an archived target (e.g. from Overview → Storage by target),
   // it isn't in the active targets dropdown; derive a clean @username label from the loaded row.
-  const missingTargetLabel = (() => {
+  const missingTargetLabel = useMemo(() => {
     if (!targetId || targets.some((t) => t.id === targetId)) return null;
     const sample = rows[0];
     if (sample?.target?.username) return `@${sample.target.username}`;
@@ -298,26 +366,50 @@ function RecordingsPage() {
       return `@${parts[1]}`;
     }
     return `#${targetId.slice(0, 8)}`;
-  })();
+  }, [targetId, targets, rows]);
 
-  const updateFilterAndReset = (apply: () => void) => {
-    apply();
+  const handleTargetChange = useCallback((v: string | null) => {
+    setTargetId(v);
     setOffset(0);
     setSelected(new Set());
-  };
+  }, []);
 
-  const clearFilters = () => {
-    updateFilterAndReset(() => {
-      setQuery("");
-      setDebouncedQuery("");
-      setFrom("");
-      setTo("");
-      setTargetId(null);
-    });
-  };
+  const handleFromChange = useCallback((v: string) => {
+    setFrom(v);
+    setOffset(0);
+    setSelected(new Set());
+  }, []);
+
+  const handleToChange = useCallback((v: string) => {
+    setTo(v);
+    setOffset(0);
+    setSelected(new Set());
+  }, []);
+
+  const handleLimitChange = useCallback((next: RecordingsPageSize) => {
+    setLimit(next);
+    setOffset(0);
+    setSelected(new Set());
+    saveRecordingsUiPrefs({ limit: next });
+  }, []);
+
+  const clearFilters = useCallback(() => {
+    setQuery("");
+    setDebouncedQuery("");
+    setFrom("");
+    setTo("");
+    setTargetId(null);
+    setOffset(0);
+    setSelected(new Set());
+  }, []);
+
+  const handleManualRefresh = useCallback(() => {
+    setManualRefreshing(true);
+    void state.refetch().finally(() => setManualRefreshing(false));
+  }, [state]);
 
   const filtersActive = !!query.trim() || !!from || !!to || !!targetId;
-  const visibleIds = rows.map((r) => r.recording.id);
+  const visibleIds = useMemo(() => rows.map((r) => r.recording.id), [rows]);
   const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
 
   const toggle = useCallback((id: string) => {
@@ -329,12 +421,27 @@ function RecordingsPage() {
     });
   }, []);
 
-  function toggleAll() {
+  const toggleAll = useCallback(() => {
     setSelected((prev) => {
       if (visibleIds.every((id) => prev.has(id))) return new Set();
       return new Set(visibleIds);
     });
-  }
+  }, [visibleIds]);
+
+  const handleOpenConfirm = useCallback(() => setConfirmOpen(true), []);
+  const handleDeselectAll = useCallback(() => setSelected(new Set()), []);
+
+  const handlePrev = useCallback(() => {
+    setOffset((prev) => Math.max(0, prev - limit));
+    setSelected(new Set());
+    scrollToTopAccessible();
+  }, [limit]);
+
+  const handleNext = useCallback(() => {
+    setOffset((prev) => prev + limit);
+    setSelected(new Set());
+    scrollToTopAccessible();
+  }, [limit]);
 
   async function removeSelected() {
     const ids = [...selected];
@@ -343,6 +450,18 @@ function RecordingsPage() {
     try {
       const res = await recordingsRepository.bulkRemove(ids);
       const accepted = res.accepted_count ?? ids.length;
+      const qc = getGlobalQueryClient();
+      if (isAdmin) {
+        for (const id of ids) {
+          patchRecordingInCache(qc, id, { state: "deleting" });
+        }
+        invalidateLiveQueries(["overview-recordings", "overview-storage"]);
+        scheduleCalmReconcile(["recordings-list"], 1800);
+      } else {
+        removeRecordingsFromCache(qc, ids);
+        invalidateLiveQueries(["overview-recordings", "overview-storage"]);
+        scheduleCalmReconcile(["recordings-list"], 1500);
+      }
       setConfirmOpen(false);
       setSelected(new Set());
       toast.success(
@@ -355,7 +474,6 @@ function RecordingsPage() {
             }
           : undefined,
       );
-      state.refetch();
     } catch (err) {
       const info = describeApiError(err);
       toast.error(tr("recordings.deleteFailedToast", { failed: ids.length, total: ids.length }), {
@@ -398,11 +516,11 @@ function RecordingsPage() {
               type="button"
               size="sm"
               variant="outline"
-              onClick={state.refetch}
-              disabled={state.loading}
+              onClick={handleManualRefresh}
+              disabled={manualRefreshing}
             >
               <RefreshCw
-                className={cn("h-3.5 w-3.5", state.loading && "animate-spin")}
+                className={cn("h-3.5 w-3.5", manualRefreshing && "animate-spin")}
                 aria-hidden="true"
               />
               {tr("page.recordings.refresh")}
@@ -438,17 +556,14 @@ function RecordingsPage() {
           query={query}
           onQueryChange={setQuery}
           targetId={targetId}
-          onTargetChange={(v) => updateFilterAndReset(() => setTargetId(v))}
+          onTargetChange={handleTargetChange}
           targets={targets}
           from={from}
-          onFromChange={(v) => updateFilterAndReset(() => setFrom(v))}
+          onFromChange={handleFromChange}
           to={to}
-          onToChange={(v) => updateFilterAndReset(() => setTo(v))}
+          onToChange={handleToChange}
           limit={limit}
-          onLimitChange={(next: RecordingsPageSize) => {
-            updateFilterAndReset(() => setLimit(next));
-            saveRecordingsUiPrefs({ limit: next });
-          }}
+          onLimitChange={handleLimitChange}
           filtersActive={filtersActive}
           onClearFilters={clearFilters}
           isAdmin={isAdmin}
@@ -464,8 +579,8 @@ function RecordingsPage() {
             allSelected={allSelected}
             deleting={deleting}
             onToggleAll={toggleAll}
-            onDeleteSelected={() => setConfirmOpen(true)}
-            onDeselectAll={() => setSelected(new Set())}
+            onDeleteSelected={handleOpenConfirm}
+            onDeselectAll={handleDeselectAll}
           />
         ) : null}
 
@@ -508,11 +623,11 @@ function RecordingsPage() {
               </div>
             )
           ) : state.error ? (
-            <div className="panel sk-fade-in">
-              <LoadError error={state.error} onRetry={state.refetch} />
+            <div className="panel">
+              <LoadError error={state.error} onRetry={handleManualRefresh} />
             </div>
           ) : rows.length === 0 ? (
-            <div className="panel sk-fade-in flex min-h-[260px] flex-col items-center justify-center space-y-3 p-14 text-center text-sm text-muted-foreground">
+            <div className="panel flex min-h-[260px] flex-col items-center justify-center space-y-3 p-14 text-center text-sm text-muted-foreground">
               <p>{filtersActive ? tr("recordings.emptyFiltered") : tr("recordings.emptyPage")}</p>
               {filtersActive ? (
                 <Button type="button" size="sm" variant="outline" onClick={clearFilters}>
@@ -521,7 +636,7 @@ function RecordingsPage() {
               ) : null}
             </div>
           ) : view === "grid" ? (
-            <div className="sk-fade-in grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {rows.map((row, i) => (
                 <RecordingCard
                   key={row.recording.id}
@@ -531,20 +646,16 @@ function RecordingsPage() {
                   isAdmin={isAdmin}
                   selected={selected.has(row.recording.id)}
                   onToggle={toggle}
-                  progress={deleteProgress[row.recording.id] ?? null}
                 />
               ))}
             </div>
           ) : (
-            <div className="sk-fade-in">
-              <RecordingsListTable
-                rows={rows}
-                selected={selected}
-                deleteProgress={deleteProgress}
-                onToggle={toggle}
-                isAdmin={isAdmin}
-              />
-            </div>
+            <RecordingsListTable
+              rows={rows}
+              selected={selected}
+              onToggle={toggle}
+              isAdmin={isAdmin}
+            />
           )}
         </MobileCurvedSheet>
 
@@ -553,18 +664,10 @@ function RecordingsPage() {
             offset={offset}
             limit={limit}
             rowCount={rows.length}
-            loading={state.loading}
+            loading={state.isPlaceholderData}
             hasNextPage={hasNextPage}
-            onPrev={() => {
-              setOffset(Math.max(0, offset - limit));
-              setSelected(new Set());
-              scrollToTopAccessible();
-            }}
-            onNext={() => {
-              setOffset(offset + limit);
-              setSelected(new Set());
-              scrollToTopAccessible();
-            }}
+            onPrev={handlePrev}
+            onNext={handleNext}
           />
         ) : null}
 

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -77,7 +78,8 @@ function StatCard({
 }
 
 export function SystemStatusPanel() {
-  const { data, isFetching, error, refetch } = useQuery({
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+  const { data, error, refetch } = useQuery({
     queryKey: qk.systemStatus(),
     queryFn: ({ signal }) => fetchSystemStatus(signal),
     refetchInterval: 10_000,
@@ -85,6 +87,11 @@ export function SystemStatusPanel() {
     staleTime: 5_000,
     retry: 1,
   });
+
+  function handleManualRefresh() {
+    setManualRefreshing(true);
+    void refetch().finally(() => setManualRefreshing(false));
+  }
 
   const memoryTone =
     data && data.memory.percent >= 85
@@ -116,10 +123,13 @@ export function SystemStatusPanel() {
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => void refetch()}
-          disabled={isFetching}
+          onClick={handleManualRefresh}
+          disabled={manualRefreshing}
         >
-          <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} aria-hidden="true" />
+          <RefreshCw
+            className={cn("h-4 w-4", manualRefreshing && "animate-spin")}
+            aria-hidden="true"
+          />
           <span className="sr-only">Refresh</span>
         </Button>
       </div>

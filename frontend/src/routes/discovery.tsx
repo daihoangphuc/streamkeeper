@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 import { Topbar } from "@/components/app-shell";
@@ -9,11 +9,17 @@ import { MobileCurvedSheet } from "@/components/mobile-curved-sheet";
 import { TargetAvatar } from "@/components/target-avatar";
 import { LoadError } from "@/components/load-error";
 import { describeApiError, stripTrailingSlashes } from "@/lib/api-client";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { API_LIMITS, type ProfileSearchOut, type ProfileSuggestionOut } from "@/lib/api-types";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  API_LIMITS,
+  type ProfileSearchOut,
+  type ProfileSuggestionOut,
+  type TargetOut,
+} from "@/lib/api-types";
 import { discoveryRepository } from "@/lib/repositories/discovery";
 import { targetsRepository } from "@/lib/repositories/targets";
-import { usePlatforms, useTargets } from "@/lib/queries";
+import { prependTargetInCache } from "@/lib/live-cache-patch";
+import { invalidateLiveQueries, usePlatforms, useTargets } from "@/lib/queries";
 import { fmtNumber } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -74,6 +80,7 @@ function DiscoveryPage() {
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { isAdmin } = useCurrentUser();
   const [q, setQ] = useState(initialSearch.q ?? "");
   const [debouncedQ, setDebouncedQ] = useState(
@@ -104,7 +111,7 @@ function DiscoveryPage() {
     ) {
       return;
     }
-    void navigate({ search: nextSearch, replace: true });
+    void navigate({ search: nextSearch, replace: true, resetScroll: false });
   }, [navigate, router, debouncedQ, platform, initialSearch.q, initialSearch.platform]);
 
   const activeQuery = debouncedQ.length >= 2 ? debouncedQ : "";
@@ -140,6 +147,14 @@ function DiscoveryPage() {
   const tracked = useMemo(
     () => new Set((targetsState.data ?? []).map((t) => `${t.platform}:${t.username}`)),
     [targetsState.data],
+  );
+
+  const handleTracked = useCallback(
+    (created: TargetOut) => {
+      prependTargetInCache(queryClient, created);
+      invalidateLiveQueries(["overview-live"]);
+    },
+    [queryClient],
   );
 
   function runSearch() {
@@ -319,7 +334,7 @@ function DiscoveryPage() {
                     suggestion={p}
                     tracked={tracked.has(`${p.platform}:${p.username}`)}
                     isAdmin={isAdmin}
-                    onTracked={targetsState.refetch}
+                    onTracked={handleTracked}
                   />
                 ))}
               </div>
@@ -332,7 +347,7 @@ function DiscoveryPage() {
   );
 }
 
-function SuggestionCard({
+const SuggestionCard = memo(function SuggestionCard({
   suggestion: p,
   tracked,
   isAdmin = false,
@@ -341,7 +356,7 @@ function SuggestionCard({
   suggestion: ProfileSuggestionOut;
   tracked: boolean;
   isAdmin?: boolean;
-  onTracked: () => void;
+  onTracked: (created: TargetOut) => void;
 }) {
   const tr = useT();
   const navigate = useNavigate();
@@ -353,7 +368,7 @@ function SuggestionCard({
     setState("adding");
     setError(null);
     try {
-      await targetsRepository.create({
+      const created = await targetsRepository.create({
         platform: p.platform,
         username: p.username,
         avatar_url: p.avatar_url,
@@ -368,7 +383,7 @@ function SuggestionCard({
           },
         },
       });
-      onTracked();
+      onTracked(created);
     } catch (err) {
       setError(err);
       setState("idle");
@@ -478,4 +493,4 @@ function SuggestionCard({
       </div>
     </div>
   );
-}
+});

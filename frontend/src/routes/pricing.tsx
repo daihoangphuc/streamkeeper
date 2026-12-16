@@ -484,7 +484,9 @@ function PricingPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void routeNavigate({ search: {}, replace: true })}
+                onClick={() =>
+                  void routeNavigate({ search: {}, replace: true, resetScroll: false })
+                }
               >
                 {copy.dismiss}
               </Button>

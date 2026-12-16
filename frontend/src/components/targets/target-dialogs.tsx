@@ -4,7 +4,7 @@ import { Compass, ListPlus, Loader2, Plus } from "lucide-react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { InlineApiError } from "@/components/load-error";
-import { API_LIMITS, type PlatformOut, type QualityPref } from "@/lib/api-types";
+import { API_LIMITS, type PlatformOut, type QualityPref, type TargetOut } from "@/lib/api-types";
 import { targetsRepository } from "@/lib/repositories/targets";
 import { useT } from "@/lib/i18n";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
@@ -41,7 +41,7 @@ export function AddTargetDialog({
   targetsCount = 0,
 }: {
   platforms: PlatformOut[];
-  onCreated: () => void;
+  onCreated: (created?: TargetOut) => void;
   planTier?: string;
   maxTargets?: number;
   targetsCount?: number;
@@ -70,16 +70,17 @@ export function AddTargetDialog({
       // TargetCreate only accepts {platform, username}; quality and interval
       // are PATCH-only, so a second call applies them when they differ.
       const created = await targetsRepository.create({ platform, username: username.trim() });
+      let finalTarget = created;
       const intervalSeconds = Number(interval);
       if (quality !== created.quality_pref || intervalSeconds !== created.check_interval_seconds) {
-        await targetsRepository.update(created.id, {
+        finalTarget = await targetsRepository.update(created.id, {
           quality_pref: quality,
           check_interval_seconds: intervalSeconds,
         });
       }
       setOpen(false);
       setUsername("");
-      onCreated();
+      onCreated(finalTarget);
     } catch (err) {
       setError(err);
     } finally {
@@ -269,7 +270,7 @@ export function AddTargetDialog({
           <LazyFreeRenewalDialog
             open={renewOpen}
             onOpenChange={setRenewOpen}
-            onRenewed={onCreated}
+            onRenewed={() => onCreated()}
           />
         </Suspense>
       ) : null}
@@ -526,7 +527,7 @@ export function BulkAddTargetDialog({
           <LazyFreeRenewalDialog
             open={renewOpen}
             onOpenChange={setRenewOpen}
-            onRenewed={onCreated}
+            onRenewed={() => onCreated()}
           />
         </Suspense>
       ) : null}

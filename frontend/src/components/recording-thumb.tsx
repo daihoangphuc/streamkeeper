@@ -1,14 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Film } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n";
 import { recordingsRepository } from "@/lib/repositories/recordings";
 import { apiUrl } from "@/lib/api-client";
 
+function stableImagePath(url: string | null): string | null {
+  if (!url) return null;
+  const stripped = url.split(/[?#]/, 1)[0];
+  return stripped || null;
+}
+
 /**
  * Thumbnail của một bản ghi với lazy loading, shimmer placeholder và cache URL ký.
+ *
+ * Khi danh sách refetch nền và backend trả lại presigned URL mới cho CÙNG
+ * thumbnail path, giữ nguyên ảnh đã tải thay vì reset về opacity-0/shimmer để
+ * không bị nháy từng thẻ khi có SSE / cập nhật nền.
  */
-export function RecordingThumb({
+export const RecordingThumb = memo(function RecordingThumb({
   recordingId,
   thumbnailKey,
   thumbnailUrl,
@@ -29,46 +39,66 @@ export function RecordingThumb({
   const resolvedLabel = label !== undefined ? label : tr("thumb.noPreview");
   const initialSrc = thumbnailUrl ? apiUrl(thumbnailUrl) : null;
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const loadedIdentityRef = useRef<string | null>(null);
   const [src, setSrc] = useState<string | null>(initialSrc);
   const [isLoaded, setIsLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
   const canLoad = Boolean(thumbnailUrl || thumbnailKey);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const img = imgRef.current;
+    const identity = src ? `${recordingId}|${stableImagePath(src) ?? src}` : null;
     if (src && img?.complete && img.naturalWidth > 0) {
+      loadedIdentityRef.current = identity;
+      setIsLoaded(true);
+    } else if (identity && loadedIdentityRef.current === identity) {
       setIsLoaded(true);
     } else {
       setIsLoaded(false);
     }
-  }, [src]);
+  }, [recordingId, src]);
 
   useEffect(() => {
     let cancelled = false;
-    setFailed(false);
 
     if (!canLoad) {
+      loadedIdentityRef.current = null;
+      setFailed(false);
       setSrc(null);
       setIsLoaded(false);
       return;
     }
 
     if (thumbnailUrl) {
-      setSrc(apiUrl(thumbnailUrl));
+      const nextUrl = apiUrl(thumbnailUrl);
+      const nextIdentity = `${recordingId}|${stableImagePath(nextUrl) ?? nextUrl}`;
+      // Same recording + same base image path already rendered cleanly:
+      // ignore signed query-string rotation so the thumbnail never flashes.
+      if (loadedIdentityRef.current === nextIdentity && !failed) {
+        return;
+      }
+      setFailed(false);
+      setSrc((prev) => (prev === nextUrl ? prev : nextUrl));
       return;
     }
 
+    setFailed(false);
     void recordingsRepository.thumbnailUrl(recordingId).then((url) => {
       if (cancelled) return;
-      if (url) setSrc(url);
-      else setFailed(true);
+      if (url) {
+        const nextIdentity = `${recordingId}|${stableImagePath(url) ?? url}`;
+        if (loadedIdentityRef.current === nextIdentity) return;
+        setSrc((prev) => (prev === url ? prev : url));
+      } else {
+        setFailed(true);
+      }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [recordingId, canLoad, thumbnailUrl]);
+  }, [recordingId, canLoad, thumbnailUrl, failed]);
 
   return (
     <div
@@ -91,13 +121,17 @@ export function RecordingThumb({
           decoding="async"
           draggable={false}
           referrerPolicy="no-referrer"
-          onLoad={() => setIsLoaded(true)}
+          onLoad={() => {
+            loadedIdentityRef.current = `${recordingId}|${stableImagePath(src) ?? src}`;
+            setIsLoaded(true);
+          }}
           onError={() => {
+            loadedIdentityRef.current = null;
             recordingsRepository.forgetThumbnail(recordingId);
             setFailed(true);
           }}
           className={cn(
-            "h-full w-full object-cover transition-opacity duration-300",
+            "h-full w-full object-cover transition-opacity duration-200",
             isLoaded ? "opacity-100" : "opacity-0",
           )}
         />
@@ -124,4 +158,4 @@ export function RecordingThumb({
       ) : null}
     </div>
   );
-}
+});

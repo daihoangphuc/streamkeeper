@@ -119,6 +119,7 @@ function UserWorkspacePage() {
   const [recTo, setRecTo] = useState("");
   const [recOffset, setRecOffset] = useState(0);
   const [recView, setRecView] = useState<"grid" | "list">("grid");
+  const [manualRefreshing, setManualRefreshing] = useState(false);
 
   useEffect(() => {
     const trimmed = recQuery.trim();
@@ -144,7 +145,7 @@ function UserWorkspacePage() {
     ) {
       return;
     }
-    void navigate({ search: next, replace: true });
+    void navigate({ search: next, replace: true, resetScroll: false });
   }, [
     id,
     activeTab,
@@ -218,13 +219,13 @@ function UserWorkspacePage() {
     });
   }, [targets, targetQuery, targetStatus]);
 
-  const isRefreshing =
-    workspaceQuery.isFetching || targetsQuery.isFetching || recordingsQuery.isFetching;
-
   function refreshAll() {
-    void workspaceQuery.refetch();
-    void targetsQuery.refetch();
-    void recordingsQuery.refetch();
+    setManualRefreshing(true);
+    void Promise.all([
+      workspaceQuery.refetch(),
+      targetsQuery.refetch(),
+      recordingsQuery.refetch(),
+    ]).finally(() => setManualRefreshing(false));
   }
 
   const showTechColumns = !userPreviewMode;
@@ -271,11 +272,11 @@ function UserWorkspacePage() {
               size="sm"
               variant="ghost"
               onClick={refreshAll}
-              disabled={isRefreshing}
+              disabled={manualRefreshing}
               aria-label="Refresh"
             >
               <RefreshCw
-                className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")}
+                className={cn("h-3.5 w-3.5", manualRefreshing && "animate-spin")}
                 aria-hidden="true"
               />
               <span className="hidden sm:inline">Refresh</span>

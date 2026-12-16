@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, Play } from "lucide-react";
 
@@ -16,7 +17,7 @@ import { getWatchProgressPct } from "@/lib/player-prefs";
 import { formatRecordingTitle, isDeleting } from "@/lib/recording-display";
 import { cn } from "@/lib/utils";
 
-export function TargetRecordingsList({
+export const TargetRecordingsList = memo(function TargetRecordingsList({
   target,
   recordings,
   currentRecordingId,
@@ -215,4 +216,4 @@ export function TargetRecordingsList({
       ) : null}
     </section>
   );
-}
+});

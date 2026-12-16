@@ -20,13 +20,20 @@ import {
   getGlobalQueryClient,
   invalidateLiveQueries,
   purgeGlobalQueryCache,
+  scheduleCalmReconcile,
   setGlobalQueryClient,
 } from "@/lib/query-client";
 import { platformsRepository } from "@/lib/repositories/platforms";
 import { targetsRepository } from "@/lib/repositories/targets";
 import { webhooksRepository } from "@/lib/repositories/webhooks";
 
-export { getGlobalQueryClient, invalidateLiveQueries, purgeGlobalQueryCache, setGlobalQueryClient };
+export {
+  getGlobalQueryClient,
+  invalidateLiveQueries,
+  purgeGlobalQueryCache,
+  scheduleCalmReconcile,
+  setGlobalQueryClient,
+};
 
 /* ----------------------------- query keys -------------------------------- */
 
@@ -44,6 +51,10 @@ export const qk = {
   recording: (id: string) => ["recording", id] as const,
   sessionsLookup: () => ["sessions-lookup"] as const,
   overview: (recentLimit: number) => ["overview", recentLimit] as const,
+  overviewLive: () => ["overview-live"] as const,
+  overviewRecordings: (recentLimit: number) => ["overview-recordings", recentLimit] as const,
+  overviewStorage: (days: number) => ["overview-storage", days] as const,
+  overviewBilling: () => ["overview-billing"] as const,
   recordingBundle: (id: string) => ["recording-bundle", id] as const,
   playback: (id: string) => ["playback", id] as const,
   workerNodes: () => ["worker-nodes"] as const,
@@ -73,6 +84,7 @@ export const qk = {
   captchaStatus: () => ["captcha-status"] as const,
   systemStatus: () => ["system", "status"] as const,
   systemConfig: () => ["system", "config"] as const,
+  s3Storage: () => ["s3-storage-config"] as const,
   discovery: (query: string, platform: string) => ["discovery-search", query, platform] as const,
 };
 

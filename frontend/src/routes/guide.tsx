@@ -219,7 +219,7 @@ socks5://103.1.2.3:1080`;
   function handleTabChange(next: string) {
     const tab = (GUIDE_TABS as readonly string[]).includes(next) ? (next as GuideTab) : "nodes";
     setActiveTab(tab);
-    void navigate({ search: tab === "nodes" ? {} : { tab }, replace: true });
+    void navigate({ search: tab === "nodes" ? {} : { tab }, replace: true, resetScroll: false });
   }
 
   return (

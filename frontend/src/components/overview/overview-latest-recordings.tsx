@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown } from "lucide-react";
 
@@ -11,7 +12,7 @@ import { useLang, useT } from "@/lib/i18n";
 import { formatRecordingTitle } from "@/lib/recording-display";
 import { cn } from "@/lib/utils";
 
-export function OverviewLatestRecordings({
+export const OverviewLatestRecordings = memo(function OverviewLatestRecordings({
   initialLoading,
   recordings,
   targetByRecording,
@@ -122,4 +123,4 @@ export function OverviewLatestRecordings({
       </div>
     </section>
   );
-}
+});

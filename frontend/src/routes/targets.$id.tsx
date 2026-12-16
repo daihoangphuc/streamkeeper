@@ -20,8 +20,9 @@ import { RecordingThumb } from "@/components/recording-thumb";
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
 import type { SessionOut } from "@/lib/api-types";
-import { useQuery } from "@tanstack/react-query";
-import { qk, useRepoQuery } from "@/lib/queries";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { invalidateLiveQueries, qk, useRepoQuery } from "@/lib/queries";
+import { patchTargetInCache, removeTargetsFromCache } from "@/lib/live-cache-patch";
 import { recordingsRepository } from "@/lib/repositories/recordings";
 import { targetsRepository } from "@/lib/repositories/targets";
 import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
@@ -82,6 +83,7 @@ function TargetDetailPage() {
   const routeSearch = Route.useSearch();
   const routeNavigate = Route.useNavigate();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const inspectUserId = isAdmin ? (routeSearch.inspectUser ?? null) : null;
   const inspectEmail = isAdmin ? (routeSearch.inspectEmail ?? null) : null;
   const isUserPreview = Boolean(inspectUserId && routeSearch.preview === "user");
@@ -143,14 +145,26 @@ function TargetDetailPage() {
     setActionError(null);
     try {
       if (kind === "toggle") {
-        await targetsRepository.update(target.id, { enabled: target.status === "paused" });
-        targetState.refetch();
+        const nextEnabled = target.status === "paused";
+        const prevStatus = target.status;
+        patchTargetInCache(queryClient, target.id, {
+          status: nextEnabled ? "active" : "paused",
+        });
+        try {
+          const updated = await targetsRepository.update(target.id, { enabled: nextEnabled });
+          patchTargetInCache(queryClient, target.id, updated);
+        } catch (err) {
+          patchTargetInCache(queryClient, target.id, { status: prevStatus });
+          throw err;
+        }
       } else if (kind === "stop") {
         await targetsRepository.stop(target.id);
         setConfirmStopOpen(false);
         sessionsState.refetch();
       } else {
         const result = await targetsRepository.remove(target.id);
+        removeTargetsFromCache(queryClient, [target.id]);
+        invalidateLiveQueries(["overview-live", "overview-storage", "overview-recordings"]);
         if (isAdmin) {
           toast.success(tr("target.deletedToast").replace("{username}", target.username), {
             description: tr("target.deletedToastDesc")
@@ -340,6 +354,7 @@ function TargetDetailPage() {
                     ...(isUserPreview ? {} : { preview: "user" }),
                   },
                   replace: true,
+                  resetScroll: false,
                 })
               }
             >

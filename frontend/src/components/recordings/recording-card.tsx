@@ -6,6 +6,7 @@ import { PlatformDot, StatusPill } from "@/components/badges";
 import { RecordingThumb } from "@/components/recording-thumb";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DeleteProgressBar } from "@/components/upload-progress";
+import { useDeleteProgress } from "@/hooks/use-live-events";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
@@ -46,13 +47,15 @@ export const RecordingCard = memo(function RecordingCard({
   onToggle: (id: string) => void;
   eager?: boolean;
   highPriority?: boolean;
-  progress: DeleteProgressSnapshot | null;
+  progress?: DeleteProgressSnapshot | null;
   isAdmin?: boolean;
 }) {
   const tr = useT();
   const lang = useLang();
   const r = row.recording;
-  const deleting = isDeleting(r) || Boolean(progress && progress.state !== "deleted");
+  const liveProgress = useDeleteProgress(r.id);
+  const activeProgress = progress ?? liveProgress;
+  const deleting = isDeleting(r) || Boolean(activeProgress && activeProgress.state !== "deleted");
   const watchedPct = getWatchProgressPct(r.id, r.duration_seconds);
   const title = formatRecordingTitle({
     recording: r,
@@ -163,7 +166,7 @@ export const RecordingCard = memo(function RecordingCard({
             {r.resolution ? ` · ${r.resolution}` : ""}
           </div>
         )}
-        {progress ? <DeleteProgressBar progress={progress} className="pt-1" /> : null}
+        {activeProgress ? <DeleteProgressBar progress={activeProgress} className="pt-1" /> : null}
       </div>
     </div>
   );

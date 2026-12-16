@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -15,7 +15,7 @@ import {
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { AdminGuard } from "@/components/admin-guard";
@@ -89,7 +89,8 @@ function StackStatusRow({ label, ok, detail }: { label: string; ok: boolean; det
 function AdRevenuePage() {
   const [days, setDays] = useState<AdRevenueWindowDays>(30);
   const [domainFilter, setDomainFilter] = useState<string>("default");
-  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+  const forceRefreshRef = useRef(false);
   const [indexNowBusy, setIndexNowBusy] = useState(false);
 
   async function handlePingIndexNow() {
@@ -108,18 +109,29 @@ function AdRevenuePage() {
     domainFilter === "default" ? undefined : domainFilter === "all" ? null : Number(domainFilter);
 
   const query = useQuery<AdminAdRevenueResponse, Error>({
-    queryKey: ["admin-ad-revenue", days, domainFilter, refreshNonce],
-    queryFn: () =>
-      getAdminAdRevenue({
+    queryKey: ["admin-ad-revenue", days, domainFilter],
+    queryFn: () => {
+      const refresh = forceRefreshRef.current;
+      forceRefreshRef.current = false;
+      return getAdminAdRevenue({
         days,
         domainId: domainIdArg,
-        refresh: refreshNonce > 0,
-      }),
+        refresh,
+      });
+    },
+    placeholderData: keepPreviousData,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
 
+  function handleManualRefresh() {
+    forceRefreshRef.current = true;
+    setManualRefreshing(true);
+    void query.refetch().finally(() => setManualRefreshing(false));
+  }
+
   const data = query.data;
+  const initialLoading = query.isPending && !data;
   const summary = data?.summary;
   const stack = data?.stackHealth;
   const maxPlacementRev = Math.max(
@@ -190,12 +202,12 @@ function AdRevenuePage() {
               type="button"
               size="sm"
               variant="outline"
-              disabled={query.isFetching}
-              onClick={() => setRefreshNonce((n) => n + 1)}
+              disabled={manualRefreshing}
+              onClick={handleManualRefresh}
               className="gap-1.5"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${query.isFetching ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 ${manualRefreshing ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
               Refresh
@@ -283,7 +295,7 @@ function AdRevenuePage() {
             featured
             icon={<DollarSign className="h-4 w-4" aria-hidden="true" />}
             label={`Adsterra Revenue (${days}d)`}
-            value={query.isPending || !summary ? "—" : fmtUsdSmart(summary.totalRevenue)}
+            value={initialLoading || !summary ? "—" : fmtUsdSmart(summary.totalRevenue)}
             accent="success"
             note={
               summary
@@ -295,7 +307,7 @@ function AdRevenuePage() {
             icon={<Eye className="h-4 w-4" aria-hidden="true" />}
             label={`Impressions (${days}d)`}
             value={
-              query.isPending || !summary ? "—" : summary.totalImpressions.toLocaleString("en-US")
+              initialLoading || !summary ? "—" : summary.totalImpressions.toLocaleString("en-US")
             }
             accent="signal"
             note={
@@ -307,7 +319,7 @@ function AdRevenuePage() {
           <Kpi
             icon={<TrendingUp className="h-4 w-4" aria-hidden="true" />}
             label="Average eCPM"
-            value={query.isPending || !summary ? "—" : fmtUsd(summary.avgCpm, 2, 3)}
+            value={initialLoading || !summary ? "—" : fmtUsd(summary.avgCpm, 2, 3)}
             accent="live"
             note={
               summary
@@ -318,7 +330,7 @@ function AdRevenuePage() {
           <Kpi
             icon={<Wallet className="h-4 w-4" aria-hidden="true" />}
             label={`PayPal Target ($${data?.payoutThresholdUsd ?? 25})`}
-            value={query.isPending || !summary ? "—" : `${summary.payoutProgressPct.toFixed(1)}%`}
+            value={initialLoading || !summary ? "—" : `${summary.payoutProgressPct.toFixed(1)}%`}
             accent="record"
             note={
               summary && data
@@ -348,7 +360,7 @@ function AdRevenuePage() {
               }
             />
             <div className="p-4 sm:p-5">
-              {query.isPending || !data ? (
+              {initialLoading || !data ? (
                 <div className="sk-shimmer h-64 rounded bg-surface-2" />
               ) : (
                 <AdRevenueTrend days={data.daily} summary={data.summary} />
@@ -517,7 +529,7 @@ function AdRevenuePage() {
               }
             />
             <div className="p-4 sm:p-5">
-              {query.isPending ? (
+              {initialLoading ? (
                 <div className="sk-shimmer h-40 rounded bg-surface-2" />
               ) : !data || data.byPlacement.length === 0 ? (
                 <p className="py-8 text-center text-xs text-muted-foreground">
@@ -573,7 +585,7 @@ function AdRevenuePage() {
               }
             />
             <div className="p-4 sm:p-5">
-              {query.isPending ? (
+              {initialLoading ? (
                 <div className="sk-shimmer h-40 rounded bg-surface-2" />
               ) : !data || data.byCountry.length === 0 ? (
                 <p className="py-8 text-center text-xs text-muted-foreground">

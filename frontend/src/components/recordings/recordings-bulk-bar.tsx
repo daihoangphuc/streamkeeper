@@ -1,10 +1,11 @@
+import { memo } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useT } from "@/lib/i18n";
 
-export function RecordingsBulkBar({
+export const RecordingsBulkBar = memo(function RecordingsBulkBar({
   visibleCount,
   selectedCount,
   allSelected,
@@ -63,9 +64,9 @@ export function RecordingsBulkBar({
       ) : null}
     </div>
   );
-}
+});
 
-export function RecordingsPagination({
+export const RecordingsPagination = memo(function RecordingsPagination({
   offset,
   limit,
   rowCount,
@@ -113,4 +114,4 @@ export function RecordingsPagination({
       </div>
     </div>
   );
-}
+});

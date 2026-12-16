@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Ban,
@@ -213,7 +213,392 @@ function AuthStatusBadge({ u }: { u: UserAdminItem }) {
   );
 }
 
-export function UsersList({
+function computeUserPermissions(
+  u: UserAdminItem,
+  currentUserId: string | undefined,
+  currentUserEmail: string | undefined,
+  canManageOwners: boolean,
+) {
+  const isSelf = Boolean(
+    currentUserId === u.id ||
+    (currentUserEmail && currentUserEmail.toLowerCase() === u.email.toLowerCase()),
+  );
+  const isProtectedTarget = Boolean((u.role === "owner" || u.is_env_admin) && !canManageOwners);
+  const canEdit = isSelf || !isProtectedTarget;
+  const canInspect = isSelf || !isProtectedTarget;
+  const canDelete = !isSelf && !u.is_env_admin && !isProtectedTarget;
+
+  const editTitle = !canEdit ? "Only primary administrators can edit this account" : undefined;
+
+  const deleteTitle = isSelf
+    ? "Cannot delete your own account"
+    : u.is_env_admin
+      ? "Cannot delete an account listed in ADMIN_EMAILS"
+      : isProtectedTarget
+        ? "Only primary administrators can delete this account"
+        : undefined;
+
+  const mergeTitle = !canDelete ? deleteTitle : `Merge data and delete ${u.email}`;
+
+  return { isSelf, canEdit, canInspect, canDelete, editTitle, mergeTitle, deleteTitle };
+}
+
+type UserRowProps = {
+  u: UserAdminItem;
+  currentUserId?: string;
+  currentUserEmail?: string;
+  canManageOwners: boolean;
+  onEdit: (user: UserAdminItem) => void;
+  onRevokePlan?: (user: UserAdminItem) => void;
+  onMerge: (user: UserAdminItem) => void;
+  onDelete: (user: UserAdminItem) => void;
+};
+
+const UserMobileCard = memo(function UserMobileCard({
+  u,
+  currentUserId,
+  currentUserEmail,
+  canManageOwners,
+  onEdit,
+  onRevokePlan,
+  onMerge,
+  onDelete,
+}: UserRowProps) {
+  const { isSelf, canEdit, canInspect, canDelete, editTitle, mergeTitle, deleteTitle } =
+    computeUserPermissions(u, currentUserId, currentUserEmail, canManageOwners);
+
+  return (
+    <div className="space-y-3 p-4">
+      <div className="flex min-w-0 items-center gap-3">
+        <UserAvatar u={u} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate font-medium text-foreground">
+              {u.name || u.email.split("@")[0]}
+            </span>
+            {isSelf ? (
+              <Badge
+                variant="outline"
+                className="border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary"
+              >
+                You
+              </Badge>
+            ) : null}
+          </div>
+          <span className="block truncate text-xs text-muted-foreground">
+            <bdi dir="ltr">{u.email}</bdi>
+          </span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <RoleBadge u={u} />
+        <PlanBadge u={u} />
+        <AuthStatusBadge u={u} />
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 rounded-xl border border-border-subtle bg-surface-2/60 p-3 text-xs tabular-nums">
+        <div>
+          <div className="data-label">Targets &amp; Recs</div>
+          <div className="mt-0.5 font-medium text-foreground">
+            {canInspect ? (
+              <Link
+                to="/users/$id"
+                params={{ id: u.id }}
+                className="hover:text-primary hover:underline"
+              >
+                {u.targets_count} /{" "}
+                {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
+                  ? "∞"
+                  : u.max_targets}{" "}
+                targets · {u.recordings_count} recs
+              </Link>
+            ) : (
+              <>
+                {u.targets_count} /{" "}
+                {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
+                  ? "∞"
+                  : u.max_targets}{" "}
+                targets · {u.recordings_count} recs
+              </>
+            )}
+          </div>
+        </div>
+        <div>
+          <div className="data-label">Storage / Joined</div>
+          <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+            {u.storage_channel_id || fmtShortDate(u.created_at)}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-end gap-1 border-t border-border-subtle pt-2.5">
+        {canInspect ? (
+          <Button
+            asChild
+            size="iconSm"
+            variant="ghost"
+            className="text-primary hover:bg-primary/10 hover:text-primary"
+          >
+            <Link
+              to="/users/$id"
+              params={{ id: u.id }}
+              title={`Inspect channels & recordings of ${u.email} (Read-only)`}
+              aria-label={`Inspect workspace of ${u.email}`}
+            >
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          size="iconSm"
+          variant="ghost"
+          disabled={!canEdit}
+          title={editTitle}
+          onClick={() => onEdit(u)}
+          aria-label={`Edit ${u.email}`}
+        >
+          <Edit2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+        </Button>
+        {onRevokePlan && !u.is_admin && !u.is_env_admin && !isSelf ? (
+          <Button
+            type="button"
+            size="iconSm"
+            variant="ghost"
+            className="text-warn hover:bg-warn/10 hover:text-warn"
+            title={`Revoke plan / Refund / Suspend ${u.email}`}
+            aria-label={`Revoke and refund ${u.email}`}
+            onClick={() => onRevokePlan(u)}
+          >
+            <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          size="iconSm"
+          variant="ghost"
+          className="text-signal hover:bg-signal/10 hover:text-signal"
+          disabled={!canDelete}
+          aria-label={`Merge data and delete ${u.email}`}
+          title={mergeTitle}
+          onClick={() => onMerge(u)}
+        >
+          <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          size="iconSm"
+          variant="ghost"
+          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+          disabled={!canDelete}
+          aria-label={`Delete ${u.email}`}
+          title={deleteTitle}
+          onClick={() => onDelete(u)}
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+        </Button>
+      </div>
+    </div>
+  );
+});
+
+const UserTableRow = memo(function UserTableRow({
+  u,
+  currentUserId,
+  currentUserEmail,
+  canManageOwners,
+  onEdit,
+  onRevokePlan,
+  onMerge,
+  onDelete,
+}: UserRowProps) {
+  const { isSelf, canEdit, canInspect, canDelete, editTitle, mergeTitle, deleteTitle } =
+    computeUserPermissions(u, currentUserId, currentUserEmail, canManageOwners);
+
+  return (
+    <tr className="transition-colors hover:bg-surface-2/55">
+      <td className="px-4 py-3">
+        <div className="flex items-center gap-3">
+          <UserAvatar u={u} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="truncate font-medium text-foreground">
+                {u.name || u.email.split("@")[0]}
+              </span>
+              {isSelf ? (
+                <Badge
+                  variant="outline"
+                  className="border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary"
+                >
+                  You
+                </Badge>
+              ) : null}
+            </div>
+            <span className="block max-w-[220px] truncate text-xs text-muted-foreground">
+              {u.email}
+            </span>
+          </div>
+        </div>
+      </td>
+
+      <td className="px-4 py-3">
+        <RoleBadge u={u} />
+      </td>
+
+      <td className="px-4 py-3">
+        <div className="space-y-0.5">
+          <PlanBadge u={u} />
+          {u.plan_expires_at ? (
+            <span className="block font-mono text-[10px] text-muted-foreground">
+              Exp: {fmtShortDate(u.plan_expires_at)}
+            </span>
+          ) : null}
+        </div>
+      </td>
+
+      <td className="px-4 py-3">
+        <AuthStatusBadge u={u} />
+      </td>
+
+      <td className="px-4 py-3">
+        {canInspect ? (
+          <Link
+            to="/users/$id"
+            params={{ id: u.id }}
+            className="group inline-block space-y-0.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            title={`Inspect channels & recordings of ${u.email} (Read-only)`}
+          >
+            <span className="inline-flex items-center gap-1 font-medium text-foreground group-hover:text-primary">
+              <Radio
+                className="h-3 w-3 text-muted-foreground group-hover:text-primary"
+                aria-hidden="true"
+              />
+              {u.targets_count} /{" "}
+              {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
+                ? "∞"
+                : u.max_targets}{" "}
+              targets
+            </span>
+            <span className="block text-[11px] text-muted-foreground group-hover:text-foreground">
+              {u.recordings_count} recordings
+            </span>
+          </Link>
+        ) : (
+          <div className="space-y-0.5 text-xs">
+            <span className="inline-flex items-center gap-1 font-medium text-foreground">
+              <Radio className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+              {u.targets_count} /{" "}
+              {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
+                ? "∞"
+                : u.max_targets}{" "}
+              targets
+            </span>
+            <span className="block text-[11px] text-muted-foreground">
+              {u.recordings_count} recordings
+            </span>
+          </div>
+        )}
+      </td>
+
+      <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
+        {u.storage_channel_id ? (
+          <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px]">
+            <Database className="h-3 w-3 text-signal" aria-hidden="true" />
+            {u.storage_channel_id}
+          </span>
+        ) : (
+          <span className="text-muted-foreground/60">—</span>
+        )}
+      </td>
+
+      <td className="px-4 py-3 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1">
+          <Calendar className="h-3 w-3" aria-hidden="true" />
+          {fmtShortDate(u.created_at)}
+        </span>
+      </td>
+
+      <td className="px-4 py-3 text-right">
+        <div className="flex items-center justify-end gap-1.5">
+          {canInspect ? (
+            <Button
+              asChild
+              size="sm"
+              variant="ghost"
+              className="h-8 w-8 px-0 text-primary hover:bg-primary/10 hover:text-primary"
+            >
+              <Link
+                to="/users/$id"
+                params={{ id: u.id }}
+                title={`Inspect channels & recordings of ${u.email} (Read-only)`}
+                aria-label={`Inspect workspace of ${u.email}`}
+              >
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="sr-only">Inspect</span>
+              </Link>
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-8 w-8 px-0"
+            disabled={!canEdit}
+            title={editTitle}
+            onClick={() => onEdit(u)}
+            aria-label={`Edit ${u.email}`}
+          >
+            <Edit2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <span className="sr-only">Edit</span>
+          </Button>
+          {onRevokePlan && !u.is_admin && !u.is_env_admin && !isSelf ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-8 w-8 px-0 text-warn hover:bg-warn/10 hover:text-warn"
+              title={`Revoke plan / Refund / Suspend ${u.email}`}
+              aria-label={`Revoke and refund ${u.email}`}
+              onClick={() => onRevokePlan(u)}
+            >
+              <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="sr-only">Revoke</span>
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-8 w-8 px-0 text-signal hover:bg-signal/10 hover:text-signal"
+            disabled={!canDelete}
+            aria-label={`Merge data and delete ${u.email}`}
+            title={mergeTitle}
+            onClick={() => onMerge(u)}
+          >
+            <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="sr-only">Merge</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-8 w-8 px-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+            disabled={!canDelete}
+            aria-label={`Delete ${u.email}`}
+            title={deleteTitle}
+            onClick={() => onDelete(u)}
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="sr-only">Delete</span>
+          </Button>
+        </div>
+      </td>
+    </tr>
+  );
+});
+
+export const UsersList = memo(function UsersList({
   users,
   total,
   page,
@@ -249,34 +634,6 @@ export function UsersList({
   onMerge: (user: UserAdminItem) => void;
   onDelete: (user: UserAdminItem) => void;
 }) {
-  const isSelfUser = (u: UserAdminItem) =>
-    Boolean(
-      currentUserId === u.id ||
-      (currentUserEmail && currentUserEmail.toLowerCase() === u.email.toLowerCase()),
-    );
-
-  const getPermissions = (u: UserAdminItem) => {
-    const isSelf = isSelfUser(u);
-    const isProtectedTarget = Boolean((u.role === "owner" || u.is_env_admin) && !canManageOwners);
-    const canEdit = isSelf || !isProtectedTarget;
-    const canInspect = isSelf || !isProtectedTarget;
-    const canDelete = !isSelf && !u.is_env_admin && !isProtectedTarget;
-
-    const editTitle = !canEdit ? "Only primary administrators can edit this account" : undefined;
-
-    const deleteTitle = isSelf
-      ? "Cannot delete your own account"
-      : u.is_env_admin
-        ? "Cannot delete an account listed in ADMIN_EMAILS"
-        : isProtectedTarget
-          ? "Only primary administrators can delete this account"
-          : undefined;
-
-    const mergeTitle = !canDelete ? deleteTitle : `Merge data and delete ${u.email}`;
-
-    return { isSelf, canEdit, canInspect, canDelete, editTitle, mergeTitle, deleteTitle };
-  };
-
   return (
     <div className="panel overflow-hidden">
       {isLoading ? (
@@ -314,148 +671,22 @@ export function UsersList({
           No users found matching criteria.
         </div>
       ) : (
-        <div className="sk-fade-in">
+        <div>
           {/* Mobile card view */}
           <div className="divide-y divide-border-subtle md:hidden">
-            {users.map((u) => {
-              const { isSelf, canEdit, canInspect, canDelete, editTitle, mergeTitle, deleteTitle } =
-                getPermissions(u);
-
-              return (
-                <div key={u.id} className="space-y-3 p-4">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <UserAvatar u={u} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate font-medium text-foreground">
-                          {u.name || u.email.split("@")[0]}
-                        </span>
-                        {isSelf ? (
-                          <Badge
-                            variant="outline"
-                            className="border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary"
-                          >
-                            You
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        <bdi dir="ltr">{u.email}</bdi>
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <RoleBadge u={u} />
-                    <PlanBadge u={u} />
-                    <AuthStatusBadge u={u} />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-border-subtle bg-surface-2/60 p-3 text-xs tabular-nums">
-                    <div>
-                      <div className="data-label">Targets &amp; Recs</div>
-                      <div className="mt-0.5 font-medium text-foreground">
-                        {canInspect ? (
-                          <Link
-                            to="/users/$id"
-                            params={{ id: u.id }}
-                            className="hover:text-primary hover:underline"
-                          >
-                            {u.targets_count} /{" "}
-                            {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
-                              ? "∞"
-                              : u.max_targets}{" "}
-                            targets · {u.recordings_count} recs
-                          </Link>
-                        ) : (
-                          <>
-                            {u.targets_count} /{" "}
-                            {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
-                              ? "∞"
-                              : u.max_targets}{" "}
-                            targets · {u.recordings_count} recs
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="data-label">Storage / Joined</div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                        {u.storage_channel_id || fmtShortDate(u.created_at)}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-1 border-t border-border-subtle pt-2.5">
-                    {canInspect ? (
-                      <Button
-                        asChild
-                        size="iconSm"
-                        variant="ghost"
-                        className="text-primary hover:bg-primary/10 hover:text-primary"
-                      >
-                        <Link
-                          to="/users/$id"
-                          params={{ id: u.id }}
-                          title={`Inspect channels & recordings of ${u.email} (Read-only)`}
-                          aria-label={`Inspect workspace of ${u.email}`}
-                        >
-                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        </Link>
-                      </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      size="iconSm"
-                      variant="ghost"
-                      disabled={!canEdit}
-                      title={editTitle}
-                      onClick={() => onEdit(u)}
-                      aria-label={`Edit ${u.email}`}
-                    >
-                      <Edit2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                    </Button>
-                    {onRevokePlan && !u.is_admin && !u.is_env_admin && !isSelf ? (
-                      <Button
-                        type="button"
-                        size="iconSm"
-                        variant="ghost"
-                        className="text-warn hover:bg-warn/10 hover:text-warn"
-                        title={`Revoke plan / Refund / Suspend ${u.email}`}
-                        aria-label={`Revoke and refund ${u.email}`}
-                        onClick={() => onRevokePlan(u)}
-                      >
-                        <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      size="iconSm"
-                      variant="ghost"
-                      className="text-signal hover:bg-signal/10 hover:text-signal"
-                      disabled={!canDelete}
-                      aria-label={`Merge data and delete ${u.email}`}
-                      title={mergeTitle}
-                      onClick={() => onMerge(u)}
-                    >
-                      <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="iconSm"
-                      variant="ghost"
-                      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      disabled={!canDelete}
-                      aria-label={`Delete ${u.email}`}
-                      title={deleteTitle}
-                      onClick={() => onDelete(u)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
+            {users.map((u) => (
+              <UserMobileCard
+                key={u.id}
+                u={u}
+                currentUserId={currentUserId}
+                currentUserEmail={currentUserEmail}
+                canManageOwners={canManageOwners}
+                onEdit={onEdit}
+                onRevokePlan={onRevokePlan}
+                onMerge={onMerge}
+                onDelete={onDelete}
+              />
+            ))}
           </div>
 
           {/* Desktop table view */}
@@ -491,201 +722,19 @@ export function UsersList({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle tabular-nums">
-                {users.map((u) => {
-                  const {
-                    isSelf,
-                    canEdit,
-                    canInspect,
-                    canDelete,
-                    editTitle,
-                    mergeTitle,
-                    deleteTitle,
-                  } = getPermissions(u);
-
-                  return (
-                    <tr key={u.id} className="transition-colors hover:bg-surface-2/55">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <UserAvatar u={u} />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="truncate font-medium text-foreground">
-                                {u.name || u.email.split("@")[0]}
-                              </span>
-                              {isSelf ? (
-                                <Badge
-                                  variant="outline"
-                                  className="border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary"
-                                >
-                                  You
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <span className="block max-w-[220px] truncate text-xs text-muted-foreground">
-                              {u.email}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3">
-                        <RoleBadge u={u} />
-                      </td>
-
-                      <td className="px-4 py-3">
-                        <div className="space-y-0.5">
-                          <PlanBadge u={u} />
-                          {u.plan_expires_at ? (
-                            <span className="block font-mono text-[10px] text-muted-foreground">
-                              Exp: {fmtShortDate(u.plan_expires_at)}
-                            </span>
-                          ) : null}
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3">
-                        <AuthStatusBadge u={u} />
-                      </td>
-
-                      <td className="px-4 py-3">
-                        {canInspect ? (
-                          <Link
-                            to="/users/$id"
-                            params={{ id: u.id }}
-                            className="group inline-block space-y-0.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            title={`Inspect channels & recordings of ${u.email} (Read-only)`}
-                          >
-                            <span className="inline-flex items-center gap-1 font-medium text-foreground group-hover:text-primary">
-                              <Radio
-                                className="h-3 w-3 text-muted-foreground group-hover:text-primary"
-                                aria-hidden="true"
-                              />
-                              {u.targets_count} /{" "}
-                              {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
-                                ? "∞"
-                                : u.max_targets}{" "}
-                              targets
-                            </span>
-                            <span className="block text-[11px] text-muted-foreground group-hover:text-foreground">
-                              {u.recordings_count} recordings
-                            </span>
-                          </Link>
-                        ) : (
-                          <div className="space-y-0.5 text-xs">
-                            <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                              <Radio className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-                              {u.targets_count} /{" "}
-                              {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
-                                ? "∞"
-                                : u.max_targets}{" "}
-                              targets
-                            </span>
-                            <span className="block text-[11px] text-muted-foreground">
-                              {u.recordings_count} recordings
-                            </span>
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                        {u.storage_channel_id ? (
-                          <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px]">
-                            <Database className="h-3 w-3 text-signal" aria-hidden="true" />
-                            {u.storage_channel_id}
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground/60">—</span>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-3 text-xs text-muted-foreground">
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="h-3 w-3" aria-hidden="true" />
-                          {fmtShortDate(u.created_at)}
-                        </span>
-                      </td>
-
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {canInspect ? (
-                            <Button
-                              asChild
-                              size="sm"
-                              variant="ghost"
-                              className="h-8 w-8 px-0 text-primary hover:bg-primary/10 hover:text-primary"
-                            >
-                              <Link
-                                to="/users/$id"
-                                params={{ id: u.id }}
-                                title={`Inspect channels & recordings of ${u.email} (Read-only)`}
-                                aria-label={`Inspect workspace of ${u.email}`}
-                              >
-                                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span className="sr-only">Inspect</span>
-                              </Link>
-                            </Button>
-                          ) : null}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 px-0"
-                            disabled={!canEdit}
-                            title={editTitle}
-                            onClick={() => onEdit(u)}
-                            aria-label={`Edit ${u.email}`}
-                          >
-                            <Edit2
-                              className="h-3.5 w-3.5 text-muted-foreground"
-                              aria-hidden="true"
-                            />
-                            <span className="sr-only">Edit</span>
-                          </Button>
-                          {onRevokePlan && !u.is_admin && !u.is_env_admin && !isSelf ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              className="h-8 w-8 px-0 text-warn hover:bg-warn/10 hover:text-warn"
-                              title={`Revoke plan / Refund / Suspend ${u.email}`}
-                              aria-label={`Revoke and refund ${u.email}`}
-                              onClick={() => onRevokePlan(u)}
-                            >
-                              <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span className="sr-only">Revoke</span>
-                            </Button>
-                          ) : null}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 px-0 text-signal hover:bg-signal/10 hover:text-signal"
-                            disabled={!canDelete}
-                            aria-label={`Merge data and delete ${u.email}`}
-                            title={mergeTitle}
-                            onClick={() => onMerge(u)}
-                          >
-                            <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span className="sr-only">Merge</span>
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 px-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                            disabled={!canDelete}
-                            aria-label={`Delete ${u.email}`}
-                            title={deleteTitle}
-                            onClick={() => onDelete(u)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span className="sr-only">Delete</span>
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {users.map((u) => (
+                  <UserTableRow
+                    key={u.id}
+                    u={u}
+                    currentUserId={currentUserId}
+                    currentUserEmail={currentUserEmail}
+                    canManageOwners={canManageOwners}
+                    onEdit={onEdit}
+                    onRevokePlan={onRevokePlan}
+                    onMerge={onMerge}
+                    onDelete={onDelete}
+                  />
+                ))}
               </tbody>
             </table>
           </div>
@@ -724,4 +773,4 @@ export function UsersList({
       ) : null}
     </div>
   );
-}
+});

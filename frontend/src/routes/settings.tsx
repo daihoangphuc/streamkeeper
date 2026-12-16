@@ -1,5 +1,6 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ShieldCheck,
   Loader2,
@@ -30,6 +31,7 @@ import {
   type ProbeResult,
 } from "@/lib/health-api";
 import { usersRepository, type UserS3StorageOut } from "@/lib/repositories/users";
+import { qk } from "@/lib/queries";
 import { useT } from "@/lib/i18n";
 import { AdminGuard } from "@/components/admin-guard";
 import { useBffSession } from "@/lib/bff-auth";
@@ -402,10 +404,9 @@ function BackendDiagnosticsPanel() {
 /* -------------------------------------------------------------------------- */
 
 function S3ByosArchivePanel() {
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [stored, setStored] = useState<UserS3StorageOut | null>(null);
   const [endpointUrl, setEndpointUrl] = useState("");
   const [region, setRegion] = useState("auto");
   const [bucket, setBucket] = useState("");
@@ -413,28 +414,32 @@ function S3ByosArchivePanel() {
   const [accessKeyId, setAccessKeyId] = useState("");
   const [secretAccessKey, setSecretAccessKey] = useState("");
   const [statusMsg, setStatusMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const hydratedRef = useRef(false);
 
-  const loadConfig = useCallback(async () => {
-    setLoading(true);
-    try {
-      const cfg = await usersRepository.getS3Storage();
-      setStored(cfg);
-      setEndpointUrl(cfg.endpoint_url ?? "");
-      setRegion(cfg.region ?? "auto");
-      setBucket(cfg.bucket ?? "");
-      setPrefix(cfg.prefix ?? "");
-      setAccessKeyId("");
-      setSecretAccessKey("");
-    } catch (err) {
-      setStatusMsg({ kind: "error", text: describeApiError(err).message });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const s3Query = useQuery<UserS3StorageOut>({
+    queryKey: qk.s3Storage(),
+    queryFn: () => usersRepository.getS3Storage(),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const stored = s3Query.data ?? null;
 
   useEffect(() => {
-    void loadConfig();
-  }, [loadConfig]);
+    if (s3Query.data && !hydratedRef.current) {
+      hydratedRef.current = true;
+      setEndpointUrl(s3Query.data.endpoint_url ?? "");
+      setRegion(s3Query.data.region ?? "auto");
+      setBucket(s3Query.data.bucket ?? "");
+      setPrefix(s3Query.data.prefix ?? "");
+    }
+  }, [s3Query.data]);
+
+  useEffect(() => {
+    if (s3Query.error) {
+      setStatusMsg({ kind: "error", text: describeApiError(s3Query.error).message });
+    }
+  }, [s3Query.error]);
 
   async function saveConfig(e: React.FormEvent) {
     e.preventDefault();
@@ -450,7 +455,7 @@ function S3ByosArchivePanel() {
         access_key_id: accessKeyId.trim() || undefined,
         secret_access_key: secretAccessKey.trim() || undefined,
       });
-      setStored(saved);
+      queryClient.setQueryData(qk.s3Storage(), saved);
       setAccessKeyId("");
       setSecretAccessKey("");
       const msg = "S3 Archive configuration saved (credentials encrypted at rest).";
@@ -496,7 +501,7 @@ function S3ByosArchivePanel() {
     setStatusMsg(null);
     try {
       const cleared = await usersRepository.updateS3Storage({ clear: true });
-      setStored(cleared);
+      queryClient.setQueryData(qk.s3Storage(), cleared);
       setEndpointUrl("");
       setRegion("auto");
       setBucket("");
@@ -515,7 +520,7 @@ function S3ByosArchivePanel() {
     }
   }
 
-  if (loading) {
+  if (s3Query.isPending && !stored) {
     return <div className="sk-shimmer h-36 rounded-md bg-surface-2" />;
   }
 

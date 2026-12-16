@@ -33,7 +33,8 @@ import type { ExportJobOut, RecordingOut, SessionOut, TargetOut } from "@/lib/ap
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
 import { getResumeSeconds, getWatchProgress } from "@/lib/player-prefs";
-import { getGlobalQueryClient, qk } from "@/lib/queries";
+import { getGlobalQueryClient, invalidateLiveQueries, qk } from "@/lib/queries";
+import { patchRecordingInCache, removeRecordingsFromCache } from "@/lib/live-cache-patch";
 import {
   deleteProgressPercent,
   formatRecordingTitle,
@@ -278,6 +279,13 @@ function RecordingDetail() {
     setActionError(null);
     try {
       await recordingsRepository.remove(recording.id);
+      const qc = getGlobalQueryClient();
+      if (isAdmin) {
+        patchRecordingInCache(qc, recording.id, { state: "deleting" });
+      } else {
+        removeRecordingsFromCache(qc, [recording.id]);
+      }
+      invalidateLiveQueries(["overview-recordings", "overview-storage"]);
       toast.success(
         isAdmin ? "Delete request accepted (202 accepted)" : tr("recording.deletedToast"),
         isAdmin
@@ -782,6 +790,7 @@ function RecordingDetail() {
                     ...(isUserPreview ? {} : { preview: "user" }),
                   },
                   replace: true,
+                  resetScroll: false,
                 })
               }
             >
@@ -974,8 +983,8 @@ function RecordingDetail() {
         <div
           className={
             hasSidebar
-              ? "sk-fade-in grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]"
-              : "sk-fade-in mx-auto w-full max-w-5xl"
+              ? "grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]"
+              : "mx-auto w-full max-w-5xl"
           }
         >
           <section className="panel overflow-hidden">

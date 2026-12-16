@@ -1,5 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { Loader2, Plus, RefreshCw, Send, Trash2, Webhook as WebhookIcon } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { lazyToast as toast } from "@/lib/lazy-toast";
@@ -8,7 +9,8 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { describeApiError } from "@/lib/api-client";
 import type { TargetOut, WebhookOut, EventType } from "@/lib/api-types";
 import { webhooksRepository } from "@/lib/repositories/webhooks";
-import { useTargets, useWebhooks } from "@/lib/queries";
+import { prependWebhookInCache, removeWebhookFromCache } from "@/lib/live-cache-patch";
+import { qk, useTargets, useWebhooks } from "@/lib/queries";
 import { indexBy } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +58,8 @@ const EVENT_CATALOG: EventType[] = [
 
 function WebhooksPage() {
   const tr = useT();
+  const queryClient = useQueryClient();
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const webhooksState = useWebhooks();
   const targetsState = useTargets();
 
@@ -63,6 +67,27 @@ function WebhooksPage() {
   const targetById = useMemo(
     () => indexBy(targetsState.data ?? [], (t) => t.id),
     [targetsState.data],
+  );
+
+  const handleManualRefresh = useCallback(() => {
+    setManualRefreshing(true);
+    void queryClient
+      .refetchQueries({ queryKey: qk.webhooks(), type: "active" })
+      .finally(() => setManualRefreshing(false));
+  }, [queryClient]);
+
+  const handleWebhookCreated = useCallback(
+    (created: WebhookOut) => {
+      prependWebhookInCache(queryClient, created);
+    },
+    [queryClient],
+  );
+
+  const handleWebhookDeleted = useCallback(
+    (id: string) => {
+      removeWebhookFromCache(queryClient, id);
+    },
+    [queryClient],
   );
 
   return (
@@ -80,16 +105,16 @@ function WebhooksPage() {
               type="button"
               size="sm"
               variant="outline"
-              onClick={webhooksState.refetch}
-              disabled={webhooksState.loading}
+              onClick={handleManualRefresh}
+              disabled={manualRefreshing}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${webhooksState.loading ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 ${manualRefreshing ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />{" "}
               Refresh
             </Button>
-            <NewWebhookDialog targets={targetsState.data ?? []} onCreated={webhooksState.refetch} />
+            <NewWebhookDialog targets={targetsState.data ?? []} onCreated={handleWebhookCreated} />
           </div>
         }
       />
@@ -117,7 +142,7 @@ function WebhooksPage() {
                   targetUsername={
                     w.target_id ? (targetById.get(w.target_id)?.username ?? null) : null
                   }
-                  onChanged={webhooksState.refetch}
+                  onDeleted={handleWebhookDeleted}
                 />
               ))}
             </div>
@@ -133,14 +158,14 @@ function WebhooksPage() {
   );
 }
 
-function WebhookRow({
+const WebhookRow = memo(function WebhookRow({
   webhook,
   targetUsername,
-  onChanged,
+  onDeleted,
 }: {
   webhook: WebhookOut;
   targetUsername: string | null;
-  onChanged: () => void;
+  onDeleted: (id: string) => void;
 }) {
   const tr = useT();
   const [busy, setBusy] = useState(false);
@@ -173,7 +198,7 @@ function WebhookRow({
       await webhooksRepository.remove(webhook.id);
       toast.success("Webhook removed", { description: webhook.url });
       setConfirmOpen(false);
-      onChanged();
+      onDeleted(webhook.id);
     } catch (err) {
       setError(err);
       const info = describeApiError(err);
@@ -272,9 +297,15 @@ function WebhookRow({
       </div>
     </div>
   );
-}
+});
 
-function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCreated: () => void }) {
+function NewWebhookDialog({
+  targets,
+  onCreated,
+}: {
+  targets: TargetOut[];
+  onCreated: (created: WebhookOut) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
@@ -294,7 +325,7 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
     setSubmitting(true);
     setError(null);
     try {
-      await webhooksRepository.create({
+      const created = await webhooksRepository.create({
         url: url.trim(),
         event_types: events,
         target_id: scope === "all" ? null : scope,
@@ -303,7 +334,7 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
       setOpen(false);
       setUrl("");
       setSecret("");
-      onCreated();
+      onCreated(created);
     } catch (err) {
       setError(err);
     } finally {

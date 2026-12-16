@@ -8,6 +8,7 @@ import type {
 } from "@/components/recordings/recording-card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DeleteProgressBar } from "@/components/upload-progress";
+import { useDeleteProgress } from "@/hooks/use-live-events";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { type I18nKey, type Lang, type TranslationParams, useLang, useT } from "@/lib/i18n";
 import {
@@ -40,7 +41,7 @@ const RecordingsListRow = memo(function RecordingsListRow({
 }: {
   row: JoinedRecording;
   isSelected: boolean;
-  progress: DeleteProgressSnapshot | null;
+  progress?: DeleteProgressSnapshot | null;
   onToggle: (id: string) => void;
   isAdmin: boolean;
   gridClass: string;
@@ -49,6 +50,8 @@ const RecordingsListRow = memo(function RecordingsListRow({
   unknownTargetLabel: string;
   deferRender?: boolean;
 }) {
+  const liveProgress = useDeleteProgress(row.recording.id);
+  const activeProgress = progress ?? liveProgress;
   const title = formatRecordingTitle({
     recording: row.recording,
     session: row.session,
@@ -113,12 +116,12 @@ const RecordingsListRow = memo(function RecordingsListRow({
           </span>
         </div>
       </div>
-      {progress ? <DeleteProgressBar progress={progress} className="mt-2" /> : null}
+      {activeProgress ? <DeleteProgressBar progress={activeProgress} className="mt-2" /> : null}
     </div>
   );
 });
 
-export function RecordingsListTable({
+export const RecordingsListTable = memo(function RecordingsListTable({
   rows,
   selected,
   deleteProgress,
@@ -127,7 +130,7 @@ export function RecordingsListTable({
 }: {
   rows: JoinedRecording[];
   selected: Set<string>;
-  deleteProgress: Record<string, DeleteProgressSnapshot | undefined>;
+  deleteProgress?: Record<string, DeleteProgressSnapshot | undefined>;
   onToggle: (id: string) => void;
   isAdmin?: boolean;
 }) {
@@ -157,7 +160,7 @@ export function RecordingsListTable({
             key={row.recording.id}
             row={row}
             isSelected={selected.has(row.recording.id)}
-            progress={deleteProgress[row.recording.id] ?? null}
+            progress={deleteProgress?.[row.recording.id] ?? null}
             onToggle={onToggle}
             isAdmin={isAdmin}
             gridClass={gridClass}
@@ -170,4 +173,4 @@ export function RecordingsListTable({
       </div>
     </section>
   );
-}
+});
