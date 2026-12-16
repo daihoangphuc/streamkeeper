@@ -2,199 +2,199 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
-    <loc>https://streamkeeper.dpdns.org/</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/ja</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/ja</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/ko</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/ko</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/zh-cn</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/zh-cn</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/zh-tw</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/zh-tw</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/es</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/es</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/pt</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/pt</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/ru</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/ru</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/tr</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/tr</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/ar</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/ar</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/ms</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.dpdns.org/" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.dpdns.org/ja" />
-    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.dpdns.org/ko" />
-    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.dpdns.org/zh-cn" />
-    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.dpdns.org/zh-tw" />
-    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.dpdns.org/es" />
-    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.dpdns.org/pt" />
-    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.dpdns.org/ru" />
-    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.dpdns.org/tr" />
-    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.dpdns.org/ar" />
-    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.dpdns.org/ms" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.dpdns.org/" />
+    <loc>https://streamkeeper.loc.cc/ms</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://streamkeeper.loc.cc/" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://streamkeeper.loc.cc/ja" />
+    <xhtml:link rel="alternate" hreflang="ko" href="https://streamkeeper.loc.cc/ko" />
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://streamkeeper.loc.cc/zh-cn" />
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://streamkeeper.loc.cc/zh-tw" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://streamkeeper.loc.cc/es" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://streamkeeper.loc.cc/pt" />
+    <xhtml:link rel="alternate" hreflang="ru" href="https://streamkeeper.loc.cc/ru" />
+    <xhtml:link rel="alternate" hreflang="tr" href="https://streamkeeper.loc.cc/tr" />
+    <xhtml:link rel="alternate" hreflang="ar" href="https://streamkeeper.loc.cc/ar" />
+    <xhtml:link rel="alternate" hreflang="ms" href="https://streamkeeper.loc.cc/ms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://streamkeeper.loc.cc/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/privacy</loc>
+    <loc>https://streamkeeper.loc.cc/privacy</loc>
     <changefreq>monthly</changefreq>
     <priority>0.4</priority>
   </url>
   <url>
-    <loc>https://streamkeeper.dpdns.org/terms</loc>
+    <loc>https://streamkeeper.loc.cc/terms</loc>
     <changefreq>monthly</changefreq>
     <priority>0.4</priority>
   </url>

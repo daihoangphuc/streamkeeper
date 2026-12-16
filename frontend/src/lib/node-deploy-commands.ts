@@ -5,7 +5,7 @@
  * 1-shot snippets always stay consistent, properly quoted, and unit-testable.
  */
 
-export const DEFAULT_CONSOLE_ORIGIN = "https://streamkeeper.dpdns.org";
+export const DEFAULT_CONSOLE_ORIGIN = "https://streamkeeper.loc.cc";
 export const EDGE_WORKER_DOCKER_IMAGE =
   "ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest";
 
@@ -565,7 +565,7 @@ export function buildSmolAutoDeploySnippet(opts: SmolAutoDeployOptions = {}): st
       : trimmedToken
     : "<WORKER_AUTH_TOKEN>";
   const masterApiUrl = stripTrailingSlashes(
-    (opts.masterApiUrl ?? "").trim() || "https://origin.streamkeeper.dpdns.org",
+    (opts.masterApiUrl ?? "").trim() || "https://origin.streamkeeper.loc.cc",
   );
   const region = (opts.region ?? "").trim() || "default";
   const slots = clampSlots(opts.maxSlots ?? SMOL_RECOMMENDED_MAX_SLOTS);
@@ -573,7 +573,7 @@ export function buildSmolAutoDeploySnippet(opts: SmolAutoDeployOptions = {}): st
   const memoryMib = clampSmolMemoryMib(opts.memoryMib);
 
   const isAllDefaults =
-    masterApiUrl === "https://origin.streamkeeper.dpdns.org" &&
+    masterApiUrl === "https://origin.streamkeeper.loc.cc" &&
     region === "default" &&
     slots === SMOL_RECOMMENDED_MAX_SLOTS &&
     cpus === SMOL_DEFAULT_CPUS &&

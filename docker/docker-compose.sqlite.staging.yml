@@ -16,7 +16,7 @@ services:
     environment:
       ENV: staging
       LOG_LEVEL: ${LOG_LEVEL:-DEBUG}
-      TRUSTED_HOSTS: ${STAGING_TRUSTED_HOSTS:-staging.streamkeeper.dpdns.org},localhost,127.0.0.1,api
+      TRUSTED_HOSTS: ${STAGING_TRUSTED_HOSTS:-staging.streamkeeper.loc.cc},localhost,127.0.0.1,api
     restart: unless-stopped
     stop_grace_period: 30s
     healthcheck:
@@ -52,7 +52,7 @@ services:
     cpus: 0.25
     environment:
       ENV: staging
-      TRUSTED_HOSTS: ${STAGING_TRUSTED_HOSTS:-staging.streamkeeper.dpdns.org},localhost,127.0.0.1,api
+      TRUSTED_HOSTS: ${STAGING_TRUSTED_HOSTS:-staging.streamkeeper.loc.cc},localhost,127.0.0.1,api
       # Published strictly on 127.0.0.1:8088 behind host cloudflared/reverse proxy (Docker bridge NAT).
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
     restart: unless-stopped

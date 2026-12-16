@@ -8,7 +8,7 @@
   "preview_urls": false,
   "routes": [
     {
-      "pattern": "resolver.streamkeeper.dpdns.org",
+      "pattern": "resolver.streamkeeper.loc.cc",
       "custom_domain": true
     }
   ],

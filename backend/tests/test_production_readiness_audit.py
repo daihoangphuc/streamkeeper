@@ -311,7 +311,7 @@ def test_ssrf_proxies_metrics_auth_healthz_sanitized_and_log_masking(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_settings_production_defaults_to_dpdns_and_has_no_auth0_fields() -> None:
+async def test_settings_production_defaults_to_loc_cc_and_has_no_auth0_fields() -> None:
     s = Settings(
         env="production",
         secret_key="strong-secret-key-longer-than-16-chars",
@@ -319,8 +319,8 @@ async def test_settings_production_defaults_to_dpdns_and_has_no_auth0_fields() -
     )
     assert not hasattr(s, "auth0_domain")
     assert not hasattr(s, "auth0_audience")
-    assert "streamkeeper.dpdns.org" in s.trusted_hosts
-    assert "origin.streamkeeper.dpdns.org" in s.trusted_hosts
+    assert "streamkeeper.loc.cc" in s.trusted_hosts
+    assert "origin.streamkeeper.loc.cc" in s.trusted_hosts
 
 
 def test_upload_export_file_streams_valid_mp4_without_eof_415(tmp_path: Path) -> None:

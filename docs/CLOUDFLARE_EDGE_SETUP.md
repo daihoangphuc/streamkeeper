@@ -40,7 +40,7 @@ python scripts/cloudflare_setup.py --apply --admin-emails "you@example.com"
 - *(Tùy chọn)* Thêm biến `UPTIME_ALERT_COOLDOWN_SECONDS=900` (15 phút) trong Cloudflare Worker Settings → Variables.
 
 ### B. Cloudflare Turnstile — CAPTCHA ẩn miễn phí cho đăng nhập API Key
-1. Tạo widget **Managed** cho `streamkeeper.dpdns.org` (bằng script mục 1 hoặc **Dashboard → Turnstile → Add widget**).
+1. Tạo widget **Managed** cho `streamkeeper.loc.cc` (bằng script mục 1 hoặc **Dashboard → Turnstile → Add widget**).
 2. Gắn biến & secret vào Worker `streamkeeper-console`:
    - Variable `TURNSTILE_SITE_KEY`: `<site-key>` (Dashboard → Workers → `streamkeeper-console` → Settings → Variables)
    - Secret `TURNSTILE_SECRET_KEY`: chạy `npx wrangler secret put TURNSTILE_SECRET_KEY`
@@ -82,4 +82,4 @@ python scripts/cloudflare_setup.py --apply --admin-emails "you@example.com"
   6. Rate Limit Free Tier: tối đa **10 request / 10 giây / IP** trên `/bff/login*` và `POST /api/v1/billing/orders`.
 
 ### F. Cloudflare Zero Trust Access cho Staging (Free tối đa 50 user)
-- Chạy `scripts/cloudflare_setup.py --apply --admin-emails "email1@...,email2@..."` (hoặc tạo thủ công tại **Zero Trust → Access → Applications → Add an application → Self-hosted** cho `staging.streamkeeper.dpdns.org`).
+- Chạy `scripts/cloudflare_setup.py --apply --admin-emails "email1@...,email2@..."` (hoặc tạo thủ công tại **Zero Trust → Access → Applications → Add an application → Self-hosted** cho `staging.streamkeeper.loc.cc`).

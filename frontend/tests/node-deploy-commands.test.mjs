@@ -32,25 +32,22 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     );
 
     assert.equal(
-      mod.getEdgeInstallScriptUrl("https://streamkeeper.dpdns.org///"),
-      "https://streamkeeper.dpdns.org/install-edge.sh",
+      mod.getEdgeInstallScriptUrl("https://streamkeeper.loc.cc///"),
+      "https://streamkeeper.loc.cc/install-edge.sh",
     );
 
     const token = "tok_abcdefghijklmnopqrstuvwxyz123456";
     const copyCmd = mod.buildLinuxOneShotCommand({
-      scriptUrl: "https://streamkeeper.dpdns.org/install-edge.sh",
-      masterApiUrl: "https://origin.streamkeeper.dpdns.org/",
+      scriptUrl: "https://streamkeeper.loc.cc/install-edge.sh",
+      masterApiUrl: "https://origin.streamkeeper.loc.cc/",
       nodeName: "edge-us-la-01",
       region: "default",
       maxSlots: 4,
       workerAuthToken: token,
       maskToken: false,
     });
-    assert.match(
-      copyCmd,
-      /^curl -fsSL 'https:\/\/streamkeeper\.dpdns\.org\/install-edge\.sh' \| \\/,
-    );
-    assert.match(copyCmd, /MASTER_API_URL='https:\/\/origin\.streamkeeper\.dpdns\.org' \\/);
+    assert.match(copyCmd, /^curl -fsSL 'https:\/\/streamkeeper\.loc\.cc\/install-edge\.sh' \| \\/);
+    assert.match(copyCmd, /MASTER_API_URL='https:\/\/origin\.streamkeeper\.loc\.cc' \\/);
     assert.match(copyCmd, /NODE_NAME='edge-us-la-01' \\/);
     assert.match(copyCmd, /NODE_REGION='default' \\/);
     assert.match(copyCmd, /MAX_CONCURRENT_SLOTS=4 \\/);
@@ -58,8 +55,8 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.match(copyCmd, /\n {2}bash$/);
 
     const maskedCmd = mod.buildLinuxOneShotCommand({
-      scriptUrl: "https://streamkeeper.dpdns.org/install-edge.sh",
-      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      scriptUrl: "https://streamkeeper.loc.cc/install-edge.sh",
+      masterApiUrl: "https://origin.streamkeeper.loc.cc",
       nodeName: "edge-us-la-01",
       region: "us",
       maxSlots: 999,
@@ -71,8 +68,8 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.match(maskedCmd, /WORKER_AUTH_TOKEN='tok_abcd…123456' \\/);
 
     const defaultNameCmd = mod.buildLinuxOneShotCommand({
-      scriptUrl: "https://streamkeeper.dpdns.org/install-edge.sh",
-      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      scriptUrl: "https://streamkeeper.loc.cc/install-edge.sh",
+      masterApiUrl: "https://origin.streamkeeper.loc.cc",
       nodeName: "   ",
       region: "",
       maxSlots: 0,
@@ -98,7 +95,7 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.match(opsCmds.stop, /sk-edge.*stop$/);
 
     const paasCopy = mod.buildPaasEnvSnippet({
-      masterApiUrl: "https://origin.streamkeeper.dpdns.org///",
+      masterApiUrl: "https://origin.streamkeeper.loc.cc///",
       nodeName: "edge-nf-eu-01",
       region: "default",
       maxSlots: 6,
@@ -106,7 +103,7 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
       claimPollInterval: 12,
       maskToken: false,
     });
-    assert.match(paasCopy, /^MASTER_API_URL=https:\/\/origin\.streamkeeper\.dpdns\.org$/m);
+    assert.match(paasCopy, /^MASTER_API_URL=https:\/\/origin\.streamkeeper\.loc\.cc$/m);
     assert.match(paasCopy, /^NODE_NAME=edge-nf-eu-01$/m);
     assert.match(paasCopy, /^MAX_CONCURRENT_SLOTS=6$/m);
     assert.match(paasCopy, new RegExp(`^WORKER_AUTH_TOKEN=${token}$`, "m"));
@@ -122,7 +119,7 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     );
 
     const paasAuto = mod.buildPaasEnvSnippet({
-      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      masterApiUrl: "https://origin.streamkeeper.loc.cc",
       nodeName: "edge-nf-03",
       region: "default",
       maxSlots: 6,
@@ -133,7 +130,7 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.match(paasAuto, /^CLAIM_POLL_INTERVAL=auto$/m);
 
     const paasPlaceholder = mod.buildPaasEnvSnippet({
-      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      masterApiUrl: "https://origin.streamkeeper.loc.cc",
       nodeName: "edge-nf-03",
       region: "default",
       maxSlots: 6,
@@ -185,7 +182,7 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.equal(mod.computeExistingNodePollInterval(fleet, fleet[2]), 15);
 
     const paasMasked = mod.buildPaasEnvSnippet({
-      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      masterApiUrl: "https://origin.streamkeeper.loc.cc",
       nodeName: "edge-nf-eu-01",
       region: "default",
       maxSlots: 6,
@@ -244,7 +241,7 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.equal(mod.computeExistingNodePollInterval(smolFleet, smolFleet[4]), 34);
 
     const smolCopy = mod.buildSmolOneShotCommand({
-      masterApiUrl: "https://origin.streamkeeper.dpdns.org///",
+      masterApiUrl: "https://origin.streamkeeper.loc.cc///",
       nodeName: "edge-13614299",
       region: "default",
       maxSlots: 10,
@@ -261,7 +258,7 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.match(smolCopy, /--memory 2048 \\/);
     assert.match(smolCopy, /--network \\/);
     assert.match(smolCopy, /--disk-durability deferred \\/);
-    assert.match(smolCopy, /-e MASTER_API_URL='https:\/\/origin\.streamkeeper\.dpdns\.org' \\/);
+    assert.match(smolCopy, /-e MASTER_API_URL='https:\/\/origin\.streamkeeper\.loc\.cc' \\/);
     assert.match(smolCopy, /-e NODE_NAME='edge-13614299' \\/);
     assert.match(smolCopy, /-e NODE_REGION='default' \\/);
     assert.match(smolCopy, /-e MAX_CONCURRENT_SLOTS=10 \\/);
@@ -279,7 +276,7 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     );
 
     const smolMasked = mod.buildSmolOneShotCommand({
-      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      masterApiUrl: "https://origin.streamkeeper.loc.cc",
       nodeName: "edge-smol-01",
       region: "us",
       maxSlots: 8,
@@ -296,7 +293,7 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.match(smolMasked, /-e CLAIM_POLL_INTERVAL='1\.5' \\/);
 
     const smolPlaceholder = mod.buildSmolOneShotCommand({
-      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      masterApiUrl: "https://origin.streamkeeper.loc.cc",
       nodeName: "",
       maxSlots: 8,
       workerAuthToken: "",

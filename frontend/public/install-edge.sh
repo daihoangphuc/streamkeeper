@@ -22,7 +22,7 @@ GHCR_TAG="${GHCR_TAG:-latest}"
 REL_BASE="${EDGE_WORKER_RELEASE_BASE:-https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest}"
 
 if [[ -z "$MASTER_API_URL" ]]; then
-  echo "ERROR: MASTER_API_URL is required (e.g. https://origin.streamkeeper.dpdns.org)" >&2
+  echo "ERROR: MASTER_API_URL is required (e.g. https://origin.streamkeeper.loc.cc)" >&2
   exit 1
 fi
 case "$MASTER_API_URL" in

@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # Core
     env: str = "production"
     api_internal_port: int = 8000
-    trusted_hosts: str = "streamkeeper.dpdns.org,origin.streamkeeper.dpdns.org,localhost,127.0.0.1,api"
+    trusted_hosts: str = "streamkeeper.loc.cc,origin.streamkeeper.loc.cc,localhost,127.0.0.1,api"
     secret_key: str = "change-me"
     database_url: str | None = None
     db_pool_size: int = 1

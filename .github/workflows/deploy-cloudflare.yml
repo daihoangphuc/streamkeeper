@@ -8,10 +8,10 @@ name: Deploy FE to Cloudflare Workers
 #   CLOUDFLARE_ACCOUNT_ID
 #
 # Variables tuy chon (Environment "cloudflare" hoac Repository):
-#   CF_ORIGIN_URL         -> Origin HTTPS cua VPS qua Cloudflare Tunnel (vd https://origin.streamkeeper.dpdns.org)
+#   CF_ORIGIN_URL         -> Origin HTTPS cua VPS qua Cloudflare Tunnel (vd https://origin.streamkeeper.loc.cc)
 #                            chi can khi dung che do Worker Proxy (Custom Domain / *.workers.dev).
 #                            Neu de trong, CI chay `wrangler deploy` va giu bien tren Dashboard (keep_vars: true).
-#   VITE_NODE_API_URL     -> Origin HTTPS cho edge node dien vao MASTER_API_URL (vd https://origin.streamkeeper.dpdns.org
+#   VITE_NODE_API_URL     -> Origin HTTPS cho edge node dien vao MASTER_API_URL (vd https://origin.streamkeeper.loc.cc
 #                            hoac endpoint DNS-only neu edge node upload export MP4 >100MB — vi Cloudflare
 #                            Tunnel Free cung gioi han 100MB/request).
 on:

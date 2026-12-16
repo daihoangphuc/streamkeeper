@@ -502,7 +502,7 @@ jobs:
             NODE_NAME="$(printf '%s' "${raw_node:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')"
             WORKER_TOKEN="$(printf '%s' "${raw_worker_token:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             SMOL_KEY="$(printf '%s' "${raw_smol_key:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            MASTER_URL="$(printf '%s' "${raw_master:-https://origin.streamkeeper.dpdns.org}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s:/*$::')"
+            MASTER_URL="$(printf '%s' "${raw_master:-https://origin.streamkeeper.loc.cc}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s:/*$::')"
             REGION="$(printf '%s' "${raw_region:-default}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             SLOTS="$(printf '%s' "${raw_slots:-8}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             CPUS="$(printf '%s' "${raw_cpus:-2}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"

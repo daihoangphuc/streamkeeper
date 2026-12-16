@@ -548,7 +548,7 @@ def test_f06_derive_public_origin_blocks_attacker_origin_and_forwarded_host():
         env="production",
         secret_key="a-very-strong-production-secret-key-for-tests",
         database_url="sqlite+aiosqlite:///tmp/f06.db",
-        trusted_hosts="streamkeeper.dpdns.org,localhost,127.0.0.1,api",
+        trusted_hosts="streamkeeper.loc.cc,localhost,127.0.0.1,api",
         trust_proxy_headers=False,
     )
     evil_req = SimpleNamespace(
@@ -561,14 +561,14 @@ def test_f06_derive_public_origin_blocks_attacker_origin_and_forwarded_host():
     assert billing._derive_public_origin(evil_req, prod_cfg) is None
     assert billing._derive_portal_return_url(prod_cfg, evil_req) is None
 
-    http_downgrade = SimpleNamespace(headers={"origin": "http://streamkeeper.dpdns.org"})
+    http_downgrade = SimpleNamespace(headers={"origin": "http://streamkeeper.loc.cc"})
     assert billing._derive_public_origin(http_downgrade, prod_cfg) is None
 
-    good_req = SimpleNamespace(headers={"origin": "https://streamkeeper.dpdns.org"})
-    assert billing._derive_public_origin(good_req, prod_cfg) == "https://streamkeeper.dpdns.org"
+    good_req = SimpleNamespace(headers={"origin": "https://streamkeeper.loc.cc"})
+    assert billing._derive_public_origin(good_req, prod_cfg) == "https://streamkeeper.loc.cc"
     assert (
         billing._derive_portal_return_url(prod_cfg, good_req)
-        == "https://streamkeeper.dpdns.org/pricing"
+        == "https://streamkeeper.loc.cc/pricing"
     )
 
 
@@ -956,13 +956,13 @@ def test_r04_r05_non_canonical_ip_ssrf_non443_port_and_long_hls_segments():
         env="production",
         secret_key="a-very-strong-production-secret-key-for-r05",
         database_url="sqlite+aiosqlite:///tmp/r05.db",
-        trusted_hosts="streamkeeper.dpdns.org",
+        trusted_hosts="streamkeeper.loc.cc",
         trust_proxy_headers=False,
     )
-    odd_port_req = SimpleNamespace(headers={"origin": "https://streamkeeper.dpdns.org:9999"})
+    odd_port_req = SimpleNamespace(headers={"origin": "https://streamkeeper.loc.cc:9999"})
     assert billing._derive_public_origin(odd_port_req, prod_cfg) is None
-    std_port_req = SimpleNamespace(headers={"origin": "https://streamkeeper.dpdns.org:443"})
-    assert billing._derive_public_origin(std_port_req, prod_cfg) == "https://streamkeeper.dpdns.org:443"
+    std_port_req = SimpleNamespace(headers={"origin": "https://streamkeeper.loc.cc:443"})
+    assert billing._derive_public_origin(std_port_req, prod_cfg) == "https://streamkeeper.loc.cc:443"
 
     # R-05: Ultra-long livestream 6-digit segment names accepted cleanly
     long_manifest = "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:10.0,\nseg_100000.ts\n#EXTINF:10.0,\nseg_100001_p00.ts\n#EXT-X-ENDLIST\n"

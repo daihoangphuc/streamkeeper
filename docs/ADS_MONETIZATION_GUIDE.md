@@ -1,4 +1,4 @@
-# StreamKeeper — Ad-Supported Free Monetization Guide (`streamkeeper.dpdns.org`)
+# StreamKeeper — Ad-Supported Free Monetization Guide (`streamkeeper.loc.cc`)
 
 StreamKeeper is configured to run **100% free for end users** (`BILLING_MODE="hidden"`, no paid subscriptions or checkout) while generating sustainable revenue via **isolated, theme-matched, privacy-compliant display & native ads** paired with a **7-day free active check-in renewal** loop.
 
@@ -23,9 +23,9 @@ StreamKeeper is configured to run **100% free for end users** (`BILLING_MODE="hi
    - `/bff/ad-frame` serves a dedicated minimal HTML document with:
      - Theme-synced `<meta name="color-scheme" content="dark|light">` and `:root { color-scheme }` so browsers never paint a stark white canvas behind dark-mode iframes.
      - Ad-compatible isolated CSP (`script-src 'unsafe-inline' 'unsafe-eval' https:` without conflicting `'nonce-...'`, `frame-src https: blob: data: about:`) and `Referrer-Policy: origin` so Adsterra `document.write` loaders render cleanly.
-   - **Recommended Production Mode — Cross-Origin IAB SafeFrame (`ADS_FRAME_ORIGIN=https://ads.streamkeeper.dpdns.org`):**
-     - Attach `ads.streamkeeper.dpdns.org` as a second Custom Domain (`$0`) on the same `streamkeeper-console` Cloudflare Worker.
-     - The Worker automatically locks `ads.streamkeeper.dpdns.org` down to `/bff/ad-frame` ONLY (every other path returns `404`), omits `X-Frame-Options`, sets `frame-ancestors 'self' https://streamkeeper.dpdns.org`, and dynamically appends `https://ads.streamkeeper.dpdns.org` to `frame-src` on main SPA HTML responses.
+   - **Recommended Production Mode — Cross-Origin IAB SafeFrame (`ADS_FRAME_ORIGIN=https://ads.streamkeeper.loc.cc`):**
+     - Attach `ads.streamkeeper.loc.cc` as a second Custom Domain (`$0`) on the same `streamkeeper-console` Cloudflare Worker.
+     - The Worker automatically locks `ads.streamkeeper.loc.cc` down to `/bff/ad-frame` ONLY (every other path returns `404`), omits `X-Frame-Options`, sets `frame-ancestors 'self' https://streamkeeper.loc.cc`, and dynamically appends `https://ads.streamkeeper.loc.cc` to `frame-src` on main SPA HTML responses.
      - `<AdSlot>` verifies strict cross-origin separation (`isVerifiedCrossOriginSafeFrame`) before granting `allow-same-origin` inside its sandbox. Because `__Host-sk_session` cookies are strictly host-only and browser SOP isolates origins, Adsterra gets a real non-null origin, cookies, and full viewability telemetry with **zero** access to StreamKeeper user sessions or DOM.
 
 4. **High-Viewability, Non-Intrusive Placements (Zero Video Interference):**
@@ -60,14 +60,14 @@ Go to **Cloudflare Dashboard → Workers & Pages → `streamkeeper-console` → 
 
 ### Recommended: Cross-Origin IAB SafeFrame (`$0` on Cloudflare Workers)
 
-1. In **Cloudflare Dashboard → Workers & Pages → `streamkeeper-console` → Settings → Domains & Routes → Add → Custom Domain**, add: `ads.streamkeeper.dpdns.org`.
-2. In **Adsterra Dashboard → Websites → Add Website**, add `https://ads.streamkeeper.dpdns.org` (Category: `Social`, Adult ads: **OFF**) so Adsterra authorizes the SafeFrame origin referrer.
+1. In **Cloudflare Dashboard → Workers & Pages → `streamkeeper-console` → Settings → Domains & Routes → Add → Custom Domain**, add: `ads.streamkeeper.loc.cc`.
+2. In **Adsterra Dashboard → Websites → Add Website**, add `https://ads.streamkeeper.loc.cc` (Category: `Social`, Adult ads: **OFF**) so Adsterra authorizes the SafeFrame origin referrer.
 3. Add this Worker variable in Cloudflare Dashboard:
 
 | Variable | Example Value | Purpose |
 | --- | --- | --- |
-| `ADS_FRAME_ORIGIN` | `https://ads.streamkeeper.dpdns.org` | Enables cross-origin SafeFrame isolation + `allow-same-origin` for real cookies & impression counting. |
-| `ADS_PARENT_ORIGIN` | `https://streamkeeper.dpdns.org` | Optional explicit parent origin for `frame-ancestors` (auto-derived when `ADS_FRAME_ORIGIN` uses `ads.<domain>`). |
+| `ADS_FRAME_ORIGIN` | `https://ads.streamkeeper.loc.cc` | Enables cross-origin SafeFrame isolation + `allow-same-origin` for real cookies & impression counting. |
+| `ADS_PARENT_ORIGIN` | `https://streamkeeper.loc.cc` | Optional explicit parent origin for `frame-ancestors` (auto-derived when `ADS_FRAME_ORIGIN` uses `ads.<domain>`). |
 
 ### Optional: First-Party Sponsor / Affiliate Fallback (Zero Cookies, Immune to AdBlock)
 

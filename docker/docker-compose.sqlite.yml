@@ -57,7 +57,7 @@ services:
       TMPDIR: /data/tmp
       # Always allow the local names used by Docker healthchecks, even when
       # production overrides TRUSTED_HOSTS with only the public domain.
-      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.dpdns.org,origin.streamkeeper.dpdns.org},localhost,127.0.0.1,api
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.loc.cc,origin.streamkeeper.loc.cc},localhost,127.0.0.1,api
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
       SQLITE_CACHE_SIZE_KB: ${SQLITE_CACHE_SIZE_KB:-4096}
@@ -387,7 +387,7 @@ services:
       STATIC_ROOT: "/srv"
       MEDIA_CACHE_ROOT: "/srv/media"
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
-      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.dpdns.org,origin.streamkeeper.dpdns.org},localhost,127.0.0.1,api
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.loc.cc,origin.streamkeeper.loc.cc},localhost,127.0.0.1,api
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
       RATE_LIMIT_API_REQUESTS_PER_MINUTE: ${RATE_LIMIT_API_REQUESTS_PER_MINUTE:-180}
       GATEWAY_SSE_MAX_INFLIGHT_PER_IP: ${GATEWAY_SSE_MAX_INFLIGHT_PER_IP:-24}

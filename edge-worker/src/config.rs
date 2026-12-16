@@ -466,7 +466,7 @@ mod tests {
         map.insert("HLS_SEGMENT_SECONDS", "99".to_owned());
         map.insert(
             "TIKTOK_WORKER_RESOLVER_URL",
-            "https://resolver.streamkeeper.dpdns.org".to_owned(),
+            "https://resolver.streamkeeper.loc.cc".to_owned(),
         );
         map.insert("TIKTOK_WORKER_RESOLVER_KEY", "secret-key".to_owned());
         map.insert("ENABLE_DISTRIBUTED_EXPORT", "true".to_owned());

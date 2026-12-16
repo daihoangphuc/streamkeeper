@@ -150,7 +150,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     // 2) Graceful capability probe when BFF secret is unset
     {
       const res = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        new Request("https://streamkeeper.loc.cc/bff/session"),
         { ...BASE_ENV, BFF_COOKIE_SECRET: undefined },
         ORIGIN,
       );
@@ -166,7 +166,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     // 3) POST /bff/login/key: CSRF protection + upstream verify + HttpOnly cookie (never leaks token)
     {
       const csrfFail = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
+        new Request("https://streamkeeper.loc.cc/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -191,11 +191,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       };
 
       const okRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
+        new Request("https://streamkeeper.loc.cc/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
           },
           body: JSON.stringify({ apiKey: "sk_live_1" }),
@@ -224,7 +224,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       // GET /bff/session reads HttpOnly cookie and strips token
       const cookieHeader = setCookiesToCookieHeader(cookies);
       const sessRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session", {
+        new Request("https://streamkeeper.loc.cc/bff/session", {
           headers: { Cookie: cookieHeader },
         }),
         BASE_ENV,
@@ -250,14 +250,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       };
 
       const removedAuth0Route = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/login/auth0"),
+        new Request("https://streamkeeper.loc.cc/bff/login/auth0"),
         GOOGLE_ENV,
         ORIGIN,
       );
       assert.equal(removedAuth0Route.status, 404, "legacy /bff/login/auth0 route must be removed");
 
       const sessRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        new Request("https://streamkeeper.loc.cc/bff/session"),
         GOOGLE_ENV,
         ORIGIN,
       );
@@ -267,7 +267,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       const loginRes = await bff.handleBffRequest(
         new Request(
-          "https://streamkeeper.dpdns.org/bff/login/google?redirect=%2Frecordings%3Fpage%3D2",
+          "https://streamkeeper.loc.cc/bff/login/google?redirect=%2Frecordings%3Fpage%3D2",
         ),
         GOOGLE_ENV,
         ORIGIN,
@@ -282,7 +282,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(authUrl.searchParams.get("prompt"), "select_account consent");
       assert.equal(
         authUrl.searchParams.get("redirect_uri"),
-        "https://streamkeeper.dpdns.org/bff/callback",
+        "https://streamkeeper.loc.cc/bff/callback",
       );
       const state = authUrl.searchParams.get("state");
       const nonce = authUrl.searchParams.get("nonce");
@@ -293,7 +293,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Mismatched state rejects safely without calling Google token endpoint
       const badStateRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/callback?code=abc&state=wrong", {
+        new Request("https://streamkeeper.loc.cc/bff/callback?code=abc&state=wrong", {
           headers: { Cookie: pkceCookie },
         }),
         GOOGLE_ENV,
@@ -302,7 +302,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(badStateRes.status, 302);
       assert.equal(
         badStateRes.headers.get("location"),
-        "https://streamkeeper.dpdns.org/login?error=invalid_state",
+        "https://streamkeeper.loc.cc/login?error=invalid_state",
       );
 
       // Mismatched OIDC nonce / aud / unverified email rejects safely
@@ -342,7 +342,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           );
         const badClaimRes = await bff.handleBffRequest(
           new Request(
-            `https://streamkeeper.dpdns.org/bff/callback?code=g_code_bad&state=${encodeURIComponent(state)}`,
+            `https://streamkeeper.loc.cc/bff/callback?code=g_code_bad&state=${encodeURIComponent(state)}`,
             { headers: { Cookie: pkceCookie } },
           ),
           GOOGLE_ENV,
@@ -351,7 +351,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(badClaimRes.status, 302);
         assert.equal(
           badClaimRes.headers.get("location"),
-          "https://streamkeeper.dpdns.org/login?error=invalid_id_token",
+          "https://streamkeeper.loc.cc/login?error=invalid_id_token",
         );
       }
 
@@ -382,17 +382,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       const cbRes = await bff.handleBffRequest(
         new Request(
-          `https://streamkeeper.dpdns.org/bff/callback?code=g_code_1&state=${encodeURIComponent(state)}`,
+          `https://streamkeeper.loc.cc/bff/callback?code=g_code_1&state=${encodeURIComponent(state)}`,
           { headers: { Cookie: pkceCookie } },
         ),
         GOOGLE_ENV,
         ORIGIN,
       );
       assert.equal(cbRes.status, 302);
-      assert.equal(
-        cbRes.headers.get("location"),
-        "https://streamkeeper.dpdns.org/recordings?page=2",
-      );
+      assert.equal(cbRes.headers.get("location"), "https://streamkeeper.loc.cc/recordings?page=2");
       assert.equal(exchangedForm.get("grant_type"), "authorization_code");
       assert.equal(exchangedForm.get("client_secret"), GOOGLE_ENV.GOOGLE_CLIENT_SECRET);
       assert.ok((exchangedForm.get("code_verifier") ?? "").length >= 32);
@@ -416,7 +413,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Reassemble chunked cookie inside prepareBffApiProxy & test proxy behaviors
       const chunkedJar = setCookiesToCookieHeader(cbCookies) + "; ui_pref=compact";
-      const apiUrl = new URL("https://streamkeeper.dpdns.org/api/v1/users/me");
+      const apiUrl = new URL("https://streamkeeper.loc.cc/api/v1/users/me");
       const proxied = await bff.prepareBffApiProxy(
         new Request(apiUrl, { headers: { Cookie: chunkedJar } }),
         apiUrl,
@@ -432,13 +429,13 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       );
 
       // Mutating request via cookie MUST enforce CSRF
-      const mutUrl = new URL("https://streamkeeper.dpdns.org/api/v1/targets");
+      const mutUrl = new URL("https://streamkeeper.loc.cc/api/v1/targets");
       const csrfBlocked = await bff.prepareBffApiProxy(
         new Request(mutUrl, {
           method: "POST",
           headers: {
             Cookie: chunkedJar,
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
           },
         }),
         mutUrl,
@@ -447,7 +444,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(csrfBlocked.errorResponse?.status, 403);
 
       // Edge Node request carrying explicit Authorization: Bearer bypasses cookie/CSRF
-      const nodeUrl = new URL("https://streamkeeper.dpdns.org/api/v1/nodes/heartbeat");
+      const nodeUrl = new URL("https://streamkeeper.loc.cc/api/v1/nodes/heartbeat");
       const nodeProxy = await bff.prepareBffApiProxy(
         new Request(nodeUrl, {
           method: "POST",
@@ -507,11 +504,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         return new Response("", { status: 200 });
       };
       const logoutRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/logout", {
+        new Request("https://streamkeeper.loc.cc/bff/logout", {
           method: "POST",
           headers: {
             Cookie: chunkedJar,
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
           },
         }),
@@ -533,7 +530,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         { mode: "api_key", token: "sk_user_session_123", exp: 9999999999 },
         SECRET,
       );
-      const webhookUrl = new URL("https://streamkeeper.dpdns.org/api/v1/billing/webhook/payos");
+      const webhookUrl = new URL("https://streamkeeper.loc.cc/api/v1/billing/webhook/payos");
       const res = await bff.prepareBffApiProxy(
         new Request(webhookUrl, {
           method: "POST",
@@ -624,7 +621,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         },
       };
 
-      const webhookUrl = new URL("https://streamkeeper.dpdns.org/api/v1/billing/webhook/polar");
+      const webhookUrl = new URL("https://streamkeeper.loc.cc/api/v1/billing/webhook/polar");
       // Unauthenticated spam must be rejected with 401 and burn ZERO queue operations
       const badReq = new Request(webhookUrl, {
         method: "POST",
@@ -636,7 +633,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(queuedMessages.length, 0);
 
       // Unsupported provider & unconfigured secret MUST fail-closed (zero queue ops)
-      const unknownUrl = new URL("https://streamkeeper.dpdns.org/api/v1/billing/webhook/unknown");
+      const unknownUrl = new URL("https://streamkeeper.loc.cc/api/v1/billing/webhook/unknown");
       const unknownRes = await bq.handleEdgeBillingWebhook(
         new Request(unknownUrl, { method: "POST", body: sampleBody }),
         unknownUrl,
@@ -721,11 +718,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       globalThis.fetch = async () =>
         new Response(JSON.stringify({ detail: "Unauthorized" }), { status: 401 });
       for (let i = 0; i < 15; i += 1) {
-        const loginReq = new Request("https://streamkeeper.dpdns.org/bff/login/key", {
+        const loginReq = new Request("https://streamkeeper.loc.cc/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
             "CF-Connecting-IP": "198.51.100.77",
           },
@@ -735,11 +732,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(r.status, 401);
       }
       const throttledLogin = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
+        new Request("https://streamkeeper.loc.cc/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
             "CF-Connecting-IP": "198.51.100.77",
           },
@@ -831,7 +828,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       );
 
       // External client cannot spoof X-SK-Queue-Relay headers through prepareBffApiProxy
-      const relaySpoofUrl = new URL("https://streamkeeper.dpdns.org/api/v1/billing/webhook/polar");
+      const relaySpoofUrl = new URL("https://streamkeeper.loc.cc/api/v1/billing/webhook/polar");
       const spoofedProxy = await bff.prepareBffApiProxy(
         new Request(relaySpoofUrl, {
           method: "POST",
@@ -850,7 +847,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // BFF responses carry nosniff, DENY framing, Referrer-Policy, Permissions-Policy, and HSTS
       const secRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        new Request("https://streamkeeper.loc.cc/bff/session"),
         BASE_ENV,
         ORIGIN,
       );
@@ -874,11 +871,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         });
       };
       const spoofRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
+        new Request("https://streamkeeper.loc.cc/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
             "CF-Connecting-IP": "198.51.100.42",
             "X-Forwarded-For": "127.0.0.1, 10.0.0.1",
@@ -910,11 +907,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         return new Response("", { status: 200 });
       };
       const gLogout = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/logout", {
+        new Request("https://streamkeeper.loc.cc/bff/logout", {
           method: "POST",
           headers: {
             Cookie: `__Host-sk_session=${googleSession}`,
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
           },
         }),
@@ -937,7 +934,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // GET /bff/session surfaces turnstileSiteKey and valid 32-hex webAnalyticsToken
       const capRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        new Request("https://streamkeeper.loc.cc/bff/session"),
         TURNSTILE_ENV,
         ORIGIN,
       );
@@ -947,7 +944,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Malformed webAnalyticsToken is omitted
       const badTokenRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        new Request("https://streamkeeper.loc.cc/bff/session"),
         { ...BASE_ENV, CF_WEB_ANALYTICS_TOKEN: "not-a-valid-hex-token!" },
         ORIGIN,
       );
@@ -960,11 +957,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         return new Response("{}", { status: 200 });
       };
       const noTsRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
+        new Request("https://streamkeeper.loc.cc/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
           },
           body: JSON.stringify({ apiKey: "sk_live_1" }),
@@ -987,11 +984,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         return new Response("{}", { status: 200 });
       };
       const badHostTsRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
+        new Request("https://streamkeeper.loc.cc/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
           },
           body: JSON.stringify({ apiKey: "sk_live_1", turnstileToken: "ts_tok_wrong_host" }),
@@ -1005,10 +1002,10 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       // Valid Turnstile verification passes through to VPS /api/v1/users/me
       globalThis.fetch = async (url) => {
         if (String(url).includes("challenges.cloudflare.com")) {
-          return new Response(
-            JSON.stringify({ success: true, hostname: "streamkeeper.dpdns.org" }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
+          return new Response(JSON.stringify({ success: true, hostname: "streamkeeper.loc.cc" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
         }
         return new Response(JSON.stringify({ email: "ops@example.com" }), {
           status: 200,
@@ -1016,11 +1013,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         });
       };
       const okTsRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
+        new Request("https://streamkeeper.loc.cc/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
           },
           body: JSON.stringify({ apiKey: "sk_live_1", turnstileToken: "ts_tok_ok" }),
@@ -1112,7 +1109,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         },
       };
       const goodMediaUrl = new URL(
-        `https://streamkeeper.dpdns.org/media/${key}?exp=${futureExp}&sig=${goodSig}`,
+        `https://streamkeeper.loc.cc/media/${key}?exp=${futureExp}&sig=${goodSig}`,
       );
       const r2Hit = await r2.tryServeSignedR2Asset(new Request(goodMediaUrl), goodMediaUrl, r2Env);
       assert.equal(r2Hit?.status, 200);
@@ -1121,14 +1118,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Tampered signature must return 403 immediately at Edge
       const badMediaUrl = new URL(
-        `https://streamkeeper.dpdns.org/media/${key}?exp=${futureExp}&sig=${"0".repeat(64)}`,
+        `https://streamkeeper.loc.cc/media/${key}?exp=${futureExp}&sig=${"0".repeat(64)}`,
       );
       const r2Denied = await r2.tryServeSignedR2Asset(new Request(badMediaUrl), badMediaUrl, r2Env);
       assert.equal(r2Denied?.status, 403);
 
       // Non-thumbnail .ts segment skips R2 and returns null (falls back to origin)
       const segUrl = new URL(
-        `https://streamkeeper.dpdns.org/media/sess-abc/seg_00001.ts?exp=${futureExp}&sig=${goodSig}`,
+        `https://streamkeeper.loc.cc/media/sess-abc/seg_00001.ts?exp=${futureExp}&sig=${goodSig}`,
       );
       assert.equal(await r2.tryServeSignedR2Asset(new Request(segUrl), segUrl, r2Env), null);
     }
@@ -1176,7 +1173,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         // (a) Complete download commits to edge cache with public Cache-Control
         const keyReq = new Request(
-          "https://streamkeeper.dpdns.org/media/s/seg_00001.ts?exp=9999999999&sig=abc&p=1",
+          "https://streamkeeper.loc.cc/media/s/seg_00001.ts?exp=9999999999&sig=abc&p=1",
         );
         const upstreamComplete = new Response(
           new ReadableStream({
@@ -1224,7 +1221,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         let upstreamCancelled = false;
         let pulls = 0;
         const abortKeyReq = new Request(
-          "https://streamkeeper.dpdns.org/media/s/seg_00099.ts?exp=9999999999&sig=abc&p=1",
+          "https://streamkeeper.loc.cc/media/s/seg_00099.ts?exp=9999999999&sig=abc&p=1",
         );
         const upstreamSlow = new Response(
           new ReadableStream({
@@ -1271,7 +1268,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         // (c) Oversized (>16MB) response bypasses Edge Cache copy to protect Worker RAM
         const hugeKeyReq = new Request(
-          "https://streamkeeper.dpdns.org/media/s/seg_00100.ts?exp=9999999999&sig=abc&p=1",
+          "https://streamkeeper.loc.cc/media/s/seg_00100.ts?exp=9999999999&sig=abc&p=1",
         );
         const upstreamHuge = new Response(new Uint8Array([7, 7, 7, 7]), {
           status: 200,
@@ -1298,11 +1295,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         // (d) Signed finished VOD .m3u8 (X-StreamKeeper-Vod: 1) caches at Edge; live .m3u8 stays uncached
         const origCaches = globalThis.caches;
         const origFetchForWorker = globalThis.fetch;
-        const vodManifestUrl = `https://streamkeeper.dpdns.org/media/s-vod/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
-        const liveManifestUrl = `https://streamkeeper.dpdns.org/media/s-live/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
-        const fmp4InitUrl = `https://streamkeeper.dpdns.org/media/s-fmp4/init.mp4?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
-        const fmp4SegUrl = `https://streamkeeper.dpdns.org/media/s-fmp4/seg_00000.m4s?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
-        const exportMp4Url = `https://streamkeeper.dpdns.org/media/s-fmp4/final.mp4?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc`;
+        const vodManifestUrl = `https://streamkeeper.loc.cc/media/s-vod/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
+        const liveManifestUrl = `https://streamkeeper.loc.cc/media/s-live/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
+        const fmp4InitUrl = `https://streamkeeper.loc.cc/media/s-fmp4/init.mp4?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
+        const fmp4SegUrl = `https://streamkeeper.loc.cc/media/s-fmp4/seg_00000.m4s?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
+        const exportMp4Url = `https://streamkeeper.loc.cc/media/s-fmp4/final.mp4?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc`;
         let originVodHits = 0;
         let originLiveHits = 0;
         let originInitHits = 0;
@@ -1372,7 +1369,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         try {
           const workerEnv = {
             ASSETS: { fetch: async () => new Response("asset") },
-            ORIGIN_URL: "https://origin.streamkeeper.dpdns.org",
+            ORIGIN_URL: "https://origin.streamkeeper.loc.cc",
           };
           const vod1 = await workerMod.default.fetch(
             new Request(vodManifestUrl),
@@ -1452,9 +1449,9 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           const exp2 = Math.floor(Date.now() / 1000) + 3600;
           const sig1 = signPrefix("s-norm", exp1);
           const sig2 = signPrefix("s-norm", exp2);
-          const normUrl1 = `https://streamkeeper.dpdns.org/media/s-norm/seg_00002.m4s?exp=${exp1}&sig=${sig1}&p=1`;
-          const normUrl2 = `https://streamkeeper.dpdns.org/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=${sig2}&p=1`;
-          const badNormUrl = `https://streamkeeper.dpdns.org/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=tampered&p=1`;
+          const normUrl1 = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp1}&sig=${sig1}&p=1`;
+          const normUrl2 = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=${sig2}&p=1`;
+          const badNormUrl = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=tampered&p=1`;
 
           const n1 = await workerMod.default.fetch(new Request(normUrl1), normEnv, fakeCtx);
           assert.equal(n1.status, 200);
@@ -1468,7 +1465,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           await Promise.allSettled(waitPromises);
 
           const canonicalEntry = stored.get(
-            "https://streamkeeper.dpdns.org/media/s-norm/seg_00002.m4s",
+            "https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s",
           );
           assert.ok(canonicalEntry, "HMAC-verified segment must store under canonical URL key");
           assert.equal(
@@ -1514,7 +1511,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       bff.resetBffRateLimits();
       const errCb = await bff.handleBffRequest(
         new Request(
-          "https://streamkeeper.dpdns.org/bff/callback?error=access_denied&error_description=Phishing+link+evil.com",
+          "https://streamkeeper.loc.cc/bff/callback?error=access_denied&error_description=Phishing+link+evil.com",
           { headers: { "CF-Connecting-IP": "198.51.100.77" } },
         ),
         BASE_ENV,
@@ -1523,11 +1520,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(errCb.status, 302);
       assert.equal(
         errCb.headers.get("location"),
-        "https://streamkeeper.dpdns.org/login?error=access_denied",
+        "https://streamkeeper.loc.cc/login?error=access_denied",
       );
 
       const weirdErrCb = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/callback?error=bad%20space%20error!", {
+        new Request("https://streamkeeper.loc.cc/bff/callback?error=bad%20space%20error!", {
           headers: { "CF-Connecting-IP": "198.51.100.77" },
         }),
         BASE_ENV,
@@ -1536,14 +1533,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(weirdErrCb.status, 302);
       assert.equal(
         weirdErrCb.headers.get("location"),
-        "https://streamkeeper.dpdns.org/login?error=oauth_error",
+        "https://streamkeeper.loc.cc/login?error=oauth_error",
       );
 
       // /bff/callback enforces edge OAuth rate limit (30/min per IP)
       bff.resetBffRateLimits();
       for (let i = 0; i < 30; i += 1) {
         const res = await bff.handleBffRequest(
-          new Request("https://streamkeeper.dpdns.org/bff/callback?error=access_denied", {
+          new Request("https://streamkeeper.loc.cc/bff/callback?error=access_denied", {
             headers: { "CF-Connecting-IP": "198.51.100.88" },
           }),
           BASE_ENV,
@@ -1552,7 +1549,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(res.status, 302);
       }
       const limitedCb = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/callback?error=access_denied", {
+        new Request("https://streamkeeper.loc.cc/bff/callback?error=access_denied", {
           headers: { "CF-Connecting-IP": "198.51.100.88" },
         }),
         BASE_ENV,
@@ -1574,11 +1571,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         });
       };
       const ipLoginRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
+        new Request("https://streamkeeper.loc.cc/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
             "CF-Connecting-IP": "203.0.113.99",
             "X-Forwarded-For": "203.0.113.99",
@@ -1596,7 +1593,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     // 14) Cloudflare Workers best-practices regressions (bounded chunked webhook body + observability traces)
     {
       const bq = await import(pathToFileURL(queueProbeFile).href);
-      const webhookUrl = new URL("https://streamkeeper.dpdns.org/api/v1/billing/webhook/polar");
+      const webhookUrl = new URL("https://streamkeeper.loc.cc/api/v1/billing/webhook/polar");
       let pulledChunks = 0;
       let cancelledEarly = false;
       const hugeChunkedStream = new ReadableStream({
@@ -1635,7 +1632,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Progressive billing mode propagation via /bff/session (omitted when unset, forwarded when valid)
       const hiddenRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        new Request("https://streamkeeper.loc.cc/bff/session"),
         { ...BASE_ENV, BILLING_MODE: "hidden" },
         ORIGIN,
       );
@@ -1643,7 +1640,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal((await hiddenRes.json()).billingMode, "hidden");
 
       const betaRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        new Request("https://streamkeeper.loc.cc/bff/session"),
         { ...BASE_ENV, BILLING_MODE: "BETA" },
         ORIGIN,
       );
@@ -1651,7 +1648,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal((await betaRes.json()).billingMode, "beta");
 
       const enabledUnconfiguredRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        new Request("https://streamkeeper.loc.cc/bff/session"),
         { ...BASE_ENV, BFF_COOKIE_SECRET: undefined, BILLING_MODE: "enabled" },
         ORIGIN,
       );
@@ -1659,7 +1656,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal((await enabledUnconfiguredRes.json()).billingMode, "enabled");
 
       const invalidModeRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        new Request("https://streamkeeper.loc.cc/bff/session"),
         { ...BASE_ENV, BILLING_MODE: "bogus" },
         ORIGIN,
       );
@@ -1786,10 +1783,10 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Valid before logout
       const okProxy = await bff.prepareBffApiProxy(
-        new Request("https://streamkeeper.dpdns.org/api/v1/targets", {
+        new Request("https://streamkeeper.loc.cc/api/v1/targets", {
           headers: { Cookie: cookieHeader },
         }),
-        new URL("https://streamkeeper.dpdns.org/api/v1/targets"),
+        new URL("https://streamkeeper.loc.cc/api/v1/targets"),
         kvEnv,
       );
       assert.equal(okProxy.errorResponse, undefined);
@@ -1797,11 +1794,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Logout revokes the cookie at Edge KV
       const logoutRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/logout", {
+        new Request("https://streamkeeper.loc.cc/bff/logout", {
           method: "POST",
           headers: {
             Cookie: cookieHeader,
-            Origin: "https://streamkeeper.dpdns.org",
+            Origin: "https://streamkeeper.loc.cc",
             "X-Requested-With": "StreamKeeper",
           },
         }),
@@ -1812,10 +1809,10 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Replaying old cookie after logout is rejected immediately at Edge with 401
       const revokedProxy = await bff.prepareBffApiProxy(
-        new Request("https://streamkeeper.dpdns.org/api/v1/targets", {
+        new Request("https://streamkeeper.loc.cc/api/v1/targets", {
           headers: { Cookie: cookieHeader },
         }),
-        new URL("https://streamkeeper.dpdns.org/api/v1/targets"),
+        new URL("https://streamkeeper.loc.cc/api/v1/targets"),
         kvEnv,
       );
       assert.equal(revokedProxy.errorResponse?.status, 401);
@@ -1828,10 +1825,10 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         SECRET,
       )}`;
       const bannedProxy = await bff.prepareBffApiProxy(
-        new Request("https://streamkeeper.dpdns.org/api/v1/targets", {
+        new Request("https://streamkeeper.loc.cc/api/v1/targets", {
           headers: { Cookie: bannedCookie },
         }),
-        new URL("https://streamkeeper.dpdns.org/api/v1/targets"),
+        new URL("https://streamkeeper.loc.cc/api/v1/targets"),
         kvEnv,
       );
       assert.equal(bannedProxy.errorResponse?.status, 403);
@@ -1877,7 +1874,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       // Virtual clip range-bound signature (p=1&r=0-2&m=clip_a.m3u8)
       const clipSig = signMsg(`prefix:sess1:${futureExp}:0-2:clip_a.m3u8`);
       const hotUrl = new URL(
-        `https://streamkeeper.dpdns.org/media/sess1/seg_00001.ts?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+        `https://streamkeeper.loc.cc/media/sess1/seg_00001.ts?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
       );
       const hotRes = await r2Mod.tryServeSignedR2Asset(new Request(hotUrl), hotUrl, r2Env);
       assert.equal(hotRes?.status, 200);
@@ -1886,7 +1883,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // CMAF fMP4 hot-tier segment (.m4s) + init.mp4 under same clip range signature
       const hotM4sUrl = new URL(
-        `https://streamkeeper.dpdns.org/media/sess1/seg_00001.m4s?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+        `https://streamkeeper.loc.cc/media/sess1/seg_00001.m4s?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
       );
       const hotM4sRes = await r2Mod.tryServeSignedR2Asset(new Request(hotM4sUrl), hotM4sUrl, r2Env);
       assert.equal(hotM4sRes?.status, 200);
@@ -1894,7 +1891,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(hotM4sRes?.headers.get("content-type"), "video/iso.segment");
 
       const hotInitUrl = new URL(
-        `https://streamkeeper.dpdns.org/media/sess1/init.mp4?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+        `https://streamkeeper.loc.cc/media/sess1/init.mp4?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
       );
       const hotInitRes = await r2Mod.tryServeSignedR2Asset(
         new Request(hotInitUrl),
@@ -1907,7 +1904,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Out-of-range .m4s segment must be 403
       const outM4sUrl = new URL(
-        `https://streamkeeper.dpdns.org/media/sess1/seg_00005.m4s?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+        `https://streamkeeper.loc.cc/media/sess1/seg_00005.m4s?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
       );
       const outM4sRes = await r2Mod.tryServeSignedR2Asset(new Request(outM4sUrl), outM4sUrl, r2Env);
       assert.equal(outM4sRes?.status, 403);
@@ -1917,7 +1914,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(
         await r2Mod.verifySignedMediaAtEdge(
           new URL(
-            `https://streamkeeper.dpdns.org/media/sess1/final.mp4?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+            `https://streamkeeper.loc.cc/media/sess1/final.mp4?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
           ),
           "sess1/final.mp4",
           mediaSecret,
@@ -1927,7 +1924,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Out-of-range segment with same clip signature must be 403
       const outRangeUrl = new URL(
-        `https://streamkeeper.dpdns.org/media/sess1/seg_00005.ts?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+        `https://streamkeeper.loc.cc/media/sess1/seg_00005.ts?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
       );
       const outRes = await r2Mod.tryServeSignedR2Asset(
         new Request(outRangeUrl),
@@ -1938,7 +1935,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Prefix signature combined with dl=1 must be rejected (matches signing.py)
       const dlPrefixUrl = new URL(
-        `https://streamkeeper.dpdns.org/media/sess1/seg_00001.ts?exp=${futureExp}&sig=${clipSig}&p=1&dl=1&r=0-2&m=clip_a.m3u8`,
+        `https://streamkeeper.loc.cc/media/sess1/seg_00001.ts?exp=${futureExp}&sig=${clipSig}&p=1&dl=1&r=0-2&m=clip_a.m3u8`,
       );
       const dlPrefixRes = await r2Mod.tryServeSignedR2Asset(
         new Request(dlPrefixUrl),
@@ -1950,7 +1947,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       // Direct R2 export MP4 with HTTP Range 206 + Content-Disposition
       const expSig = signMsg(`exports/job12345678.mp4:${futureExp}:1`);
       const expUrl = new URL(
-        `https://streamkeeper.dpdns.org/media/exports/job12345678.mp4?exp=${futureExp}&sig=${expSig}&dl=1`,
+        `https://streamkeeper.loc.cc/media/exports/job12345678.mp4?exp=${futureExp}&sig=${expSig}&dl=1`,
       );
       const expRes = await r2Mod.tryServeSignedR2Asset(
         new Request(expUrl, { headers: { Range: "bytes=2-5" } }),
@@ -2296,7 +2293,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         const safeWorkerEnv = {
           ...revEnv,
           ADS_ENABLED: "true",
-          ADS_FRAME_ORIGIN: "https://ads.streamkeeper.dpdns.org",
+          ADS_FRAME_ORIGIN: "https://ads.streamkeeper.loc.cc",
           ADS_ADSTERRA_HOST: "bicea.org/22",
           ADS_ADSTERRA_BANNER_KEY: "a1b2c3d4e5f6a7b8c9d0e1f2",
           ASSETS: {
@@ -2313,7 +2310,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           },
         };
         const spaHtmlRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/targets", {
+          new Request("https://streamkeeper.loc.cc/targets", {
             headers: { "CF-IPCountry": "US" },
           }),
           safeWorkerEnv,
@@ -2321,22 +2318,22 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(spaHtmlRes.status, 200);
         assert.match(
           spaHtmlRes.headers.get("content-security-policy") ?? "",
-          /frame-src 'self' https:\/\/challenges\.cloudflare\.com https:\/\/ads\.streamkeeper\.dpdns\.org;/,
+          /frame-src 'self' https:\/\/challenges\.cloudflare\.com https:\/\/ads\.streamkeeper\.loc\.cc;/,
           "Worker must append ONLY the configured SafeFrame origin to SPA HTML frame-src",
         );
 
         const usSessRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/bff/session", {
+          new Request("https://streamkeeper.loc.cc/bff/session", {
             headers: { "CF-IPCountry": "US" },
           }),
           safeWorkerEnv,
         );
         const usSessBody = await usSessRes.json();
         assert.equal(usSessBody.ads?.requiresConsent, false);
-        assert.equal(usSessBody.ads?.frameOrigin, "https://ads.streamkeeper.dpdns.org");
+        assert.equal(usSessBody.ads?.frameOrigin, "https://ads.streamkeeper.loc.cc");
 
         const frSessRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/bff/session", {
+          new Request("https://streamkeeper.loc.cc/bff/session", {
             headers: { "CF-IPCountry": "FR" },
           }),
           safeWorkerEnv,
@@ -2345,7 +2342,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(frSessBody.ads?.requiresConsent, true);
 
         const sfRootRes = await w.default.fetch(
-          new Request("https://ads.streamkeeper.dpdns.org/", {
+          new Request("https://ads.streamkeeper.loc.cc/", {
             headers: { "CF-IPCountry": "US" },
           }),
           safeWorkerEnv,
@@ -2354,7 +2351,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         const sfFrameRes = await w.default.fetch(
           new Request(
-            "https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner&theme=dark",
+            "https://ads.streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=banner&theme=dark",
             { headers: { "CF-IPCountry": "US" } },
           ),
           safeWorkerEnv,
@@ -2363,7 +2360,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(sfFrameRes.headers.get("x-frame-options"), null);
         assert.match(
           sfFrameRes.headers.get("content-security-policy") ?? "",
-          /frame-ancestors 'self' https:\/\/streamkeeper\.dpdns\.org/,
+          /frame-ancestors 'self' https:\/\/streamkeeper\.loc\.cc/,
         );
       } finally {
         fs.rmSync(geoWorkerFile, { force: true, maxRetries: 5, retryDelay: 50 });
@@ -2442,7 +2439,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // /bff/session includes `ads` when passed from worker.ts
       const sessWithAds = await bff.handleBffRequest(
-        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        new Request("https://streamkeeper.loc.cc/bff/session"),
         BASE_ENV,
         ORIGIN,
         null,
@@ -2455,7 +2452,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       // /bff/ad-frame uses W3C-compatible CSP (no nonce overriding unsafe-inline), theme-synced color-scheme,
       // origin-only Referrer-Policy, SAMEORIGIN framing, and ignores query key spoofing
       const frameUrl = new URL(
-        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner&theme=dark&key=deadbeefdeadbeef",
+        "https://streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=banner&theme=dark&key=deadbeefdeadbeef",
       );
       const frameRes = adsMod.handleAdFrameRequest(new Request(frameUrl), frameUrl, adEnv);
       assert.equal(frameRes.status, 200);
@@ -2485,7 +2482,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Light theme query renders matching light color-scheme
       const lightUrl = new URL(
-        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner&theme=light",
+        "https://streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=banner&theme=light",
       );
       const lightHtml = await adsMod
         .handleAdFrameRequest(new Request(lightUrl), lightUrl, adEnv)
@@ -2495,14 +2492,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       // Modern Adsterra path-prefix format + Native Banner support
       const modernPathEnv = {
         ADS_ENABLED: "true",
-        ADS_FRAME_ORIGIN: "https://ads.streamkeeper.dpdns.org",
+        ADS_FRAME_ORIGIN: "https://ads.streamkeeper.loc.cc",
         ADS_ADSTERRA_HOST: "bicea.org/22",
         ADS_ADSTERRA_BANNER_KEY: "z9y8x7w6v5u4t3s2r1q0p9o8n7",
         ADS_ADSTERRA_RECT_KEY: "https://altcdn.example.org/77/m1n2o3p4q5r6s7t8u9v0",
         ADS_ADSTERRA_NATIVE_URL: "https://pl999999.effectivegatecpm.com/abcdef1234567890/invoke.js",
       };
       const modernBannerUrl = new URL(
-        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner",
+        "https://streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=banner",
       );
       const modernBannerRes = adsMod.handleAdFrameRequest(
         new Request(modernBannerUrl),
@@ -2518,7 +2515,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.ok(modernBannerHtml.includes('src="https://bicea.org/22/z9y8x7w6v5u4t3s2r1q0p9o8n7"'));
 
       const modernRectUrl = new URL(
-        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=rect",
+        "https://streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=rect",
       );
       const modernRectRes = adsMod.handleAdFrameRequest(
         new Request(modernRectUrl),
@@ -2534,7 +2531,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Native Banner renders auto-derived container div + async invoke script
       const nativeUrl = new URL(
-        "https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=native&theme=dark",
+        "https://ads.streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=native&theme=dark",
       );
       const nativeRes = adsMod.handleSafeFrameHostLockdown(
         new Request(nativeUrl),
@@ -2547,7 +2544,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(nativeRes.headers.get("cross-origin-resource-policy"), "cross-origin");
       assert.match(
         nativeRes.headers.get("content-security-policy") ?? "",
-        /frame-ancestors 'self' https:\/\/streamkeeper\.dpdns\.org/,
+        /frame-ancestors 'self' https:\/\/streamkeeper\.loc\.cc/,
       );
       const nativeHtml = await nativeRes.text();
       assert.ok(nativeHtml.includes('<div id="container-abcdef1234567890"'));
@@ -2559,7 +2556,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // SafeFrame host lockdown rejects every non-ad-frame route (/, /bff/session, /api/*) with 404
       for (const blockedPath of ["/", "/bff/session", "/api/v1/users/me", "/ads.txt"]) {
-        const blockedUrl = new URL(`https://ads.streamkeeper.dpdns.org${blockedPath}`);
+        const blockedUrl = new URL(`https://ads.streamkeeper.loc.cc${blockedPath}`);
         const lockedRes = adsMod.handleSafeFrameHostLockdown(
           new Request(blockedUrl),
           blockedUrl,
@@ -2573,8 +2570,8 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       // Primary app origin is unaffected by SafeFrame host lockdown
       assert.equal(
         adsMod.handleSafeFrameHostLockdown(
-          new Request("https://streamkeeper.dpdns.org/"),
-          new URL("https://streamkeeper.dpdns.org/"),
+          new Request("https://streamkeeper.loc.cc/"),
+          new URL("https://streamkeeper.loc.cc/"),
           modernPathEnv,
         ),
         null,
@@ -2585,14 +2582,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         "default-src 'self'; frame-src 'self' https://challenges.cloudflare.com; object-src 'none'";
       const updatedSpaCsp = adsMod.appendSafeFrameSrcToCsp(
         sampleSpaCsp,
-        "https://ads.streamkeeper.dpdns.org",
+        "https://ads.streamkeeper.loc.cc",
       );
       assert.equal(
         updatedSpaCsp,
-        "default-src 'self'; frame-src 'self' https://challenges.cloudflare.com https://ads.streamkeeper.dpdns.org; object-src 'none'",
+        "default-src 'self'; frame-src 'self' https://challenges.cloudflare.com https://ads.streamkeeper.loc.cc; object-src 'none'",
       );
       assert.equal(
-        adsMod.appendSafeFrameSrcToCsp(updatedSpaCsp, "https://ads.streamkeeper.dpdns.org"),
+        adsMod.appendSafeFrameSrcToCsp(updatedSpaCsp, "https://ads.streamkeeper.loc.cc"),
         updatedSpaCsp,
         "appendSafeFrameSrcToCsp must be idempotent",
       );
@@ -2601,16 +2598,13 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(adsMod.resolveAdsterraUnit("http://bicea.org/22/abcdef123456"), undefined);
       assert.equal(adsMod.resolveAdsterraUnit("https://localhost/22/abcdef123456"), undefined);
       assert.equal(adsMod.resolveAdsterraUnit("https://bicea.org/22/abcdef123456?x=1"), undefined);
-      assert.equal(adsMod.sanitizePublicOrigin("http://ads.streamkeeper.dpdns.org"), undefined);
-      assert.equal(
-        adsMod.sanitizePublicOrigin("https://ads.streamkeeper.dpdns.org/path"),
-        undefined,
-      );
+      assert.equal(adsMod.sanitizePublicOrigin("http://ads.streamkeeper.loc.cc"), undefined);
+      assert.equal(adsMod.sanitizePublicOrigin("https://ads.streamkeeper.loc.cc/path"), undefined);
       assert.equal(adsMod.sanitizePublicOrigin("https://127.0.0.1"), undefined);
 
       // Unknown provider/format rejected with 404
       const badFrameUrl = new URL(
-        "https://streamkeeper.dpdns.org/bff/ad-frame?provider=unknown&format=banner",
+        "https://streamkeeper.loc.cc/bff/ad-frame?provider=unknown&format=banner",
       );
       assert.equal(
         adsMod.handleAdFrameRequest(new Request(badFrameUrl), badFrameUrl, adEnv).status,
@@ -2619,7 +2613,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Dynamic /ads.txt normalizes escaped newlines
       const adsTxtRes = adsMod.handleAdsTxtRequest(
-        new Request("https://streamkeeper.dpdns.org/ads.txt"),
+        new Request("https://streamkeeper.loc.cc/ads.txt"),
         adEnv,
       );
       assert.ok(adsTxtRes);
@@ -2629,7 +2623,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         "example.com, pub-123, DIRECT\nother.com, pub-456, RESELLER\n",
       );
       assert.equal(
-        adsMod.handleAdsTxtRequest(new Request("https://streamkeeper.dpdns.org/ads.txt"), {}),
+        adsMod.handleAdsTxtRequest(new Request("https://streamkeeper.loc.cc/ads.txt"), {}),
         null,
       );
 
@@ -2707,7 +2701,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const pubSafeNative = adsMod.getPublicAdsConfig(modernPathEnv, "US");
       const parsedSafeNative = adsClientMod.parsePublicAdsConfig(pubSafeNative);
       assert.ok(
-        parsedSafeNative && parsedSafeNative.frameOrigin === "https://ads.streamkeeper.dpdns.org",
+        parsedSafeNative && parsedSafeNative.frameOrigin === "https://ads.streamkeeper.loc.cc",
       );
       assert.equal(parsedSafeNative.adsterra?.hasNative, true);
 
@@ -2721,7 +2715,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(playerNativePlan.kind, "iframe");
       assert.equal(
         playerNativePlan.src,
-        "https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=native&theme=dark",
+        "https://ads.streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=native&theme=dark",
       );
       assert.equal(playerNativePlan.responsive, true);
       assert.equal(playerNativePlan.crossOriginSafeFrame, true);
@@ -2755,20 +2749,20 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const otherWin = {};
       assert.equal(
         adsClientMod.isTrustedAdFrameMessage(
-          { origin: "https://ads.streamkeeper.dpdns.org", source: fakeWin },
+          { origin: "https://ads.streamkeeper.loc.cc", source: fakeWin },
           fakeWin,
-          "https://ads.streamkeeper.dpdns.org",
-          "https://streamkeeper.dpdns.org",
+          "https://ads.streamkeeper.loc.cc",
+          "https://streamkeeper.loc.cc",
           true,
         ),
         true,
       );
       assert.equal(
         adsClientMod.isTrustedAdFrameMessage(
-          { origin: "https://ads.streamkeeper.dpdns.org", source: otherWin },
+          { origin: "https://ads.streamkeeper.loc.cc", source: otherWin },
           fakeWin,
-          "https://ads.streamkeeper.dpdns.org",
-          "https://streamkeeper.dpdns.org",
+          "https://ads.streamkeeper.loc.cc",
+          "https://streamkeeper.loc.cc",
           true,
         ),
         false,
@@ -2778,8 +2772,8 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         adsClientMod.isTrustedAdFrameMessage(
           { origin: "https://evil.example.com", source: fakeWin },
           fakeWin,
-          "https://ads.streamkeeper.dpdns.org",
-          "https://streamkeeper.dpdns.org",
+          "https://ads.streamkeeper.loc.cc",
+          "https://streamkeeper.loc.cc",
           true,
         ),
         false,
@@ -2789,8 +2783,8 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         adsClientMod.isTrustedAdFrameMessage(
           { origin: "null", source: fakeWin },
           fakeWin,
-          "https://ads.streamkeeper.dpdns.org",
-          "https://streamkeeper.dpdns.org",
+          "https://ads.streamkeeper.loc.cc",
+          "https://streamkeeper.loc.cc",
           true,
         ),
         false,
@@ -2801,7 +2795,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           { origin: "null", source: fakeWin },
           fakeWin,
           undefined,
-          "https://streamkeeper.dpdns.org",
+          "https://streamkeeper.loc.cc",
           false,
         ),
         true,
@@ -2811,44 +2805,44 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       // Strict SafeFrame cross-origin verification (prevents sandbox escape on same-origin or spoofed hosts)
       assert.equal(
         adsClientMod.isVerifiedCrossOriginSafeFrame(
-          "https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner",
-          "https://ads.streamkeeper.dpdns.org",
-          "https://streamkeeper.dpdns.org",
+          "https://ads.streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=banner",
+          "https://ads.streamkeeper.loc.cc",
+          "https://streamkeeper.loc.cc",
         ),
         true,
       );
       assert.equal(
         adsClientMod.isVerifiedCrossOriginSafeFrame(
           "/bff/ad-frame?provider=adsterra&format=banner",
-          "https://ads.streamkeeper.dpdns.org",
-          "https://streamkeeper.dpdns.org",
+          "https://ads.streamkeeper.loc.cc",
+          "https://streamkeeper.loc.cc",
         ),
         false,
         "relative same-origin frame must NEVER pass cross-origin SafeFrame check",
       );
       assert.equal(
         adsClientMod.isVerifiedCrossOriginSafeFrame(
-          "https://streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=banner",
-          "https://streamkeeper.dpdns.org",
-          "https://streamkeeper.dpdns.org",
+          "https://streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=banner",
+          "https://streamkeeper.loc.cc",
+          "https://streamkeeper.loc.cc",
         ),
         false,
         "same-origin frameOrigin must NEVER pass cross-origin SafeFrame check",
       );
       assert.equal(
         adsClientMod.isVerifiedCrossOriginSafeFrame(
-          "https://ads.streamkeeper.dpdns.org.evil.com/bff/ad-frame",
-          "https://ads.streamkeeper.dpdns.org",
-          "https://streamkeeper.dpdns.org",
+          "https://ads.streamkeeper.loc.cc.evil.com/bff/ad-frame",
+          "https://ads.streamkeeper.loc.cc",
+          "https://streamkeeper.loc.cc",
         ),
         false,
         "prefix-spoofed hostname must NEVER pass SafeFrame check",
       );
       assert.equal(
         adsClientMod.isVerifiedCrossOriginSafeFrame(
-          "http://ads.streamkeeper.dpdns.org/bff/ad-frame",
-          "https://ads.streamkeeper.dpdns.org",
-          "https://streamkeeper.dpdns.org",
+          "http://ads.streamkeeper.loc.cc/bff/ad-frame",
+          "https://ads.streamkeeper.loc.cc",
+          "https://streamkeeper.loc.cc",
         ),
         false,
         "HTTP downgrade must NEVER pass SafeFrame check",
@@ -2905,7 +2899,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const revAdminEnv = {
         ...BASE_ENV,
         ADS_ENABLED: "true",
-        ADS_FRAME_ORIGIN: "https://ads.streamkeeper.dpdns.org",
+        ADS_FRAME_ORIGIN: "https://ads.streamkeeper.loc.cc",
         ADS_ADSTERRA_HOST: "bicea.org/22",
         ADS_ADSTERRA_BANNER_KEY: "a1b2c3d4e5f6a7b8c9d0e1f2",
         ADS_ADSTERRA_MOBILE_KEY: "b2c3d4e5f6a7b8c9d0e1f2a1",
@@ -2916,7 +2910,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         ADS_SPONSOR_BADGE: "30% OFF · Partner",
         ADS_SPONSOR_CTA: "Try Klap free",
       };
-      const revUrl = new URL("https://streamkeeper.dpdns.org/bff/admin/ad-revenue?days=7");
+      const revUrl = new URL("https://streamkeeper.loc.cc/bff/admin/ad-revenue?days=7");
 
       // Unauthenticated -> 401
       const unauthRes = await adsRevMod.handleAdminAdRevenueRequest(
@@ -2978,10 +2972,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(unconfiguredRes.status, 200);
       const unconfiguredBody = await unconfiguredRes.json();
       assert.equal(unconfiguredBody.adsterraConnected, false);
-      assert.equal(
-        unconfiguredBody.stackHealth.safeFrameOrigin,
-        "https://ads.streamkeeper.dpdns.org",
-      );
+      assert.equal(unconfiguredBody.stackHealth.safeFrameOrigin, "https://ads.streamkeeper.loc.cc");
       assert.equal(unconfiguredBody.stackHealth.units.native, true);
       assert.equal(unconfiguredBody.stackHealth.sponsor.host, "klap.app");
 
@@ -3002,7 +2993,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(hdrs.get("x-api-key"), SECRET_ADSTERRA_TOKEN);
         if (u.includes("/domains.json")) {
           return new Response(
-            JSON.stringify({ items: [{ id: 6274101, title: "ads.streamkeeper.dpdns.org" }] }),
+            JSON.stringify({ items: [{ id: 6274101, title: "ads.streamkeeper.loc.cc" }] }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
@@ -3096,7 +3087,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Explicit refresh=1 bypasses cache
       const refreshUrl = new URL(
-        "https://streamkeeper.dpdns.org/bff/admin/ad-revenue?days=7&refresh=1",
+        "https://streamkeeper.loc.cc/bff/admin/ad-revenue?days=7&refresh=1",
       );
       const refreshedRes = await adsRevMod.handleAdminAdRevenueRequest(
         new Request(refreshUrl, { headers: { Cookie: `__Host-sk_session=${adminCookie}` } }),
@@ -3153,16 +3144,16 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           ORIGIN_URL: "https://origin.internal.test",
           BFF_COOKIE_SECRET: "super-secret-32-byte-key-for-edge-bff-tests!",
           BLOCKED_COUNTRIES: "VN",
-          ADS_FRAME_ORIGIN: "https://ads.streamkeeper.dpdns.org",
+          ADS_FRAME_ORIGIN: "https://ads.streamkeeper.loc.cc",
           SEO_INDEXNOW_KEY: INDEXNOW_KEY,
           SEO_GOOGLE_VERIFICATION: GSC_TOKEN,
         };
 
         // (a) Canonical 301 redirects
         for (const [from, to] of [
-          ["https://streamkeeper.dpdns.org/en", "https://streamkeeper.dpdns.org/"],
-          ["https://streamkeeper.dpdns.org/JA/", "https://streamkeeper.dpdns.org/ja"],
-          ["https://streamkeeper.dpdns.org/zh-CN/", "https://streamkeeper.dpdns.org/zh-cn"],
+          ["https://streamkeeper.loc.cc/en", "https://streamkeeper.loc.cc/"],
+          ["https://streamkeeper.loc.cc/JA/", "https://streamkeeper.loc.cc/ja"],
+          ["https://streamkeeper.loc.cc/zh-CN/", "https://streamkeeper.loc.cc/zh-cn"],
         ]) {
           const redir = await w.default.fetch(
             new Request(from, { headers: { "CF-IPCountry": "US" } }),
@@ -3204,7 +3195,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         // (d) IndexNow verification key file
         const keyRes = await w.default.fetch(
-          new Request(`https://streamkeeper.dpdns.org/${INDEXNOW_KEY}.txt`, {
+          new Request(`https://streamkeeper.loc.cc/${INDEXNOW_KEY}.txt`, {
             headers: { "CF-IPCountry": "US" },
           }),
           seoEnv,
@@ -3214,7 +3205,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         // (e) Edge HTML enhancement for /ja and /ar (RTL) + exact CSP SHA-256 parity
         const jaRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/ja", {
+          new Request("https://streamkeeper.loc.cc/ja", {
             headers: { "CF-IPCountry": "JP", Accept: "text/html" },
           }),
           seoEnv,
@@ -3226,12 +3217,12 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.match(jaHtml, /<html lang="ja" dir="ltr">/);
         assert.match(
           jaHtml,
-          /<link rel="canonical" href="https:\/\/streamkeeper\.dpdns\.org\/ja" \/>/,
+          /<link rel="canonical" href="https:\/\/streamkeeper\.loc\.cc\/ja" \/>/,
         );
-        assert.match(jaHtml, /hreflang="x-default" href="https:\/\/streamkeeper\.dpdns\.org\/"/);
+        assert.match(jaHtml, /hreflang="x-default" href="https:\/\/streamkeeper\.loc\.cc\/"/);
         assert.match(
           jaHtml,
-          /property="og:image" content="https:\/\/streamkeeper\.dpdns\.org\/og-card\.png"/,
+          /property="og:image" content="https:\/\/streamkeeper\.loc\.cc\/og-card\.png"/,
         );
         assert.match(jaHtml, new RegExp(`google-site-verification" content="${GSC_TOKEN}"`));
         assert.match(jaHtml, /<noscript><main lang="ja" dir="ltr"/);
@@ -3262,12 +3253,12 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.ok(jaCsp.includes(`'sha256-${bootHash}'`), "CSP must retain boot script hash");
         assert.ok(jaCsp.includes(`'sha256-${expectedLdHash}'`), "CSP must whitelist JSON-LD hash");
         assert.ok(
-          jaCsp.includes("https://ads.streamkeeper.dpdns.org"),
+          jaCsp.includes("https://ads.streamkeeper.loc.cc"),
           "CSP must still include SafeFrame frame-src",
         );
 
         const arRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/ar", {
+          new Request("https://streamkeeper.loc.cc/ar", {
             headers: { "CF-IPCountry": "AE", Accept: "text/html" },
           }),
           seoEnv,
@@ -3278,7 +3269,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         // (f) Private/unknown HTML paths receive X-Robots-Tag: noindex, nofollow
         const privRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/dashboard", {
+          new Request("https://streamkeeper.loc.cc/dashboard", {
             headers: { "CF-IPCountry": "US", Accept: "text/html" },
           }),
           seoEnv,
@@ -3288,7 +3279,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         // (g) POST /bff/admin/seo/indexnow enforces method, auth, CSRF, Admin role & submits 13 URLs
         const getMethodRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/bff/admin/seo/indexnow", {
+          new Request("https://streamkeeper.loc.cc/bff/admin/seo/indexnow", {
             method: "GET",
             headers: { "CF-IPCountry": "US" },
           }),
@@ -3297,7 +3288,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(getMethodRes.status, 405);
 
         const unauthRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/bff/admin/seo/indexnow", {
+          new Request("https://streamkeeper.loc.cc/bff/admin/seo/indexnow", {
             method: "POST",
             headers: { "CF-IPCountry": "US" },
           }),
@@ -3318,7 +3309,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         // Missing CSRF header -> 403
         const noCsrfRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/bff/admin/seo/indexnow", {
+          new Request("https://streamkeeper.loc.cc/bff/admin/seo/indexnow", {
             method: "POST",
             headers: {
               "CF-IPCountry": "US",
@@ -3347,11 +3338,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           throw new Error(`unexpected seo fetch: ${u}`);
         };
         const pingRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/bff/admin/seo/indexnow", {
+          new Request("https://streamkeeper.loc.cc/bff/admin/seo/indexnow", {
             method: "POST",
             headers: {
               "CF-IPCountry": "US",
-              Origin: "https://streamkeeper.dpdns.org",
+              Origin: "https://streamkeeper.loc.cc",
               "X-Requested-With": "StreamKeeper",
               Cookie: `__Host-sk_session=${adminCookie}`,
             },
@@ -3364,10 +3355,10 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(pingBody.submittedCount, 13);
         assert.equal(submittedPayload?.key, INDEXNOW_KEY);
         assert.equal(submittedPayload?.urlList?.length, 13);
-        assert.equal(seoMod.listPublicSeoUrls("https://streamkeeper.dpdns.org").length, 13);
+        assert.equal(seoMod.listPublicSeoUrls("https://streamkeeper.loc.cc").length, 13);
 
         // (f) Cross-origin SafeFrame geo-bypass token: allows geo-bypassed VN operator sessions
-        //     to render ads.streamkeeper.dpdns.org/bff/ad-frame without HTTP 451 / X-Frame-Options: DENY,
+        //     to render ads.streamkeeper.loc.cc/bff/ad-frame without HTTP 451 / X-Frame-Options: DENY,
         //     while keeping unauthenticated VN direct hits and non-ad-frame paths strictly blocked.
         const geoAdsEnv = {
           ...seoEnv,
@@ -3378,7 +3369,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         };
         const unlockRes = await w.default.fetch(
           new Request(
-            `https://streamkeeper.dpdns.org/bff/geo-unlock?key=${geoAdsEnv.GEO_BYPASS_SECRET}`,
+            `https://streamkeeper.loc.cc/bff/geo-unlock?key=${geoAdsEnv.GEO_BYPASS_SECRET}`,
             { headers: { "CF-IPCountry": "VN" } },
           ),
           geoAdsEnv,
@@ -3390,7 +3381,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         // Direct VN request to SafeFrame WITHOUT token -> still 451 + X-Frame-Options: DENY
         const blockedAdFrame = await w.default.fetch(
           new Request(
-            "https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=native&theme=dark",
+            "https://ads.streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=native&theme=dark",
             { headers: { "CF-IPCountry": "VN" } },
           ),
           geoAdsEnv,
@@ -3399,7 +3390,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         // Geo-bypassed /bff/session receives a signed short-lived frameBypassToken
         const vnSessionRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/bff/session", {
+          new Request("https://streamkeeper.loc.cc/bff/session", {
             headers: { "CF-IPCountry": "VN", Cookie: geoCookie },
           }),
           geoAdsEnv,
@@ -3435,7 +3426,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         // Tampered token -> 451; valid token on non-ad-frame path -> still 451
         const tamperedRes = await w.default.fetch(
           new Request(
-            `https://ads.streamkeeper.dpdns.org/bff/ad-frame?provider=adsterra&format=native&theme=dark&gb=${gbToken}0`,
+            `https://ads.streamkeeper.loc.cc/bff/ad-frame?provider=adsterra&format=native&theme=dark&gb=${gbToken}0`,
             { headers: { "CF-IPCountry": "VN" } },
           ),
           geoAdsEnv,
@@ -3443,7 +3434,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(tamperedRes.status, 451);
 
         const nonAdPathRes = await w.default.fetch(
-          new Request(`https://streamkeeper.dpdns.org/bff/session?gb=${gbToken}`, {
+          new Request(`https://streamkeeper.loc.cc/bff/session?gb=${gbToken}`, {
             headers: { "CF-IPCountry": "VN" },
           }),
           geoAdsEnv,
@@ -3493,7 +3484,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           throw new Error(`Unexpected fetch: ${url}`);
         };
         const transientRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/api/v1/recordings", {
+          new Request("https://streamkeeper.loc.cc/api/v1/recordings", {
             headers: { "CF-IPCountry": "US", Cookie: `__Host-sk_session=${expiredCookieVal}` },
           }),
           authTestEnv,
@@ -3518,7 +3509,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           throw new Error(`Unexpected fetch: ${url}`);
         };
         const revokedRtRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/api/v1/recordings", {
+          new Request("https://streamkeeper.loc.cc/api/v1/recordings", {
             headers: { "CF-IPCountry": "US", Cookie: `__Host-sk_session=${expiredCookieVal}` },
           }),
           authTestEnv,
@@ -3575,7 +3566,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           throw new Error(`Unexpected fetch: ${targetStr}`);
         };
         const healedRes = await w.default.fetch(
-          new Request("https://streamkeeper.dpdns.org/api/v1/recordings?q=huong_linh97", {
+          new Request("https://streamkeeper.loc.cc/api/v1/recordings?q=huong_linh97", {
             headers: { "CF-IPCountry": "US", Cookie: `__Host-sk_session=${seeminglyFreshCookie}` },
           }),
           authTestEnv,

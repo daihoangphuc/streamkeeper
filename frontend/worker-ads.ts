@@ -7,7 +7,7 @@
  * - Main SPA keeps its strict SHA-256 script CSP with ZERO third-party ad scripts.
  * - Cookie-based ad networks (Adsterra banners & native banners) render exclusively
  *   inside `/bff/ad-frame`.
- * - When `ADS_FRAME_ORIGIN` (e.g. `https://ads.streamkeeper.dpdns.org`) is configured:
+ * - When `ADS_FRAME_ORIGIN` (e.g. `https://ads.streamkeeper.loc.cc`) is configured:
  *   - Requests arriving on `ADS_FRAME_ORIGIN` are locked down to `/bff/ad-frame` ONLY
  *     (all SPA/API/session endpoints return 404).
  *   - Main SPA HTML dynamically appends ONLY that single origin to `frame-src`.
@@ -21,7 +21,7 @@
 
 export interface AdsEnv {
   ADS_ENABLED?: string;
-  /** Optional dedicated cross-origin SafeFrame host (e.g. https://ads.streamkeeper.dpdns.org). */
+  /** Optional dedicated cross-origin SafeFrame host (e.g. https://ads.streamkeeper.loc.cc). */
   ADS_FRAME_ORIGIN?: string;
   /** Optional comma-separated parent origin allowlist for SafeFrame `frame-ancestors`. */
   ADS_PARENT_ORIGIN?: string;
@@ -70,7 +70,7 @@ export interface PublicAdsConfig {
   hasCookieProviders: boolean;
   /** True for EEA/UK/CH (or unknown geo) where GDPR opt-in is required before ad cookies. */
   requiresConsent: boolean;
-  /** Optional verified cross-origin SafeFrame origin (e.g. `https://ads.streamkeeper.dpdns.org`). */
+  /** Optional verified cross-origin SafeFrame origin (e.g. `https://ads.streamkeeper.loc.cc`). */
   frameOrigin?: string;
   /** Optional short-lived HMAC token authorizing geo-bypassed SafeFrame `/bff/ad-frame` loads. */
   frameBypassToken?: string;
@@ -186,7 +186,7 @@ function isSafePublicHostname(host: string): boolean {
 
 /**
  * Validate an HTTPS public origin (no path, query, hash, credentials, or private/IP host).
- * Accepts bare hostnames (`ads.streamkeeper.dpdns.org`) or `https://` origins.
+ * Accepts bare hostnames (`ads.streamkeeper.loc.cc`) or `https://` origins.
  */
 export function sanitizePublicOrigin(raw: string | undefined): string | undefined {
   const trimmed = raw?.trim();
@@ -241,8 +241,8 @@ export function requiresAdConsentForCountry(
 /**
  * Resolve explicit or inferred parent origins allowed to embed the cross-origin SafeFrame.
  * If `ADS_PARENT_ORIGIN` is unset and `safeFrameOrigin` uses a dedicated `ads.` / `adframe.` /
- * `safeframe.` subdomain (e.g. `https://ads.streamkeeper.dpdns.org`), automatically derives
- * `https://streamkeeper.dpdns.org`.
+ * `safeframe.` subdomain (e.g. `https://ads.streamkeeper.loc.cc`), automatically derives
+ * `https://streamkeeper.loc.cc`.
  */
 export function resolveSafeFrameAllowedParents(safeFrameOrigin: string, env: AdsEnv): string[] {
   const out = new Set<string>();
@@ -549,7 +549,7 @@ function resolveAdsterraZoneUnit(
 }
 
 /**
- * Lock down a dedicated cross-origin SafeFrame host (e.g. `https://ads.streamkeeper.dpdns.org`)
+ * Lock down a dedicated cross-origin SafeFrame host (e.g. `https://ads.streamkeeper.loc.cc`)
  * so ONLY `/bff/ad-frame` is reachable on that origin; every other route returns 404.
  * Returns `null` for requests on the primary application origin.
  */

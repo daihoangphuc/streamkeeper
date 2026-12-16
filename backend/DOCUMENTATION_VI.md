@@ -75,7 +75,7 @@ Poller phân tầng Hot/Warm/Cold ghi trạng thái vào SQLite; unified worker 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
 | `ENV` | `production` | Môi trường chạy. |
-| `TRUSTED_HOSTS` | `streamkeeper.dpdns.org,origin.streamkeeper.dpdns.org,localhost,127.0.0.1,api` | Danh sách hostname được API chấp nhận, phân cách bằng dấu phẩy. Cập nhật nếu đổi domain public. |
+| `TRUSTED_HOSTS` | `streamkeeper.loc.cc,origin.streamkeeper.loc.cc,localhost,127.0.0.1,api` | Danh sách hostname được API chấp nhận, phân cách bằng dấu phẩy. Cập nhật nếu đổi domain public. |
 | `SECRET_KEY` | không có trong production | Bắt buộc; dùng giá trị ngẫu nhiên mạnh, giữ riêng tư. |
 | `DATABASE_URL` | `sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db` | SQLite WAL trong volume `sqlite_data`. |
 | `DEFAULT_LANGUAGE` | `en` | Ngôn ngữ mặc định (`en`/`vi`). |

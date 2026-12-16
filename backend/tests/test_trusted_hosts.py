@@ -4,7 +4,7 @@ from apps.api.main import app
 
 
 def test_configured_public_hostname_is_allowed():
-    response = TestClient(app).get("/docs", headers={"host": "streamkeeper.dpdns.org"})
+    response = TestClient(app).get("/docs", headers={"host": "streamkeeper.loc.cc"})
     assert response.status_code == 200
 
 

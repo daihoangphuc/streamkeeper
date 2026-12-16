@@ -386,8 +386,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Provision StreamKeeper Cloudflare Free-Tier WAF, Rate Limit, Zero Trust, R2, Turnstile, and Web Analytics."
     )
-    parser.add_argument("--prod-host", default="streamkeeper.dpdns.org")
-    parser.add_argument("--staging-host", default="staging.streamkeeper.dpdns.org")
+    parser.add_argument("--prod-host", default="streamkeeper.loc.cc")
+    parser.add_argument("--staging-host", default="staging.streamkeeper.loc.cc")
     parser.add_argument("--r2-bucket", default="streamkeeper-assets")
     parser.add_argument("--kv-title", default="streamkeeper-edge-state")
     parser.add_argument(

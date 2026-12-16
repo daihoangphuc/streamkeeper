@@ -23,7 +23,7 @@ export interface AdblockNoticeDialogProps {
  */
 export function AdblockNoticeDialog({ open }: AdblockNoticeDialogProps) {
   const tr = useT();
-  const host = typeof window !== "undefined" ? window.location.host : "streamkeeper.dpdns.org";
+  const host = typeof window !== "undefined" ? window.location.host : "streamkeeper.loc.cc";
 
   return (
     <Dialog

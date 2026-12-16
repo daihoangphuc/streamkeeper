@@ -33,7 +33,7 @@ export interface SeoEnv {
 
 const INDEXNOW_KEY_RE = /^[A-Za-z0-9-]{8,128}$/;
 const GSC_TOKEN_RE = /^[A-Za-z0-9._-]{8,128}$/;
-const SITE_ORIGIN_FALLBACK = "https://streamkeeper.dpdns.org";
+const SITE_ORIGIN_FALLBACK = "https://streamkeeper.loc.cc";
 
 function escapeHtml(raw: string): string {
   return raw

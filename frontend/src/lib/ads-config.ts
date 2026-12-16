@@ -13,7 +13,7 @@ export interface PublicAdsConfig {
   hasCookieProviders: boolean;
   /** True for EEA/UK/CH visitors (GDPR opt-in required); false for non-EEA (CCPA opt-out). */
   requiresConsent: boolean;
-  /** Optional dedicated cross-origin SafeFrame origin (e.g. `https://ads.streamkeeper.dpdns.org`). */
+  /** Optional dedicated cross-origin SafeFrame origin (e.g. `https://ads.streamkeeper.loc.cc`). */
   frameOrigin?: string;
   /** Optional short-lived HMAC token authorizing geo-bypassed cross-origin SafeFrame loads. */
   frameBypassToken?: string;

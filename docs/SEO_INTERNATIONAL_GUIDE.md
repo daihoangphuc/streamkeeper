@@ -6,7 +6,7 @@ StreamKeeper uses a unified **Cloudflare Edge + React International SEO** archit
 
 - **Clean localized URLs:** `/` (EN + `x-default`), `/ja`, `/ko`, `/zh-cn`, `/zh-tw`, `/es`, `/pt`, `/ru`, `/tr`, `/ar`, `/ms`, plus `/privacy` and `/terms`.
 - **Canonical 301 redirects:** `/en`, `/en/`, trailing slashes (`/ja/`), and mixed-case variants (`/JA`, `/zh-CN`) permanently redirect (`301`) to their canonical URL.
-- **Dynamic `/sitemap.xml`:** Origin-aware absolute `https://<host>` URLs with reciprocal 12-tag `xhtml:link` `hreflang` clusters (adapts automatically if you upgrade from `.dpdns.org` to a custom `.com` domain).
+- **Dynamic `/sitemap.xml`:** Origin-aware absolute `https://<host>` URLs with reciprocal 12-tag `xhtml:link` `hreflang` clusters (adapts automatically if you upgrade from `.loc.cc` to a custom `.com` domain).
 - **Dynamic `/robots.txt`:** Declares `Sitemap: https://<host>/sitemap.xml` and disallows private workspace/admin routes (`/dashboard`, `/revenue`, `/targets`, `/recordings`, `/discovery`, `/login`, `/pricing`, `/api/`, `/bff/`, `/media/`).
 - **CSP-Safe Structured Data:** Injects `Organization`, `WebApplication`, and `FAQPage` JSON-LD (100% parity with the visible FAQ accordion on the landing page) and appends the exact SHA-256 hash to `Content-Security-Policy` `script-src` without weakening CSP or modifying `index.html`'s inline boot script.
 - **Zero Soft-404 / Private Indexing:** Non-public SPA HTML routes carry `X-Robots-Tag: noindex, nofollow`, and unknown `/<slug>` routes return `notFound()`.
@@ -24,7 +24,7 @@ Configure in **Cloudflare Dashboard → Workers & Pages → `streamkeeper-consol
 ## 3. Search Engine Onboarding Checklist
 
 1. **Google Search Console (Global + JP/KR/EU/LatAm/MENA)**
-   - Add a **URL-prefix** property: `https://streamkeeper.dpdns.org` (or your custom `.com` domain).
+   - Add a **URL-prefix** property: `https://streamkeeper.loc.cc` (or your custom `.com` domain).
    - Choose **HTML tag** verification, copy the `content="..."` token into `SEO_GOOGLE_VERIFICATION` on Cloudflare, save, and click **Verify**.
    - Open **Sitemaps** → submit `sitemap.xml`.
    - Use **URL Inspection** to test `/` and `/ja` once to confirm green indexing and valid `hreflang` + `FAQPage` / `WebApplication` JSON-LD.
@@ -39,8 +39,8 @@ Configure in **Cloudflare Dashboard → Workers & Pages → `streamkeeper-consol
    - **Naver Search Advisor (Korea — `/ko`):** https://searchadvisor.naver.com/ → register site and submit `/sitemap.xml`.
    - **Yandex Webmaster (CIS — `/ru`):** https://webmaster.yandex.com/ → verify and submit `/sitemap.xml`.
 
-## 4. Subdomain (`.dpdns.org`) vs Dedicated `.com` Domain
+## 4. Subdomain (`.loc.cc`) vs Dedicated `.com` Domain
 
-- `https://streamkeeper.dpdns.org` is fully supported by Google Search Console (URL-prefix), Bing, and IndexNow.
+- `https://streamkeeper.loc.cc` is fully supported by Google Search Console (URL-prefix), Bing, and IndexNow.
 - Shared free subdomains have stricter Google spam/trust thresholds and do not allow Domain-level DNS properties in GSC.
-- Once Adsterra revenue covers `~$10/year`, attaching a dedicated `.com` domain on Cloudflare Registrar (with a `301` redirect from `streamkeeper.dpdns.org/*` → `https://<your-domain>.com/$1`) will significantly accelerate Google rankings while keeping all Edge SEO code working automatically with zero code changes.
+- Once Adsterra revenue covers `~$10/year`, attaching a dedicated `.com` domain on Cloudflare Registrar (with a `301` redirect from `streamkeeper.loc.cc/*` → `https://<your-domain>.com/$1`) will significantly accelerate Google rankings while keeping all Edge SEO code working automatically with zero code changes.
