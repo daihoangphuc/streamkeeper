@@ -461,6 +461,7 @@ jobs:
           ENV_SMOL: ${{ secrets.ENV_SMOL }}
           IMAGE_REPO: ${{ steps.prep.outputs.image_repo }}
           COMMIT_SHA: ${{ github.sha }}
+          SMOL_INSTALL_SHA256: "37429836bf0300e5c45499afe6ab40491d30e87fd49a78750d95b3f4bddfbb25"
         run: |
           set -euo pipefail
           if [ -z "${ENV_SMOL:-}" ]; then
@@ -468,8 +469,14 @@ jobs:
             exit 0
           fi
 
-          curl -fsSL https://raw.githubusercontent.com/smol-machines/smol/main/scripts/install.sh \
-            | SMOL_NO_MODIFY_PATH=1 bash
+          # Pin installer to an immutable upstream commit + verify SHA-256 over HTTPS-only redirects.
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            https://raw.githubusercontent.com/smol-machines/smol/3005c42ad5217855bbe7b96e7002e4664ee27492/scripts/install.sh \
+            -o /tmp/smol-install.sh
+          printf '%s  %s\n' "$SMOL_INSTALL_SHA256" "/tmp/smol-install.sh" \
+            | sha256sum --check --status || { echo "Smol installer SHA-256 verification failed"; exit 1; }
+          SMOL_NO_MODIFY_PATH=1 bash /tmp/smol-install.sh
+          rm -f /tmp/smol-install.sh
           export PATH="$HOME/.local/bin:$PATH"
 
           IMAGE_REF="${IMAGE_REPO}/streamkeeper-edge-worker:${COMMIT_SHA}"

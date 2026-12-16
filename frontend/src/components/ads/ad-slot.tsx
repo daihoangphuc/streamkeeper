@@ -180,7 +180,15 @@ export function AdSlot({ placement, hidden = false, eager = false, className }: 
       }
     }, AD_FRAME_CONNECT_TIMEOUT_MS);
 
+    const expectedSafeFrameOrigin = useSafeFrameSandbox ? adsConfig?.frameOrigin : undefined;
     const handleMessage = (event: MessageEvent) => {
+      if (useSafeFrameSandbox) {
+        if (!expectedSafeFrameOrigin || event.origin !== expectedSafeFrameOrigin) {
+          return;
+        }
+      } else if (event.origin !== "null" && event.origin !== currentOrigin) {
+        return;
+      }
       if (
         !isTrustedAdFrameMessage(
           event,
