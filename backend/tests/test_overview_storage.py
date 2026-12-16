@@ -234,3 +234,84 @@ def test_per_day_offsets_move_a_record_across_a_dst_boundary(monkeypatch: pytest
     )
     assert shifted[today_key] - shifted_base[today_key] == 4242
     assert shifted[yesterday_key] - shifted_base[yesterday_key] == 0
+
+
+def test_top_targets_include_id_status_and_recordings_date_filter_respects_tz_offset():
+    """Clicking a target or day column on /dashboard must match /api/v1/recordings."""
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+    target_username = f"drilldown-{uuid.uuid4().hex[:8]}"
+    seeded_target_id: dict[str, str] = {}
+    # 2026-08-14 18:30 UTC == 2026-08-15 01:30 UTC+7 (JS offset -420)
+    created_utc = datetime(2026, 8, 14, 18, 30, tzinfo=timezone.utc)
+
+    async def seed():
+        async with session_scope() as db:
+            user = (
+                await db.execute(select(User).where(User.email == "overview-storage@test.com"))
+            ).scalar_one()
+            platform = (
+                await db.execute(select(Platform).where(Platform.code == "tiktok"))
+            ).scalar_one()
+            target = Target(
+                external_username=target_username,
+                display_name="Drilldown Creator",
+                platform_id=platform.id,
+                status="active",
+            )
+            db.add(target)
+            await db.flush()
+            seeded_target_id["id"] = str(target.id)
+            db.add(UserTarget(user_id=user.id, target_id=target.id, status="active"))
+            session = RecordingSession(target_id=target.id, status="completed")
+            db.add(session)
+            await db.flush()
+            db.add(
+                RecordingFile(
+                    session_id=session.id,
+                    storage_key=f"tiktok/{target_username}/{uuid.uuid4().hex}/playlist.m3u8",
+                    file_size_bytes=50_000_000,
+                    duration_seconds=300,
+                    created_at=created_utc,
+                    state="active",
+                )
+            )
+
+    asyncio.run(seed())
+
+    storage = client.get("/api/v1/overview/storage", headers=headers)
+    assert storage.status_code == 200
+    top_targets = storage.json()["top_targets"]
+    matched = [t for t in top_targets if t["username"] == target_username]
+    assert len(matched) == 1
+    assert matched[0]["target_id"] == seeded_target_id["id"]
+    assert matched[0]["status"] == "active"
+
+    # In UTC (default tz_offset_minutes=0), 2026-08-14T18:30Z is NOT on 2026-08-15.
+    utc_resp = client.get(
+        "/api/v1/recordings",
+        params={
+            "target_id": seeded_target_id["id"],
+            "date_from": "2026-08-15",
+            "date_to": "2026-08-15",
+        },
+        headers=headers,
+    )
+    assert utc_resp.status_code == 200
+    assert utc_resp.json() == []
+
+    # In UTC+7 (tz_offset_minutes=-420), 2026-08-14T18:30Z IS on local day 2026-08-15.
+    vn_resp = client.get(
+        "/api/v1/recordings",
+        params={
+            "target_id": seeded_target_id["id"],
+            "date_from": "2026-08-15",
+            "date_to": "2026-08-15",
+            "tz_offset_minutes": -420,
+        },
+        headers=headers,
+    )
+    assert vn_resp.status_code == 200
+    assert len(vn_resp.json()) == 1
+    assert vn_resp.json()[0]["target_id"] == seeded_target_id["id"]
+

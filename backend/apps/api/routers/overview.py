@@ -30,8 +30,10 @@ class ArchiveDayOut(BaseModel):
 class TargetStorageOut(BaseModel):
     """Per-target all-time archive storage breakdown."""
 
+    target_id: str | None = None
     username: str
     display_name: str | None = None
+    status: str | None = None
     bytes: int
     count: int
 
@@ -256,8 +258,10 @@ async def overview_storage(
     top_target_rows = (
         await db.execute(
             select(
+                Target.id.label("target_id"),
                 Target.external_username.label("username"),
                 Target.display_name.label("display_name"),
+                Target.status.label("status"),
                 func.coalesce(func.sum(scoped.c.file_size_bytes), 0).label("bytes"),
                 func.count(scoped.c.id).label("count"),
             )
@@ -265,7 +269,7 @@ async def overview_storage(
             .join(RecordingSession, RecordingSession.id == scoped.c.session_id)
             .join(Target, Target.id == RecordingSession.target_id)
             .where(scoped.c.file_size_bytes > 0)
-            .group_by(Target.id, Target.external_username, Target.display_name)
+            .group_by(Target.id, Target.external_username, Target.display_name, Target.status)
             .order_by(desc(func.coalesce(func.sum(scoped.c.file_size_bytes), 0)))
             .limit(8)
         )
@@ -286,8 +290,10 @@ async def overview_storage(
         ],
         top_targets=[
             TargetStorageOut(
+                target_id=str(row.target_id),
                 username=str(row.username),
                 display_name=row.display_name,
+                status=str(row.status) if row.status is not None else None,
                 bytes=int(row.bytes or 0),
                 count=int(row.count or 0),
             )

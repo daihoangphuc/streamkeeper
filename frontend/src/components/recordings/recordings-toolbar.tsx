@@ -32,6 +32,7 @@ export function RecordingsToolbar({
   isAdmin = false,
   showChannelFilter = true,
   showLimitSelector = true,
+  missingTargetLabel,
 }: {
   query: string;
   onQueryChange: (val: string) => void;
@@ -49,8 +50,10 @@ export function RecordingsToolbar({
   isAdmin?: boolean;
   showChannelFilter?: boolean;
   showLimitSelector?: boolean;
+  missingTargetLabel?: string | null;
 }) {
   const tr = useT();
+  const targetInList = !targetId || targets.some((t) => t.id === targetId);
 
   return (
     <section className="panel grid grid-cols-1 gap-3 p-4 sm:flex sm:flex-wrap sm:items-end">
@@ -103,6 +106,11 @@ export function RecordingsToolbar({
               <SelectItem value={ALL}>
                 {isAdmin ? tr("recordings.allTargets") : tr("recordings.allChannels")}
               </SelectItem>
+              {!targetInList && targetId ? (
+                <SelectItem value={targetId}>
+                  {missingTargetLabel || `#${targetId.slice(0, 8)}`}
+                </SelectItem>
+              ) : null}
               {targets.map((t) => (
                 <SelectItem key={t.id} value={t.id}>
                   {isAdmin

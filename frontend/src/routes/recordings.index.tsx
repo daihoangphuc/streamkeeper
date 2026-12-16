@@ -280,6 +280,20 @@ function RecordingsPage() {
   const targets = state.data?.targets ?? [];
   const hasNextPage = state.data?.hasMore ?? pageLength === limit;
 
+  // When filtering by an archived target (e.g. from Overview → Storage by target),
+  // it isn't in the active targets dropdown; derive a clean @username label from the loaded row.
+  const missingTargetLabel = (() => {
+    if (!targetId || targets.some((t) => t.id === targetId)) return null;
+    const sample = rows[0];
+    if (sample?.target?.username) return `@${sample.target.username}`;
+    const key = sample?.recording.storage_key ?? "";
+    const parts = key.split("/");
+    if (parts.length >= 3 && parts[1] && !/^[0-9a-f-]{32,}$/i.test(parts[1])) {
+      return `@${parts[1]}`;
+    }
+    return `#${targetId.slice(0, 8)}`;
+  })();
+
   const updateFilterAndReset = (apply: () => void) => {
     apply();
     setOffset(0);
@@ -448,6 +462,7 @@ function RecordingsPage() {
           isAdmin={isAdmin}
           showChannelFilter={isAdmin || targets.length > 1 || Boolean(targetId)}
           showLimitSelector={isAdmin || offset > 0 || hasNextPage || limit !== 24}
+          missingTargetLabel={missingTargetLabel}
         />
 
         {rows.length > 0 ? (

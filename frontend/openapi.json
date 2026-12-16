@@ -1069,6 +1069,18 @@
             }
           },
           {
+            "name": "tz_offset_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 840,
+              "minimum": -840,
+              "default": 0,
+              "title": "Tz Offset Minutes"
+            }
+          },
+          {
             "name": "scope",
             "in": "query",
             "required": false,
@@ -10382,6 +10394,17 @@
       },
       "TargetStorageOut": {
         "properties": {
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
           "username": {
             "type": "string",
             "title": "Username"
@@ -10396,6 +10419,17 @@
               }
             ],
             "title": "Display Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "bytes": {
             "type": "integer",

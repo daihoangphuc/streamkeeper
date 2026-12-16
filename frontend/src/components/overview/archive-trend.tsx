@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import { CHART_CLASSES } from "@/lib/chart-theme";
-import type { Lang } from "@/lib/i18n";
+import { useT, type Lang } from "@/lib/i18n";
 import type { ArchiveDayOut } from "@/lib/api-types";
 import { TrendStat } from "./kpi";
 
@@ -57,7 +57,14 @@ type TooltipState = {
   y: number;
 } | null;
 
-export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
+export function ArchiveTrend({
+  days: rawDays,
+  onSelectRange,
+}: {
+  days: ArchiveDayOut[];
+  onSelectRange?: (range: { from: string; to: string }) => void;
+}) {
+  const tr = useT();
   const [tooltip, setTooltip] = useState<TooltipState>(null);
 
   // Overview re-renders on every SSE frame. All chart derivations are pure and
@@ -104,7 +111,7 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
     };
   }, [rawDays]);
 
-  function openDayTooltip(el: HTMLButtonElement, day: DayBucket) {
+  function openDayTooltip(el: HTMLElement, day: DayBucket) {
     const rect = el.getBoundingClientRect();
     const rawX = rect.left + rect.width / 2;
     const maxW = typeof window !== "undefined" ? Math.max(96, window.innerWidth - 96) : rawX;
@@ -113,6 +120,19 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
       x: Math.max(96, Math.min(maxW, rawX)),
       y: Math.max(100, rect.top),
     });
+  }
+
+  function handleDayActivate(el: HTMLButtonElement, day: DayBucket) {
+    if (onSelectRange) {
+      setTooltip(null);
+      onSelectRange({ from: day.key, to: day.key });
+      return;
+    }
+    if (hoveredDay?.key === day.key) {
+      setTooltip(null);
+    } else {
+      openDayTooltip(el, day);
+    }
   }
 
   if (totalCount === 0) {
@@ -125,17 +145,40 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
 
   const hoveredDay = tooltip?.day ?? null;
   const activeInfo = hoveredDay ?? busiest;
+  const windowFrom = days[0]?.key;
+  const windowTo = days[days.length - 1]?.key;
+  const openFullWindow =
+    onSelectRange && windowFrom && windowTo
+      ? () => onSelectRange({ from: windowFrom, to: windowTo })
+      : undefined;
+  const openActiveDay =
+    onSelectRange && activeInfo
+      ? () => onSelectRange({ from: activeInfo.key, to: activeInfo.key })
+      : undefined;
+  const windowAria = tr("overview.trend.openWindowAria", { days: days.length });
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <TrendStat label="Total storage (14d)" value={fmtBytes(totalBytes)} />
+        <TrendStat
+          label={`Total storage (${days.length}d)`}
+          value={fmtBytes(totalBytes)}
+          onClick={openFullWindow}
+          ariaLabel={openFullWindow ? `${windowAria} (${fmtBytes(totalBytes)})` : undefined}
+        />
         <TrendStat
           label="Recordings"
           value={`${totalCount}`}
-          note={`${activeDays}/${TREND_DAYS} active days`}
+          note={`${activeDays}/${days.length} active days`}
+          onClick={openFullWindow}
+          ariaLabel={openFullWindow ? `${windowAria} (${totalCount})` : undefined}
         />
-        <TrendStat label="Total duration" value={fmtDuration(totalDuration)} />
+        <TrendStat
+          label="Total duration"
+          value={fmtDuration(totalDuration)}
+          onClick={openFullWindow}
+          ariaLabel={openFullWindow ? `${windowAria} (${fmtDuration(totalDuration)})` : undefined}
+        />
         <TrendStat
           label={hoveredDay ? "Selected" : "Peak day"}
           value={activeInfo.label}
@@ -143,6 +186,16 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
             activeInfo.bytes > 0
               ? `${fmtBytes(activeInfo.bytes)} · ${activeInfo.count} recs`
               : "0 B · 0 recs"
+          }
+          onClick={openActiveDay}
+          ariaLabel={
+            openActiveDay
+              ? tr("overview.trend.openDayAria", {
+                  date: activeInfo.dateStr,
+                  size: fmtBytes(activeInfo.bytes),
+                  count: activeInfo.count,
+                })
+              : undefined
           }
         />
       </div>
@@ -155,105 +208,104 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
           <span>0</span>
         </div>
 
-        <div className="relative h-44">
-          {/* Horizontal gridlines */}
-          <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
-            <span className={`w-full ${CHART_CLASSES.gridLine}`} />
-            <span className={`w-full ${CHART_CLASSES.gridLine}`} />
-            <span className={`w-full ${CHART_CLASSES.gridLine}`} />
+        <div className="relative">
+          {/* Chart overlay layers aligned to the 176px (h-44) bar area */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-44">
+            {/* Horizontal gridlines */}
+            <div className="absolute inset-0 flex flex-col justify-between">
+              <span className={`w-full ${CHART_CLASSES.gridLine}`} />
+              <span className={`w-full ${CHART_CLASSES.gridLine}`} />
+              <span className={`w-full ${CHART_CLASSES.gridLine}`} />
+            </div>
+
+            {/* Recording count line (secondary axis) */}
+            <svg
+              className="absolute inset-0 z-10 h-full w-full"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path
+                d={linePath}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.2}
+                className={CHART_CLASSES.secondaryStroke}
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+            <div className="absolute inset-0 z-10">
+              {points.map((p) => (
+                <span
+                  key={p.day.key}
+                  className={`absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-transform ${CHART_CLASSES.secondaryDot} ${
+                    hoveredDay?.key === p.day.key ? "scale-150 ring-2 ring-chart-2/50" : ""
+                  }`}
+                  style={{ left: `${p.x}%`, top: `${p.y}%` }}
+                />
+              ))}
+            </div>
           </div>
 
-          {/* Storage bars */}
-          <div className="absolute inset-0 flex items-end gap-1.5">
-            {days.map((d) => {
+          {/* Unified clickable day columns (bar + date label share one accessible button) */}
+          <div className="relative flex gap-1.5">
+            {days.map((d, i) => {
               const pct = d.bytes > 0 ? Math.max(3, (d.bytes / maxBytes) * 100) : 0;
               const isHovered = hoveredDay?.key === d.key;
               return (
                 <button
                   key={d.key}
                   type="button"
-                  aria-label={`${d.dateStr}: ${fmtBytes(d.bytes)}, ${d.count} recordings`}
-                  className="group relative flex h-full min-w-0 flex-1 cursor-pointer items-end rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label={tr("overview.trend.openDayAria", {
+                    date: d.dateStr,
+                    size: fmtBytes(d.bytes),
+                    count: d.count,
+                  })}
+                  className="group relative flex min-w-0 flex-1 cursor-pointer flex-col items-stretch rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onMouseEnter={(e) => openDayTooltip(e.currentTarget, d)}
                   onMouseLeave={() => setTooltip(null)}
                   onFocus={(e) => openDayTooltip(e.currentTarget, d)}
                   onBlur={() => setTooltip(null)}
-                  onClick={(e) => {
-                    if (hoveredDay?.key === d.key) {
-                      setTooltip(null);
-                    } else {
-                      openDayTooltip(e.currentTarget, d);
-                    }
-                  }}
+                  onClick={(e) => handleDayActivate(e.currentTarget, d)}
                 >
-                  {d.bytes > 0 ? (
-                    <div
-                      className={`w-full rounded-t-md transition-opacity ${CHART_CLASSES.primaryBar} ${
-                        isHovered
-                          ? "opacity-100 ring-2 ring-chart-1/60"
-                          : "opacity-85 group-hover:opacity-100"
-                      }`}
-                      style={{ height: `${pct}%` }}
-                    />
-                  ) : (
-                    <div
-                      className={`h-1 w-full rounded-sm bg-border/60 transition-colors ${
-                        isHovered ? "bg-chart-1/40 ring-1 ring-chart-1" : "group-hover:bg-border"
-                      }`}
-                    />
-                  )}
+                  <span className="flex h-44 w-full items-end transition-transform group-active:scale-y-[0.98]">
+                    {d.bytes > 0 ? (
+                      <span
+                        className={`block w-full rounded-t-md transition-[opacity,box-shadow] duration-150 ${CHART_CLASSES.primaryBar} ${
+                          isHovered
+                            ? "opacity-100 ring-2 ring-chart-1/60"
+                            : "opacity-85 group-hover:opacity-100"
+                        }`}
+                        style={{ height: `${pct}%` }}
+                      />
+                    ) : (
+                      <span
+                        className={`block h-1 w-full rounded-sm bg-border/60 transition-colors ${
+                          isHovered ? "bg-chart-1/40 ring-1 ring-chart-1" : "group-hover:bg-border"
+                        }`}
+                      />
+                    )}
+                  </span>
+                  <span
+                    className={`mt-2 block w-full text-center font-mono text-[10px] leading-tight tabular-nums transition-colors group-hover:text-primary ${
+                      isHovered ? "font-bold text-primary" : "text-muted-foreground"
+                    }`}
+                  >
+                    <span className={i % 2 === 0 ? "" : "hidden sm:inline"}>{d.label}</span>
+                  </span>
                 </button>
               );
             })}
           </div>
-
-          {/* Recording count line (secondary axis) */}
-          <svg
-            className="pointer-events-none absolute inset-0 h-full w-full"
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            <path
-              d={linePath}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.2}
-              className={CHART_CLASSES.secondaryStroke}
-              vectorEffect="non-scaling-stroke"
-            />
-          </svg>
-          <div className="pointer-events-none absolute inset-0">
-            {points.map((p) => (
-              <span
-                key={p.day.key}
-                className={`absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-transform ${CHART_CLASSES.secondaryDot} ${
-                  hoveredDay?.key === p.day.key ? "scale-150 ring-2 ring-chart-2/50" : ""
-                }`}
-                style={{ left: `${p.x}%`, top: `${p.y}%` }}
-              />
-            ))}
-          </div>
-        </div>
-
-        {/* Day labels */}
-        <div className="mt-2 flex gap-1.5">
-          {days.map((d, i) => (
-            <div
-              key={d.key}
-              className={`min-w-0 flex-1 text-center font-mono text-[10px] leading-tight tabular-nums transition-colors ${
-                hoveredDay?.key === d.key ? "font-bold text-primary" : "text-muted-foreground"
-              }`}
-            >
-              <div className={i % 2 === 0 ? "" : "hidden sm:block"}>{d.label}</div>
-            </div>
-          ))}
         </div>
       </div>
 
-      <p className="font-mono text-[10px] tabular-nums text-muted-foreground">
-        {`Calculated from ${totalCount} recordings across ${TREND_DAYS} days · peak ${maxCount}/day`}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-muted-foreground">
+        <p>{`Calculated from ${totalCount} recordings across ${days.length} days · peak ${maxCount}/day`}</p>
+        {onSelectRange ? (
+          <span className="text-primary/85">{tr("overview.trend.footerHint")}</span>
+        ) : null}
+      </div>
 
       {/* Floating tooltip — rendered via React Portal into document.body so it never affects parent layout or height */}
       {typeof document !== "undefined" &&
@@ -278,6 +330,11 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
                   <strong className="text-foreground">{fmtDuration(tooltip.day.duration)}</strong>
                 </div>
               </div>
+              {onSelectRange ? (
+                <div className="mt-1.5 border-t border-border-subtle pt-1 text-[10px] font-medium text-primary">
+                  {tr("overview.trend.clickHint")}
+                </div>
+              ) : null}
             </div>
             {/* Tooltip arrow */}
             <div className="mx-auto h-2 w-2 -translate-y-px rotate-45 border-b border-r border-border-hover bg-popover" />

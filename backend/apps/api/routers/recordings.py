@@ -5,7 +5,8 @@ import asyncio
 import os
 import time
 import weakref
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from datetime import time as dt_time
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -392,6 +393,8 @@ async def list_recordings(
     q: str | None = Query(None, max_length=80),
     date_from: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    # JS getTimezoneOffset() (UTC - local) in minutes; 0 keeps legacy UTC boundaries.
+    tz_offset_minutes: int = Query(0, ge=-840, le=840),
     scope: str = Query("mine", pattern="^(mine|all)$"),
     user_id: UUID | None = Query(None),
     session: AsyncSession = Depends(get_session),
@@ -400,6 +403,8 @@ async def list_recordings(
     q_str = q if isinstance(q, str) else None
     d_from = date_from if isinstance(date_from, str) else None
     d_to = date_to if isinstance(date_to, str) else None
+    tz_off = tz_offset_minutes if isinstance(tz_offset_minutes, int) else 0
+    tz_info = timezone(timedelta(minutes=-tz_off))
     l_val = limit if isinstance(limit, int) else 50
     o_val = offset if isinstance(offset, int) else 0
     scope_val = scope if isinstance(scope, str) else "mine"
@@ -437,13 +442,17 @@ async def list_recordings(
         )
     if d_from:
         try:
-            from_dt = datetime.fromisoformat(f"{d_from}T00:00:00+00:00")
+            from_dt = datetime.combine(
+                date.fromisoformat(d_from), dt_time.min, tzinfo=tz_info
+            ).astimezone(timezone.utc)
             stmt = stmt.where(RecordingFile.created_at >= from_dt)
         except (ValueError, TypeError):
             raise HTTPException(status_code=422, detail="Invalid date_from format")
     if d_to:
         try:
-            to_dt = datetime.fromisoformat(f"{d_to}T00:00:00+00:00") + timedelta(days=1)
+            to_dt = datetime.combine(
+                date.fromisoformat(d_to) + timedelta(days=1), dt_time.min, tzinfo=tz_info
+            ).astimezone(timezone.utc)
             stmt = stmt.where(RecordingFile.created_at < to_dt)
         except (ValueError, TypeError):
             raise HTTPException(status_code=422, detail="Invalid date_to format")

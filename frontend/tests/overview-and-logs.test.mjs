@@ -169,5 +169,67 @@ await test("overview chart and system log filter regressions", async () => {
     delete globalThis.__urlProbe;
   }
 
+  // ---------------------------------------------------------------------------
+  // 6) Overview interactive drill-downs: target quick-action dropdown, day-bar
+  //    navigation to /recordings?from=...&to=..., KPI links, and tz_offset_minutes.
+  // ---------------------------------------------------------------------------
+  const menuSrc = fs.readFileSync(
+    path.resolve(root, "src/components/overview/target-action-menu.tsx"),
+    "utf8",
+  );
+  assert.match(menuSrc, /to="\/recordings"/, "target menu offers recordings route");
+  assert.match(menuSrc, /to="\/targets\/\$id"/, "target menu offers target details route");
+  assert.match(menuSrc, /status === "archived"/, "archived targets disable dead detail link");
+  assert.match(menuSrc, /role="menu"/, "target menu implements ARIA menu semantics");
+  assert.match(menuSrc, /event\.key === "Escape"/, "target menu closes on Escape");
+
+  const byTargetSrc = fs.readFileSync(
+    path.resolve(root, "src/components/overview/by-target.tsx"),
+    "utf8",
+  );
+  assert.match(byTargetSrc, /<TargetActionMenu/, "ByTarget rows open TargetActionMenu");
+
+  assert.match(
+    trendSrc,
+    /onSelectRange\(\{ from: day\.key, to: day\.key \}\)/,
+    "clicking a day bar filters recordings to that exact day",
+  );
+  assert.match(
+    trendSrc,
+    /onSelectRange\(\{ from: windowFrom, to: windowTo \}\)/,
+    "clicking 14d summary stats filters recordings to the chart window",
+  );
+
+  assert.match(
+    indexSrc,
+    /navigate\(\{ to: "\/recordings", search: \{ from, to \} \}\)/,
+    "dashboard routes chart selections to /recordings with from/to query params",
+  );
+  assert.match(
+    indexSrc,
+    /link=\{\{ to: "\/targets", search: \{ status: "live" \} \}\}/,
+    "Live KPI drills down to /targets?status=live",
+  );
+  assert.match(
+    indexSrc,
+    /link=\{\{ to: "\/targets", search: \{ status: "paused" \} \}\}/,
+    "Paused KPI drills down to /targets?status=paused",
+  );
+  assert.match(
+    indexSrc,
+    /to="\/users\/\$id"/,
+    "Recent Transactions customers link to user workspace",
+  );
+
+  const recRepoSrc = fs.readFileSync(
+    path.resolve(root, "src/lib/repositories/recordings.ts"),
+    "utf8",
+  );
+  assert.match(
+    recRepoSrc,
+    /tz_offset_minutes:/,
+    "recordings list sends viewer timezone offset for date_from/date_to parity",
+  );
+
   console.log("overview chart + system log filter regressions: OK");
 });

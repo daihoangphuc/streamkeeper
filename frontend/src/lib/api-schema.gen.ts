@@ -3281,10 +3281,14 @@ export interface components {
          * @description Per-target all-time archive storage breakdown.
          */
         TargetStorageOut: {
+            /** Target Id */
+            target_id?: string | null;
             /** Username */
             username: string;
             /** Display Name */
             display_name?: string | null;
+            /** Status */
+            status?: string | null;
             /** Bytes */
             bytes: number;
             /** Count */
@@ -4350,6 +4354,7 @@ export interface operations {
                 q?: string | null;
                 date_from?: string | null;
                 date_to?: string | null;
+                tz_offset_minutes?: number;
                 scope?: string;
                 user_id?: string | null;
             };

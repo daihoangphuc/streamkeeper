@@ -29,15 +29,8 @@ export type SessionOut = Schemas["SessionOut"];
 export type RecordingOut = Schemas["RecordingOut"];
 export type RecordingDeleteOut = Schemas["RecordingDeleteOut"];
 export type RecordingBulkDeleteOut = Schemas["RecordingBulkDeleteOut"];
-export type TargetStorageOut = {
-  username: string;
-  display_name?: string | null;
-  bytes: number;
-  count: number;
-};
-export type ArchiveStorageOut = Schemas["ArchiveStorageOut"] & {
-  top_targets?: TargetStorageOut[];
-};
+export type TargetStorageOut = Schemas["TargetStorageOut"];
+export type ArchiveStorageOut = Schemas["ArchiveStorageOut"];
 export type ArchiveDayOut = Schemas["ArchiveDayOut"];
 export type ExportJobOut = Schemas["ExportJobOut"];
 export type WebhookCreate = Schemas["WebhookCreate"];

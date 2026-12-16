@@ -44,6 +44,16 @@ registerCachePurger(() => {
   inflightThumbnails.clear();
 });
 
+function localTzOffsetForIsoDate(iso?: string): number | undefined {
+  if (!iso) return undefined;
+  const parts = iso.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return new Date().getTimezoneOffset();
+  }
+  const [y, m, d] = parts;
+  return new Date(y, m - 1, d).getTimezoneOffset();
+}
+
 /**
  * Recordings repository.
  */
@@ -79,6 +89,10 @@ export const recordingsRepository = {
         q: query.q?.trim() || undefined,
         date_from: query.date_from || undefined,
         date_to: query.date_to || undefined,
+        tz_offset_minutes:
+          query.date_from || query.date_to
+            ? localTzOffsetForIsoDate(query.date_from || query.date_to)
+            : undefined,
         scope: query.scope || undefined,
         user_id: query.user_id || undefined,
       },
