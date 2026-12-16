@@ -320,41 +320,43 @@ function UsersPage() {
                 className="pl-9"
               />
             </div>
-            <Select
-              value={selectedRole}
-              onValueChange={(val) => {
-                setSelectedRole(val);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger aria-label="Filter role" className="w-full sm:w-[150px]">
-                <SelectValue placeholder="Filter role" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Roles</SelectItem>
-                <SelectItem value="admin">Admin</SelectItem>
-                <SelectItem value="user">User</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select
-              value={selectedPlan}
-              onValueChange={(val) => {
-                setSelectedPlan(val);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger aria-label="Filter plan" className="w-full sm:w-[150px]">
-                <SelectValue placeholder="Filter plan" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Plans</SelectItem>
-                <SelectItem value="free">Free Trial</SelectItem>
-                <SelectItem value="expired">Expired</SelectItem>
-                <SelectItem value="pro">Pro</SelectItem>
-                <SelectItem value="studio">Studio</SelectItem>
-                <SelectItem value="unlimited">Unlimited</SelectItem>
-              </SelectContent>
-            </Select>
+            <div className="grid grid-cols-2 gap-2 sm:contents">
+              <Select
+                value={selectedRole}
+                onValueChange={(val) => {
+                  setSelectedRole(val);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger aria-label="Filter role" className="w-full sm:w-[150px]">
+                  <SelectValue placeholder="Filter role" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Roles</SelectItem>
+                  <SelectItem value="admin">Admin</SelectItem>
+                  <SelectItem value="user">User</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select
+                value={selectedPlan}
+                onValueChange={(val) => {
+                  setSelectedPlan(val);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger aria-label="Filter plan" className="w-full sm:w-[150px]">
+                  <SelectValue placeholder="Filter plan" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Plans</SelectItem>
+                  <SelectItem value="free">Free Trial</SelectItem>
+                  <SelectItem value="expired">Expired</SelectItem>
+                  <SelectItem value="pro">Pro</SelectItem>
+                  <SelectItem value="studio">Studio</SelectItem>
+                  <SelectItem value="unlimited">Unlimited</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </div>
 

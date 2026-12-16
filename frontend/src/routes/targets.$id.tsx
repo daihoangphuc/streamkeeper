@@ -257,7 +257,7 @@ function TargetDetailPage() {
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 onClick={() => run("toggle")}
                 disabled={busy !== null}
                 aria-label={target.status === "paused" ? tr("common.resume") : tr("common.pause")}
@@ -297,12 +297,12 @@ function TargetDetailPage() {
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 onClick={() => setConfirmOpen(true)}
                 disabled={busy !== null}
                 aria-label={tr("common.delete")}
                 title={tr("common.delete")}
-                className="touch-44"
+                className="touch-44 border-destructive/40 text-destructive hover:bg-destructive/10"
               >
                 {busy === "delete" ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

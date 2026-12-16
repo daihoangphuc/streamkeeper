@@ -345,7 +345,7 @@ docker run -d --name streamkeeper-edge \\
               <TabsTrigger
                 key={tab.id}
                 value={tab.id}
-                className="touch-44 whitespace-nowrap rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs font-medium text-muted-foreground hover:text-foreground data-[state=active]:border-primary-fill data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:ring-0"
+                className="touch-44 whitespace-nowrap rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs font-medium text-muted-foreground hover:text-foreground data-[state=active]:border-primary-fill data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:ring-0"
               >
                 {tab.label}
               </TabsTrigger>

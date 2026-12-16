@@ -292,7 +292,7 @@ function TargetsPage() {
             <Button
               type="button"
               size="sm"
-              variant="ghost"
+              variant="outline"
               onClick={refreshTargetsAndQuota}
               disabled={targetsState.loading}
             >
@@ -346,7 +346,7 @@ function TargetsPage() {
                   className="bg-input-bg ps-9 font-mono"
                 />
               </div>
-              <div className="flex w-full items-center gap-2 sm:w-auto">
+              <div className="flex min-w-0 flex-1 items-center gap-2 sm:w-auto sm:flex-none">
                 <Select
                   value={statusFilter}
                   onValueChange={(v) => {
@@ -356,7 +356,7 @@ function TargetsPage() {
                 >
                   <SelectTrigger
                     aria-label={tr("page.targets.statusFilter")}
-                    className="h-10 w-full bg-input-bg sm:h-9.5 sm:min-w-[155px]"
+                    className="w-full bg-input-bg sm:min-w-[155px]"
                   >
                     <SelectValue placeholder={tr("page.targets.statusFilter")} />
                   </SelectTrigger>
@@ -372,7 +372,7 @@ function TargetsPage() {
             </>
           ) : null}
           {showPageSize ? (
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <span className="data-label">{tr("page.targets.page")}</span>
               <Select
                 value={String(pageSize)}
@@ -383,7 +383,7 @@ function TargetsPage() {
               >
                 <SelectTrigger
                   aria-label={tr("page.targets.page")}
-                  className="h-9 w-[88px] bg-surface"
+                  className="w-[88px] bg-input-bg"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -398,7 +398,7 @@ function TargetsPage() {
             </div>
           ) : null}
           <div
-            className={`inline-flex w-full shrink-0 items-center justify-between gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs sm:ms-auto sm:w-auto sm:justify-start ${
+            className={`inline-flex h-11 w-full shrink-0 items-center justify-between gap-1.5 whitespace-nowrap rounded-[10px] border px-3 text-xs sm:ms-auto sm:w-auto sm:justify-start lg:h-9 ${
               isAdmin ? "font-mono " : ""
             }${
               atQuotaLimit
@@ -426,8 +426,8 @@ function TargetsPage() {
         </div>
 
         {!targetsState.initialLoading && !targetsState.error && paged.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+          <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 lg:min-h-9">
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-muted-foreground lg:min-h-9">
               <Checkbox
                 checked={allVisibleSelected}
                 onCheckedChange={toggleAllVisible}

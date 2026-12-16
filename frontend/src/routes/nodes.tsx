@@ -147,7 +147,7 @@ function NodesPage() {
             <Button
               type="button"
               size="sm"
-              variant="ghost"
+              variant="outline"
               onClick={() => void refetch()}
               disabled={isFetching}
             >
@@ -166,7 +166,7 @@ function NodesPage() {
       />
 
       <div className="page-container">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <KpiCard
             featured
             label="Online Nodes"

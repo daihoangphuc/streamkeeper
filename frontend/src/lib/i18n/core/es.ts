@@ -315,6 +315,7 @@ const esCore: CoreDict = {
     "Esta grabación se eliminará permanentemente y no se podrá recuperar.",
   "page.recording.deleteConfirm": "Eliminar grabación",
   "recordings.clearFilters": "Limpiar filtros",
+  "recordings.filtersToggle": "Filtros",
   "recordings.selectAll": "Seleccionar todo ({n})",
   "recordings.selected": "{n} seleccionadas",
   "recordings.deleteN": "Eliminar {n} grabaciones",

@@ -102,7 +102,7 @@ export const RecordingCard = memo(function RecordingCard({
           ) : null}
           <span
             dir="ltr"
-            className="absolute bottom-2 end-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+            className="absolute bottom-2 end-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-white/95 backdrop-blur-xs"
           >
             {fmtDuration(r.duration_seconds)}
           </span>
@@ -120,7 +120,7 @@ export const RecordingCard = memo(function RecordingCard({
             </span>
           ) : null}
         </Link>
-        <div className="touch-expand absolute end-2 top-2 rounded-lg border border-border-subtle bg-popover/90 p-1.5 backdrop-blur-md">
+        <div className="touch-expand absolute end-2 top-2 rounded-[9px] border border-border-subtle bg-popover/90 p-1.5 backdrop-blur-md">
           <Checkbox
             checked={selected}
             onCheckedChange={() => onToggle(r.id)}

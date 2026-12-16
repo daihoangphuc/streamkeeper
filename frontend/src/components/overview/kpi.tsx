@@ -221,12 +221,12 @@ export function PanelHeader({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-3.5 sm:gap-3 sm:px-5">
-      <div className="min-w-0">
+    <div className="flex min-w-0 items-center justify-between gap-2 border-b border-border-subtle px-4 py-3.5 sm:gap-3 sm:px-5">
+      <div className="min-w-0 flex-1">
         <div className="section-eyebrow truncate">{eyebrow}</div>
         <h2 className="section-heading truncate">{title}</h2>
       </div>
-      {action}
+      {action ? <div className="shrink-0">{action}</div> : null}
     </div>
   );
 }

@@ -315,6 +315,7 @@ const trCore: CoreDict = {
     "Bu kayıt kalıcı olarak silinecek ve geri getirilemeyecektir.",
   "page.recording.deleteConfirm": "Kaydı sil",
   "recordings.clearFilters": "Filtreleri temizle",
+  "recordings.filtersToggle": "Filtreler",
   "recordings.selectAll": "Tümünü seç ({n})",
   "recordings.selected": "{n} seçili",
   "recordings.deleteN": "{n} kaydı sil",

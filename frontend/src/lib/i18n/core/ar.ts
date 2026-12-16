@@ -307,6 +307,7 @@ const arCore: CoreDict = {
   "page.recording.deleteDescription": "سيتم حذف هذا التسجيل نهائياً ولا يمكن استعادته.",
   "page.recording.deleteConfirm": "حذف التسجيل",
   "recordings.clearFilters": "مسح الفلاتر",
+  "recordings.filtersToggle": "الفلاتر",
   "recordings.selectAll": "تحديد الكل ({n})",
   "recordings.selected": "تم تحديد {n}",
   "recordings.deleteN": "حذف {n} تسجيل",

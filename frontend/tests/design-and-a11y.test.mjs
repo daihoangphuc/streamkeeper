@@ -946,5 +946,44 @@ await test("design system, a11y and modularity regressions", async () => {
     "i18n.ts cross-tab storage listener must apply normalizeStoredLang(e.newValue)",
   );
 
+  // Pixel-exact control geometry regressions (segmented toggle, checkbox radius, collapsible mobile filters).
+  const segmentedSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/ui/segmented-control.tsx"),
+    "utf8",
+  );
+  assert.match(segmentedSrc, /role="radiogroup"/, "SegmentedControl uses radiogroup semantics");
+  assert.match(
+    segmentedSrc,
+    /rounded-\[10px\][^"]*p-\[3px\]/,
+    "SegmentedControl outer frame uses 10px radius + 3px inset",
+  );
+  assert.match(
+    segmentedSrc,
+    /rounded-\[6px\]/,
+    "SegmentedControl inner thumb uses 6px concentric radius",
+  );
+
+  const checkboxSrc = fs.readFileSync(path.resolve(srcDir, "components/ui/checkbox.tsx"), "utf8");
+  assert.doesNotMatch(
+    checkboxSrc,
+    /\brounded-sm\b/,
+    "Checkbox must not use rounded-sm (8px in our scale, which turns a 16-18px box into a circle)",
+  );
+  assert.match(checkboxSrc, /rounded-\[5px\]/, "Checkbox uses crisp 5px/4px corners");
+
+  const recToolbarSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/recordings/recordings-toolbar.tsx"),
+    "utf8",
+  );
+  assert.match(
+    recToolbarSrc,
+    /aria-expanded=\{expanded\}/,
+    "RecordingsToolbar collapses secondary filters on mobile behind an accessible toggle",
+  );
+
+  const revenueSrc = fs.readFileSync(path.resolve(srcDir, "routes/revenue.tsx"), "utf8");
+  assert.match(revenueSrc, /<SegmentedControl/, "Ad Revenue day switcher uses SegmentedControl");
+  assert.doesNotMatch(revenueSrc, /\btransition-all\b/, "revenue.tsx must not use transition-all");
+
   console.log("design system, a11y & modularity regressions: OK");
 });

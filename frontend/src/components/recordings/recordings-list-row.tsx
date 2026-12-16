@@ -68,7 +68,7 @@ const RecordingsListRow = memo(function RecordingsListRow({
           checked={isSelected}
           onCheckedChange={() => onToggle(row.recording.id)}
           aria-label={tr("recordings.selectItemAria", { title })}
-          className="touch-expand"
+          className="mt-0.5 lg:mt-0"
         />
         <Link
           to="/recordings/$id"
@@ -102,7 +102,7 @@ const RecordingsListRow = memo(function RecordingsListRow({
         </div>
         {isAdmin ? (
           <div className={LIST_CELL}>
-            <span className={LIST_LABEL}>format</span>
+            <span className={LIST_LABEL}>Format</span>
             <span className="font-mono text-xs text-muted-foreground">{row.recording.format}</span>
           </div>
         ) : null}
@@ -148,7 +148,7 @@ export function RecordingsListTable({
         <span>{tr("recordings.colRecording")}</span>
         <span>{tr("recordings.colDuration")}</span>
         <span>{tr("recordings.colSize")}</span>
-        {isAdmin ? <span>format</span> : null}
+        {isAdmin ? <span>Format</span> : null}
         <span>{tr("recordings.colCreated")}</span>
       </div>
       <div className="divide-y divide-border-subtle">

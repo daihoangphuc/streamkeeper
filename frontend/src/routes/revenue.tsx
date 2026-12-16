@@ -25,6 +25,7 @@ import { Kpi, PanelHeader } from "@/components/overview/kpi";
 import { AdRevenueTrend } from "@/components/revenue/ad-revenue-trend";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   Select,
   SelectContent,
@@ -144,27 +145,18 @@ function AdRevenuePage() {
             : "Monetization analytics & ad stack health"
         }
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Date range"
-              className="inline-flex h-8 items-center rounded-xl border border-border-subtle bg-surface-2/75 p-0.5"
-            >
-              {DAY_OPTIONS.map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setDays(d)}
-                  className={`h-full rounded-lg px-2.5 font-mono text-[11px] font-semibold transition-colors ${
-                    days === d
-                      ? "bg-primary-fill text-primary-fill-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {d}d
-                </button>
-              ))}
-            </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <SegmentedControl
+              ariaLabel="Date range"
+              tone="coral"
+              value={String(days) as `${AdRevenueWindowDays}`}
+              onChange={(next) => setDays(Number(next) as AdRevenueWindowDays)}
+              options={DAY_OPTIONS.map((d) => ({
+                value: String(d) as `${AdRevenueWindowDays}`,
+                label: `${d}d`,
+              }))}
+              className="font-mono"
+            />
 
             {data && data.domains.length > 0 ? (
               <Select
@@ -177,7 +169,10 @@ function AdRevenuePage() {
                 }
                 onValueChange={(v) => setDomainFilter(v)}
               >
-                <SelectTrigger aria-label="Filter Adsterra domain" className="h-8 w-52 text-xs">
+                <SelectTrigger
+                  aria-label="Filter Adsterra domain"
+                  className="w-full text-xs sm:w-52"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -445,7 +440,7 @@ function AdRevenuePage() {
                       style={{
                         width: `${Math.min(100, Math.max(0, data.summary.payoutProgressPct))}%`,
                       }}
-                      className="h-full rounded-full bg-gradient-to-r from-cobalt via-primary-fill/85 to-primary-fill transition-all duration-300"
+                      className="h-full rounded-full bg-gradient-to-r from-cobalt via-primary-fill/85 to-primary-fill transition-[width] duration-300"
                     />
                   </div>
                 </div>

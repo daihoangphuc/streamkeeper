@@ -612,7 +612,7 @@ export function UsersList({
                               asChild
                               size="sm"
                               variant="ghost"
-                              className="h-8 px-2.5 text-primary hover:bg-primary/10 hover:text-primary"
+                              className="h-8 w-8 px-0 text-primary hover:bg-primary/10 hover:text-primary"
                             >
                               <Link
                                 to="/users/$id"
@@ -629,7 +629,7 @@ export function UsersList({
                             type="button"
                             size="sm"
                             variant="ghost"
-                            className="h-8 px-2.5"
+                            className="h-8 w-8 px-0"
                             disabled={!canEdit}
                             title={editTitle}
                             onClick={() => onEdit(u)}
@@ -646,7 +646,7 @@ export function UsersList({
                               type="button"
                               size="sm"
                               variant="ghost"
-                              className="h-8 px-2.5 text-warn hover:bg-warn/10 hover:text-warn"
+                              className="h-8 w-8 px-0 text-warn hover:bg-warn/10 hover:text-warn"
                               title={`Revoke plan / Refund / Suspend ${u.email}`}
                               aria-label={`Revoke and refund ${u.email}`}
                               onClick={() => onRevokePlan(u)}
@@ -659,7 +659,7 @@ export function UsersList({
                             type="button"
                             size="sm"
                             variant="ghost"
-                            className="h-8 px-2.5 text-signal hover:bg-signal/10 hover:text-signal"
+                            className="h-8 w-8 px-0 text-signal hover:bg-signal/10 hover:text-signal"
                             disabled={!canDelete}
                             aria-label={`Merge data and delete ${u.email}`}
                             title={mergeTitle}
@@ -672,7 +672,7 @@ export function UsersList({
                             type="button"
                             size="sm"
                             variant="ghost"
-                            className="h-8 px-2.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            className="h-8 w-8 px-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
                             disabled={!canDelete}
                             aria-label={`Delete ${u.email}`}
                             title={deleteTitle}

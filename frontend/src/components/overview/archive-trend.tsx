@@ -208,7 +208,7 @@ export function ArchiveTrend({
           <span>0</span>
         </div>
 
-        <div className="relative">
+        <div className="relative isolate">
           {/* Chart overlay layers aligned to the 176px (h-44) bar area */}
           <div className="pointer-events-none absolute inset-x-0 top-0 h-44">
             {/* Horizontal gridlines */}
@@ -220,7 +220,7 @@ export function ArchiveTrend({
 
             {/* Recording count line (secondary axis) */}
             <svg
-              className="absolute inset-0 z-10 h-full w-full"
+              className="absolute inset-0 z-[2] h-full w-full"
               viewBox="0 0 100 100"
               preserveAspectRatio="none"
               aria-hidden="true"
@@ -234,7 +234,7 @@ export function ArchiveTrend({
                 vectorEffect="non-scaling-stroke"
               />
             </svg>
-            <div className="absolute inset-0 z-10">
+            <div className="absolute inset-0 z-[2]">
               {points.map((p) => (
                 <span
                   key={p.day.key}

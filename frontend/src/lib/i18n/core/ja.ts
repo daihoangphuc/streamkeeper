@@ -312,6 +312,7 @@ const jaCore: CoreDict = {
   "page.recording.deleteDescription": "この録画は完全に削除され、復元できません。",
   "page.recording.deleteConfirm": "録画を削除",
   "recordings.clearFilters": "フィルターをクリア",
+  "recordings.filtersToggle": "フィルター",
   "recordings.selectAll": "すべて選択 ({n})",
   "recordings.selected": "{n} 件選択中",
   "recordings.deleteN": "{n} 件の録画を削除",

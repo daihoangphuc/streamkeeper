@@ -26,6 +26,7 @@ import { RecordingThumb } from "@/components/recording-thumb";
 import { TargetAvatar } from "@/components/target-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -398,16 +399,16 @@ function UserWorkspacePage() {
         {/* Tab switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
           <div
-            className="inline-flex rounded-xl border border-border-subtle bg-surface-2/75 p-1"
-            role="tablist"
+            className="inline-flex h-11 rounded-[10px] border border-border-subtle bg-surface-2/75 p-[3px] lg:h-9"
+            role="group"
+            aria-label="Workspace sections"
           >
             <button
               type="button"
-              role="tab"
-              aria-selected={activeTab === "targets"}
+              aria-pressed={activeTab === "targets"}
               onClick={() => setActiveTab("targets")}
               className={cn(
-                "inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
+                "inline-flex h-full items-center gap-2 rounded-[6px] px-3 text-xs font-semibold transition-colors",
                 activeTab === "targets"
                   ? "bg-primary-fill text-primary-fill-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -421,11 +422,10 @@ function UserWorkspacePage() {
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={activeTab === "recordings"}
+              aria-pressed={activeTab === "recordings"}
               onClick={() => setActiveTab("recordings")}
               className={cn(
-                "inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
+                "inline-flex h-full items-center gap-2 rounded-[6px] px-3 text-xs font-semibold transition-colors",
                 activeTab === "recordings"
                   ? "bg-primary-fill text-primary-fill-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -440,36 +440,25 @@ function UserWorkspacePage() {
           </div>
 
           {activeTab === "recordings" ? (
-            <div className="flex overflow-hidden rounded-xl border border-border-subtle bg-surface-2/60 p-0.5">
-              <button
-                type="button"
-                aria-pressed={recView === "grid"}
-                onClick={() => setRecView("grid")}
-                aria-label="Grid view"
-                className={cn(
-                  "grid h-8 w-8 place-items-center rounded-lg transition-colors",
-                  recView === "grid"
-                    ? "bg-cobalt-soft text-cobalt-text"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Grid2X2 className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-pressed={recView === "list"}
-                onClick={() => setRecView("list")}
-                aria-label="List view"
-                className={cn(
-                  "grid h-8 w-8 place-items-center rounded-lg transition-colors",
-                  recView === "list"
-                    ? "bg-cobalt-soft text-cobalt-text"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <List className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
+            <SegmentedControl
+              ariaLabel="Recordings layout"
+              value={recView}
+              onChange={setRecView}
+              options={[
+                {
+                  value: "grid",
+                  label: "Grid view",
+                  iconOnly: true,
+                  icon: <Grid2X2 className="h-4 w-4" aria-hidden="true" />,
+                },
+                {
+                  value: "list",
+                  label: "List view",
+                  iconOnly: true,
+                  icon: <List className="h-4 w-4" aria-hidden="true" />,
+                },
+              ]}
+            />
           ) : null}
         </div>
 

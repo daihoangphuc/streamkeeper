@@ -315,6 +315,7 @@ const ptCore: CoreDict = {
     "Esta gravação será excluída permanentemente e não poderá ser recuperada.",
   "page.recording.deleteConfirm": "Excluir gravação",
   "recordings.clearFilters": "Limpar filtros",
+  "recordings.filtersToggle": "Filtros",
   "recordings.selectAll": "Selecionar tudo ({n})",
   "recordings.selected": "{n} selecionadas",
   "recordings.deleteN": "Excluir {n} gravações",

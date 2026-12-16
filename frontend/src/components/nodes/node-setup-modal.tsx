@@ -351,7 +351,7 @@ export function NodeSetupModal({
                     inline: "nearest",
                   })
                 }
-                className="touch-44 shrink-0 whitespace-nowrap rounded-xl border border-border-subtle bg-surface-2/70 px-3 py-2 text-xs font-semibold text-muted-foreground hover:border-border-hover hover:bg-surface-2 hover:text-foreground data-[state=active]:border-primary-fill-border data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground data-[state=active]:ring-0"
+                className="touch-44 shrink-0 whitespace-nowrap rounded-xl border border-border-subtle bg-surface-2/70 px-3 py-2 text-xs font-semibold text-muted-foreground hover:border-border-hover hover:bg-surface-2 hover:text-foreground data-[state=active]:border-primary-fill-border data-[state=active]:bg-primary-fill data-[state=active]:text-primary-fill-foreground data-[state=active]:shadow-none data-[state=active]:ring-0"
               >
                 {tab.label}
               </TabsTrigger>

@@ -526,7 +526,7 @@ function PricingPage() {
                     });
                   }}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors sm:text-sm",
+                    "inline-flex min-h-9 items-center gap-1.5 rounded-[11px] px-3.5 py-1.5 text-xs font-semibold transition-colors sm:min-h-8 sm:text-sm",
                     active
                       ? "bg-primary-fill text-primary-fill-foreground shadow-(--shadow-primary)"
                       : "text-muted-foreground hover:text-foreground",

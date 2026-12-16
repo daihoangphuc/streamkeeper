@@ -296,6 +296,7 @@ const zhTWCore: CoreDict = {
   "page.recording.deleteDescription": "此錄製檔案將被永久刪除且無法復原。",
   "page.recording.deleteConfirm": "刪除錄製",
   "recordings.clearFilters": "清除篩選",
+  "recordings.filtersToggle": "篩選",
   "recordings.selectAll": "全選 ({n})",
   "recordings.selected": "已選 {n} 項",
   "recordings.deleteN": "刪除 {n} 個錄製",

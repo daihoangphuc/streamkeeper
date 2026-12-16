@@ -315,6 +315,7 @@ const msCore: CoreDict = {
     "Rakaman ini akan dipadamkan secara kekal dan tidak boleh dipulihkan.",
   "page.recording.deleteConfirm": "Padam rakaman",
   "recordings.clearFilters": "Kosongkan penapis",
+  "recordings.filtersToggle": "Penapis",
   "recordings.selectAll": "Pilih semua ({n})",
   "recordings.selected": "{n} dipilih",
   "recordings.deleteN": "Padam {n} rakaman",

@@ -295,6 +295,7 @@ const zhCNCore: CoreDict = {
   "page.recording.deleteDescription": "此录制文件将被永久删除，且无法恢复。",
   "page.recording.deleteConfirm": "删除录制",
   "recordings.clearFilters": "清除筛选",
+  "recordings.filtersToggle": "筛选",
   "recordings.selectAll": "全选 ({n})",
   "recordings.selected": "已选 {n} 项",
   "recordings.deleteN": "删除 {n} 个录制",

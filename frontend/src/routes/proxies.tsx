@@ -192,7 +192,7 @@ function ProxiesPage() {
             <Button
               type="button"
               size="sm"
-              variant="ghost"
+              variant="outline"
               onClick={() => captchaMutation.mutate()}
               disabled={captchaMutation.isPending}
             >
@@ -205,7 +205,7 @@ function ProxiesPage() {
             <Button
               type="button"
               size="sm"
-              variant="ghost"
+              variant="outline"
               onClick={() => testProxiesMutation.mutate()}
               disabled={testProxiesMutation.isPending || proxies.length === 0}
             >
@@ -232,7 +232,7 @@ function ProxiesPage() {
 
       <div className="page-container">
         {/* Overview Cards */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <KpiCard
             label="Total Proxies"
             icon={<Layers className="h-4 w-4" />}
@@ -367,7 +367,7 @@ function ProxiesPage() {
                             aria-label={
                               revealed ? "Hide proxy credentials" : "Reveal proxy credentials"
                             }
-                            className="touch-44 grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                            className="touch-expand grid h-7 w-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
                           >
                             {revealed ? (
                               <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />

@@ -119,7 +119,7 @@ export function SystemLogsView({
             title="DEBUG entries appear only when the server runs with LOG_LEVEL=DEBUG (default INFO)"
             value={level}
             onChange={(e) => onLevelChange(e.target.value)}
-            className="h-10 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9"
+            className="h-11 rounded-[10px] border border-input bg-input-bg px-2.5 text-xs text-foreground shadow-(--shadow-control) transition-colors hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
           >
             {levels.map((l) => (
               <option key={l} value={l} className="bg-surface-2 text-foreground">
@@ -136,7 +136,7 @@ export function SystemLogsView({
             onChange={(e) => onQueryInputChange(e.target.value)}
             placeholder="Search logs…"
             aria-label="Search logs"
-            className="h-10 min-w-[140px] flex-1 text-xs sm:h-9 sm:w-44 sm:flex-none"
+            className="min-w-[140px] flex-1 text-xs sm:w-44 sm:flex-none"
           />
           <Button type="button" variant="outline" size="sm" onClick={onTogglePaused}>
             {paused ? (

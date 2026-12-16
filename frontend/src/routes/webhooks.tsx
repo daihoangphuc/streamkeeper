@@ -79,7 +79,7 @@ function WebhooksPage() {
             <Button
               type="button"
               size="sm"
-              variant="ghost"
+              variant="outline"
               onClick={webhooksState.refetch}
               disabled={webhooksState.loading}
             >

@@ -175,7 +175,7 @@ function DiscoveryPage() {
                   <Select value={platform} onValueChange={setPlatform}>
                     <SelectTrigger
                       aria-label={tr("page.discovery.platformLabel")}
-                      className="h-10 w-full bg-input-bg sm:w-[144px]"
+                      className="h-11 w-full bg-input-bg sm:w-[144px] lg:h-10"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -213,7 +213,7 @@ function DiscoveryPage() {
                       }
                     }}
                     placeholder={tr("page.discovery.inputPlaceholder")}
-                    className="h-10 bg-input-bg ps-10 pe-10 font-mono"
+                    className="h-11 bg-input-bg ps-10 pe-10 font-mono lg:h-10"
                     aria-label={tr("page.discovery.queryAria")}
                   />
                   {searchState.loading ? (
@@ -228,7 +228,7 @@ function DiscoveryPage() {
                         setQ("");
                         setDebouncedQ("");
                       }}
-                      className="touch-44 absolute end-1 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:text-foreground"
+                      className="touch-expand absolute end-1.5 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
                       aria-label={tr("page.discovery.clearQuery")}
                     >
                       <X className="h-4 w-4" aria-hidden="true" />
@@ -238,7 +238,7 @@ function DiscoveryPage() {
                 <Button
                   type="button"
                   size="lg"
-                  className="h-10 w-full sm:w-auto"
+                  className="h-11 w-full rounded-[10px] sm:w-auto lg:h-10"
                   onClick={runSearch}
                   disabled={searchState.loading || !q.trim()}
                 >

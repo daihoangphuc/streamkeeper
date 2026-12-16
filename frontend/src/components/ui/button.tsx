@@ -23,11 +23,13 @@ const buttonVariants = cva(
         link: "font-medium text-primary underline-offset-4 hover:underline active:scale-100",
       },
       size: {
-        default: "h-10 px-4 py-2 lg:h-10",
-        sm: "h-9 rounded-[10px] px-3.5 text-xs lg:h-8.5",
+        // Unified compact-control scale (matches Input / SelectTrigger / shell toggles /
+        // SegmentedControl): 44px on touch layouts (< lg), 36px on desktop.
+        default: "h-11 px-4 py-2 lg:h-10",
+        sm: "h-11 rounded-[10px] px-3.5 text-xs lg:h-9",
         xs: "h-8 rounded-[10px] px-2.5 text-xs lg:h-7",
         lg: "h-11 rounded-xl px-6 text-sm lg:h-11 lg:px-7",
-        icon: "h-10 w-10 rounded-[10px] lg:h-9 lg:w-9",
+        icon: "h-11 w-11 rounded-[10px] lg:h-9 lg:w-9",
         iconSm: "touch-44 h-8 w-8 rounded-[10px] lg:h-7 lg:w-7",
       },
     },

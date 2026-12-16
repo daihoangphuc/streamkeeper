@@ -24,12 +24,15 @@ export function RecordingsBulkBar({
   const tr = useT();
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+    // min-h matches the compact control scale so the row never jumps when
+    // the delete/deselect buttons appear after the first selection.
+    <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 lg:min-h-9">
+      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-muted-foreground lg:min-h-9">
         <Checkbox
           checked={allSelected}
           onCheckedChange={onToggleAll}
           disabled={visibleCount === 0}
+          aria-label={tr("recordings.selectAll").replace("{n}", String(visibleCount))}
         />
         {tr("recordings.selectAll").replace("{n}", String(visibleCount))}
       </label>

@@ -177,7 +177,7 @@ export function LegalDocumentPage({
                 to="/privacy"
                 aria-current={docId === "privacy" ? "page" : undefined}
                 className={cn(
-                  "inline-flex min-h-8 items-center rounded-lg px-3.5 py-1 text-xs font-semibold transition-colors",
+                  "inline-flex min-h-9 items-center rounded-[11px] px-3.5 py-1 text-xs font-semibold transition-colors sm:min-h-8",
                   docId === "privacy"
                     ? "bg-primary-fill text-primary-fill-foreground shadow-(--shadow-primary)"
                     : "text-muted-foreground hover:text-foreground",
@@ -189,7 +189,7 @@ export function LegalDocumentPage({
                 to="/terms"
                 aria-current={docId === "terms" ? "page" : undefined}
                 className={cn(
-                  "inline-flex min-h-8 items-center rounded-lg px-3.5 py-1 text-xs font-semibold transition-colors",
+                  "inline-flex min-h-9 items-center rounded-[11px] px-3.5 py-1 text-xs font-semibold transition-colors sm:min-h-8",
                   docId === "terms"
                     ? "bg-primary-fill text-primary-fill-foreground shadow-(--shadow-primary)"
                     : "text-muted-foreground hover:text-foreground",

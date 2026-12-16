@@ -288,7 +288,7 @@ export function Topbar({
   return (
     // Mobile: 2 hàng — (Menu + Title + Lang/Theme) rồi (Actions).
     // Desktop (lg): vẫn 1 hàng như sidebar. `shrink-0` là BẮT BUỘC để không bị ép.
-    <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border-subtle bg-header-bg px-4 py-2.5 shadow-(--shadow-header) backdrop-blur-xl sm:gap-x-4 sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
+    <header className="sticky top-0 z-30 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border-subtle bg-header-bg px-4 py-2.5 shadow-(--shadow-header) backdrop-blur-xl sm:gap-x-4 sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
       <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
         <MobileNavTrigger />
         <div className="min-w-0 flex-1">

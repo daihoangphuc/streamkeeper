@@ -308,6 +308,7 @@ const koCore: CoreDict = {
   "page.recording.deleteDescription": "이 녹화본은 영구 삭제되며 복구할 수 없습니다.",
   "page.recording.deleteConfirm": "녹화본 삭제",
   "recordings.clearFilters": "필터 초기화",
+  "recordings.filtersToggle": "필터",
   "recordings.selectAll": "전체 선택 ({n})",
   "recordings.selected": "{n}개 선택됨",
   "recordings.deleteN": "녹화본 {n}개 삭제",

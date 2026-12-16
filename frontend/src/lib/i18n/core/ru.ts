@@ -315,6 +315,7 @@ const ruCore: CoreDict = {
     "Эта запись будет удалена навсегда без возможности восстановления.",
   "page.recording.deleteConfirm": "Удалить запись",
   "recordings.clearFilters": "Сбросить фильтры",
+  "recordings.filtersToggle": "Фильтры",
   "recordings.selectAll": "Выбрать все ({n})",
   "recordings.selected": "Выбрано: {n}",
   "recordings.deleteN": "Удалить ({n})",

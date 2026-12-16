@@ -17,6 +17,7 @@ import {
 import { RecordingsListTable } from "@/components/recordings/recordings-list-row";
 import { RecordingsToolbar } from "@/components/recordings/recordings-toolbar";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useDeleteProgressMap } from "@/hooks/use-live-events";
 import { describeApiError, stripTrailingSlashes } from "@/lib/api-client";
 import type { SessionOut, TargetOut } from "@/lib/api-types";
@@ -391,7 +392,7 @@ function RecordingsPage() {
             <Button
               type="button"
               size="sm"
-              variant="ghost"
+              variant="outline"
               onClick={state.refetch}
               disabled={state.loading}
             >
@@ -401,42 +402,28 @@ function RecordingsPage() {
               />
               {tr("page.recordings.refresh")}
             </Button>
-            <div className="flex overflow-hidden rounded-[10px] border border-border-subtle bg-surface-2/75 p-0.5">
-              <button
-                type="button"
-                aria-pressed={view === "grid"}
-                onClick={() => {
-                  setView("grid");
-                  saveRecordingsUiPrefs({ view: "grid" });
-                }}
-                aria-label={tr("recordings.gridViewAria")}
-                className={cn(
-                  "touch-44 grid h-8 w-8 place-items-center rounded-lg transition-colors lg:h-7 lg:w-7",
-                  view === "grid"
-                    ? "bg-cobalt-soft text-foreground ring-1 ring-cobalt-border"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Grid2X2 className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-pressed={view === "list"}
-                onClick={() => {
-                  setView("list");
-                  saveRecordingsUiPrefs({ view: "list" });
-                }}
-                aria-label={tr("recordings.listViewAria")}
-                className={cn(
-                  "touch-44 grid h-8 w-8 place-items-center rounded-lg transition-colors lg:h-7 lg:w-7",
-                  view === "list"
-                    ? "bg-cobalt-soft text-foreground ring-1 ring-cobalt-border"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <List className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
+            <SegmentedControl
+              ariaLabel={`${tr("recordings.gridViewAria")} / ${tr("recordings.listViewAria")}`}
+              value={view}
+              onChange={(next) => {
+                setView(next);
+                saveRecordingsUiPrefs({ view: next });
+              }}
+              options={[
+                {
+                  value: "grid",
+                  label: tr("recordings.gridViewAria"),
+                  iconOnly: true,
+                  icon: <Grid2X2 className="h-4 w-4" aria-hidden="true" />,
+                },
+                {
+                  value: "list",
+                  label: tr("recordings.listViewAria"),
+                  iconOnly: true,
+                  icon: <List className="h-4 w-4" aria-hidden="true" />,
+                },
+              ]}
+            />
           </div>
         }
       />
