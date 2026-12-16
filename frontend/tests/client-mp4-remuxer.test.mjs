@@ -1,4 +1,4 @@
-// Unit tests for zero-dependency client-side HLS (MPEG-TS) -> fMP4 remuxer.
+// Unit tests for zero-dependency client-side HLS (MPEG-TS) -> standard seekable MP4 remuxer.
 // Run with: npm test (from frontend/)
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -256,27 +256,33 @@ function listTopLevelBoxes(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let pos = 0;
   while (pos + 8 <= bytes.byteLength) {
-    const size = view.getUint32(pos, false);
+    let size = view.getUint32(pos, false);
     const type = String.fromCharCode(
       bytes[pos + 4],
       bytes[pos + 5],
       bytes[pos + 6],
       bytes[pos + 7],
     );
+    let headerSize = 8;
+    if (size === 1) {
+      assert.ok(pos + 16 <= bytes.byteLength, `64-bit box header ${type} fits within buffer`);
+      size = Number(view.getBigUint64(pos + 8, false));
+      headerSize = 16;
+    }
     assert.ok(
-      size >= 8 && pos + size <= bytes.byteLength,
+      size >= headerSize && pos + size <= bytes.byteLength,
       `valid ISO-BMFF box ${type} size=${size}`,
     );
-    boxes.push({ type, offset: pos, size });
+    boxes.push({ type, offset: pos, size, headerSize });
     pos += size;
   }
-  assert.equal(pos, bytes.byteLength, "fMP4 byte stream must terminate cleanly on box boundary");
+  assert.equal(pos, bytes.byteLength, "MP4 byte stream must terminate cleanly on box boundary");
   return boxes;
 }
 
-function containsFourCc(bytes, fourcc) {
+function findBoxOffset(bytes, fourcc, start = 0) {
   const target = [...fourcc].map((c) => c.charCodeAt(0));
-  outer: for (let i = 0; i <= bytes.byteLength - 4; i++) {
+  outer: for (let i = start; i <= bytes.byteLength - 4; i++) {
     for (let j = 0; j < 4; j++) {
       if (bytes[i + j] !== target[j]) continue outer;
     }
@@ -285,7 +291,88 @@ function containsFourCc(bytes, fourcc) {
   return -1;
 }
 
-await test("client-side HLS -> fMP4 remuxer", async () => {
+function readMvhdDuration(bytes) {
+  const fourccPos = findBoxOffset(bytes, "mvhd");
+  assert.ok(fourccPos >= 4, "mvhd box must exist");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const version = bytes[fourccPos + 4];
+  if (version === 1) {
+    const timescale = view.getUint32(fourccPos + 4 + 4 + 16, false);
+    const duration = Number(view.getBigUint64(fourccPos + 4 + 4 + 20, false));
+    return { version, timescale, duration };
+  }
+  const timescale = view.getUint32(fourccPos + 4 + 4 + 8, false);
+  const duration = view.getUint32(fourccPos + 4 + 4 + 12, false);
+  return { version, timescale, duration };
+}
+
+function readStssEntries(bytes) {
+  const fourccPos = findBoxOffset(bytes, "stss");
+  assert.ok(fourccPos >= 4, "stss sync-sample table must exist");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const count = view.getUint32(fourccPos + 8, false);
+  const entries = [];
+  for (let i = 0; i < count; i++) {
+    entries.push(view.getUint32(fourccPos + 12 + i * 4, false));
+  }
+  return entries;
+}
+
+function readAllStcoOffsets(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const offsets = [];
+  let cursor = 0;
+  while (true) {
+    const pos = findBoxOffset(bytes, "stco", cursor);
+    if (pos < 0) break;
+    const count = view.getUint32(pos + 8, false);
+    for (let i = 0; i < count; i++) {
+      offsets.push(view.getUint32(pos + 12 + i * 4, false));
+    }
+    cursor = pos + 4;
+  }
+  return offsets;
+}
+
+function createSeekableSink() {
+  let buf = new Uint8Array(0);
+  let cursor = 0;
+  const seekCalls = [];
+  let closed = false;
+  let aborted = false;
+
+  return {
+    sink: {
+      write(chunk) {
+        const u8 = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+        const end = cursor + u8.byteLength;
+        if (end > buf.byteLength) {
+          const grown = new Uint8Array(end);
+          grown.set(buf, 0);
+          buf = grown;
+        }
+        buf.set(u8, cursor);
+        cursor = end;
+      },
+      seek(position) {
+        seekCalls.push(position);
+        cursor = position;
+      },
+      close() {
+        closed = true;
+      },
+      abort() {
+        aborted = true;
+      },
+    },
+    getBytes: () => buf,
+    getSeekCalls: () => seekCalls,
+    isClosed: () => closed,
+    isAborted: () => aborted,
+  };
+}
+
+await test("client-side HLS -> standard seekable MP4 remuxer", async () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const root = path.resolve(here, "..");
   const srcPath = path.resolve(root, "src/lib/client-mp4-remuxer.ts");
@@ -355,36 +442,115 @@ await test("client-side HLS -> fMP4 remuxer", async () => {
 
     const mp4Bytes = new Uint8Array(await result.blob.arrayBuffer());
     const topBoxes = listTopLevelBoxes(mp4Bytes);
+    // Faststart Blob layout: ftyp -> moov -> mdat (non-fragmented, universally seekable)
     assert.deepEqual(
       topBoxes.map((b) => b.type),
-      ["ftyp", "moov", "moof", "mdat", "moof", "mdat"],
+      ["ftyp", "moov", "mdat"],
     );
-    for (const requiredFourCc of ["avc1", "avcC", "mp4a", "esds", "mvex", "trex", "tfdt", "trun"]) {
+    for (const requiredFourCc of [
+      "mvhd",
+      "tkhd",
+      "mdhd",
+      "avc1",
+      "avcC",
+      "mp4a",
+      "esds",
+      "stts",
+      "ctts",
+      "stss",
+      "stsc",
+      "stsz",
+      "stco",
+    ]) {
       assert.ok(
-        containsFourCc(mp4Bytes, requiredFourCc) >= 0,
-        `output fMP4 must contain ${requiredFourCc} box`,
+        findBoxOffset(mp4Bytes, requiredFourCc) >= 0,
+        `output MP4 must contain ${requiredFourCc} box`,
+      );
+    }
+    for (const liveFragmentFourCc of ["mvex", "moof", "tfdt", "trun"]) {
+      assert.equal(
+        findBoxOffset(mp4Bytes, liveFragmentFourCc),
+        -1,
+        `output MP4 must not emit live-style fMP4 box ${liveFragmentFourCc}`,
       );
     }
 
-    // 2) Streaming writableSink mode produces byte-identical output with blob=null
-    const streamedChunks = [];
-    let sinkClosed = false;
+    const blobMvhd = readMvhdDuration(mp4Bytes);
+    assert.equal(blobMvhd.timescale, 90000);
+    assert.equal(blobMvhd.duration, 12000, "mvhd duration must equal total 4 frames * 3000 ticks");
+    assert.deepEqual(
+      readStssEntries(mp4Bytes),
+      [1, 3],
+      "stss must index both IDR keyframes (samples 1 and 3)",
+    );
+    const blobMdat = topBoxes[2];
+    const blobMdatPayloadStart = blobMdat.offset + blobMdat.headerSize;
+    const blobMdatPayloadEnd = blobMdat.offset + blobMdat.size;
+    const blobChunkOffsets = readAllStcoOffsets(mp4Bytes);
+    assert.equal(blobChunkOffsets.length, 4, "2 video chunks + 2 audio chunks");
+    for (const off of blobChunkOffsets) {
+      assert.ok(
+        off >= blobMdatPayloadStart && off < blobMdatPayloadEnd,
+        `stco offset ${off} must lie within mdat [${blobMdatPayloadStart}, ${blobMdatPayloadEnd})`,
+      );
+    }
+
+    // 2) Streaming seekable writableSink mode emits valid ftyp -> mdat(64-bit) -> moov
+    const diskSink = createSeekableSink();
     const streamRes = await remuxHlsToMp4({
       playlistUrl: "/media/rec1/manifest.m3u8?exp=9999&sig=xyz",
       fetchImpl: mockFetch,
-      writableSink: {
-        write(chunk) {
-          streamedChunks.push(new Uint8Array(chunk));
-        },
-        close() {
-          sinkClosed = true;
-        },
-      },
+      writableSink: diskSink.sink,
     });
     assert.equal(streamRes.blob, null);
     assert.equal(streamRes.streamedToDisk, true);
-    assert.equal(sinkClosed, true);
-    assert.deepEqual(concatBytes(streamedChunks), mp4Bytes);
+    assert.equal(diskSink.isClosed(), true);
+    assert.deepEqual(diskSink.getSeekCalls(), [32 + 8], "must seek back to patch 64-bit mdat size");
+
+    const diskBytes = diskSink.getBytes();
+    const diskBoxes = listTopLevelBoxes(diskBytes);
+    assert.deepEqual(
+      diskBoxes.map((b) => b.type),
+      ["ftyp", "mdat", "moov"],
+    );
+    assert.equal(diskBoxes[1].headerSize, 16, "disk streaming mdat uses 64-bit extended size");
+    assert.deepEqual(
+      diskBytes.subarray(
+        diskBoxes[1].offset + diskBoxes[1].headerSize,
+        diskBoxes[1].offset + diskBoxes[1].size,
+      ),
+      mp4Bytes.subarray(blobMdatPayloadStart, blobMdatPayloadEnd),
+      "disk-streamed mdat media payload must be byte-identical to Blob mode",
+    );
+    assert.equal(readMvhdDuration(diskBytes).duration, 12000);
+    assert.deepEqual(readStssEntries(diskBytes), [1, 3]);
+    const diskMdatStart = diskBoxes[1].offset + diskBoxes[1].headerSize;
+    const diskMdatEnd = diskBoxes[1].offset + diskBoxes[1].size;
+    for (const off of readAllStcoOffsets(diskBytes)) {
+      assert.ok(
+        off >= diskMdatStart && off < diskMdatEnd,
+        `disk stco offset ${off} must lie within mdat [${diskMdatStart}, ${diskMdatEnd})`,
+      );
+    }
+
+    // 2b) Non-seekable writableSink rejects immediately and aborts sink so no handle leaks
+    let nonSeekableAborted = false;
+    await assert.rejects(
+      () =>
+        remuxHlsToMp4({
+          playlistUrl: "/media/rec1/manifest.m3u8?exp=9999&sig=xyz",
+          fetchImpl: mockFetch,
+          writableSink: {
+            write() {},
+            close() {},
+            abort() {
+              nonSeekableAborted = true;
+            },
+          },
+        }),
+      UnsupportedClientRemuxError,
+    );
+    assert.equal(nonSeekableAborted, true);
 
     // 3) 33-bit PTS/DTS wraparound across 2^33 boundary
     const nearWrap = 0x200000000 - 3000;
@@ -406,8 +572,10 @@ await test("client-side HLS -> fMP4 remuxer", async () => {
     const wrapBytes = new Uint8Array(await wrapResult.blob.arrayBuffer());
     assert.deepEqual(
       listTopLevelBoxes(wrapBytes).map((b) => b.type),
-      ["ftyp", "moov", "moof", "mdat", "moof", "mdat"],
+      ["ftyp", "moov", "mdat"],
     );
+    assert.equal(readMvhdDuration(wrapBytes).duration, 12000);
+    assert.deepEqual(readStssEntries(wrapBytes), [1, 3]);
 
     // 4) Unsupported playlist features throw UnsupportedClientRemuxError
     assert.throws(
@@ -465,6 +633,7 @@ await test("client-side HLS -> fMP4 remuxer", async () => {
             write() {
               ctrl.abort();
             },
+            seek() {},
             close() {},
             abort() {
               sinkAborted = true;
@@ -477,7 +646,7 @@ await test("client-side HLS -> fMP4 remuxer", async () => {
     );
     assert.equal(sinkAborted, true);
 
-    console.log("client-side HLS -> fMP4 remuxer: OK");
+    console.log("client-side HLS -> standard seekable MP4 remuxer: OK");
   } finally {
     fs.rmSync(probeFile, { force: true });
   }
