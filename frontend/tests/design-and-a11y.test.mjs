@@ -985,5 +985,38 @@ await test("design system, a11y and modularity regressions", async () => {
   assert.match(revenueSrc, /<SegmentedControl/, "Ad Revenue day switcher uses SegmentedControl");
   assert.doesNotMatch(revenueSrc, /\btransition-all\b/, "revenue.tsx must not use transition-all");
 
+  // Scroll-to-top restoration for both Admin fixed-viewport (#main-content) and window shells.
+  const scrollRouterSrc = fs.readFileSync(path.resolve(srcDir, "router.tsx"), "utf8");
+  assert.match(
+    scrollRouterSrc,
+    /scrollRestoration:\s*true/,
+    "router must enable scrollRestoration",
+  );
+  assert.match(
+    scrollRouterSrc,
+    /scrollRestorationBehavior:\s*["']instant["']/,
+    "router must override html scroll-behavior: smooth on route transitions",
+  );
+  assert.match(
+    scrollRouterSrc,
+    /scrollToTopSelectors:\s*\[["']#main-content["']\]/,
+    "router must reset #main-content scroll container to top on forward navigation",
+  );
+  const scrollRootSrc = fs.readFileSync(path.resolve(srcDir, "routes/__root.tsx"), "utf8");
+  assert.match(
+    scrollRootSrc,
+    /data-scroll-restoration-id=["']main-content["']/,
+    "Admin shell <main id='main-content'> must carry stable data-scroll-restoration-id",
+  );
+  const scrollRecIndexSrc = fs.readFileSync(
+    path.resolve(srcDir, "routes/recordings.index.tsx"),
+    "utf8",
+  );
+  assert.match(
+    scrollRecIndexSrc,
+    /document\.getElementById\(["']main-content["']\)/,
+    "recordings.index pagination scrollToTopAccessible must also reset #main-content",
+  );
+
   console.log("design system, a11y & modularity regressions: OK");
 });

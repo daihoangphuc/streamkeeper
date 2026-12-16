@@ -83,7 +83,12 @@ function scrollToTopAccessible() {
   const reduced =
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+  const behavior: ScrollBehavior = reduced ? "auto" : "smooth";
+  const main = document.getElementById("main-content");
+  if (main && main.scrollTop > 0) {
+    main.scrollTo({ top: 0, behavior });
+  }
+  window.scrollTo({ top: 0, behavior });
 }
 
 const SESSION_CACHE_MAX = 500;

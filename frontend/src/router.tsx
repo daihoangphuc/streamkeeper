@@ -26,6 +26,8 @@ export const getRouter = () => {
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),
     scrollRestoration: true,
+    scrollRestorationBehavior: "instant",
+    scrollToTopSelectors: ["#main-content"],
     defaultPreload: "intent",
     defaultPreloadDelay: 150,
     defaultPendingComponent: RoutePageSkeleton,

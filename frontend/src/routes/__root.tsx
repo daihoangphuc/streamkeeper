@@ -358,6 +358,7 @@ function RootContent() {
           </Suspense>
           <main
             id="main-content"
+            data-scroll-restoration-id="main-content"
             tabIndex={-1}
             className="relative z-10 flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain focus:outline-none"
           >
