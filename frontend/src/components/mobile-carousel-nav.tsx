@@ -322,6 +322,7 @@ export function MobileCarouselNav({
   const modeRef = useRef<"idle" | "drag" | "spring">("idle");
   const loopRafRef = useRef<number | null>(null);
   const navCommitRafRef = useRef<number | null>(null);
+  const pendingNavResetTimerRef = useRef<number | null>(null);
   const wheelTimerRef = useRef<number | null>(null);
   const lastFrameTsRef = useRef(0);
   const pendingNavIndexRef = useRef<number | null>(null);
@@ -461,6 +462,10 @@ export function MobileCarouselNav({
       window.cancelAnimationFrame(navCommitRafRef.current);
       navCommitRafRef.current = null;
     }
+    if (pendingNavResetTimerRef.current !== null) {
+      window.clearTimeout(pendingNavResetTimerRef.current);
+      pendingNavResetTimerRef.current = null;
+    }
   }, []);
 
   const navigateToItem = useCallback(
@@ -517,19 +522,31 @@ export function MobileCarouselNav({
   const commitNavigationAfterPaint = useCallback(
     (commitIdx: number) => {
       cancelPendingNavCommit();
+      // Keep pendingNavIndexRef locked across the paint frame and concurrent lazy route transition
+      // so an unrelated re-render never yanks the orb back or cancels the pending navigation.
+      pendingNavIndexRef.current = commitIdx;
       // Wait 1 paint frame after the spring locks to dead center so the final orb frame
       // lands at locked 120fps before React begins concurrent transition work for the new route.
       navCommitRafRef.current = window.requestAnimationFrame(() => {
         navCommitRafRef.current = null;
         const item = itemsRef.current[commitIdx];
         setSelectedIndex(commitIdx);
-        if (
-          item &&
-          (!itemMatchesLocation(item, pathnameRef.current, cleanHashRef.current) ||
-            Boolean(item.hash) ||
-            Boolean(item.isHome))
-        ) {
+        const needsNavigation =
+          Boolean(item) &&
+          (!itemMatchesLocation(item!, pathnameRef.current, cleanHashRef.current) ||
+            Boolean(item!.hash) ||
+            Boolean(item!.isHome));
+        if (item && needsNavigation) {
           navigateToItem(item);
+          // Safety fallback: clear pending lock if a route guard blocks/redirects elsewhere.
+          pendingNavResetTimerRef.current = window.setTimeout(() => {
+            pendingNavResetTimerRef.current = null;
+            if (pendingNavIndexRef.current === commitIdx) {
+              pendingNavIndexRef.current = null;
+            }
+          }, 1500);
+        } else {
+          pendingNavIndexRef.current = null;
         }
       });
     },
@@ -581,7 +598,6 @@ export function MobileCarouselNav({
 
           const settledIdx = Math.round(targetOffsetRef.current / ITEM_WIDTH);
           const commitIdx = pendingNavIndexRef.current;
-          pendingNavIndexRef.current = null;
           if (commitIdx !== null) {
             commitNavigationAfterPaint(commitIdx);
           } else {
@@ -694,8 +710,16 @@ export function MobileCarouselNav({
     prevRoleRef.current = role;
 
     if (dragRef.current.active && !roleChanged) return;
+    // Once the router commits the pending target route, clear the in-flight navigation lock.
+    if (!roleChanged && pendingNavIndexRef.current === activeRouteIndex) {
+      pendingNavIndexRef.current = null;
+      if (pendingNavResetTimerRef.current !== null) {
+        window.clearTimeout(pendingNavResetTimerRef.current);
+        pendingNavResetTimerRef.current = null;
+      }
+    }
     // Do not yank the orb back to the previous route while a user-initiated tap/drag
-    // navigation is actively gliding to its destination.
+    // navigation is actively gliding or committing to its destination.
     if (
       !roleChanged &&
       pendingNavIndexRef.current !== null &&

@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { Grid2X2, List, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
@@ -18,7 +18,7 @@ import { RecordingsListTable } from "@/components/recordings/recordings-list-row
 import { RecordingsToolbar } from "@/components/recordings/recordings-toolbar";
 import { Button } from "@/components/ui/button";
 import { useDeleteProgressMap } from "@/hooks/use-live-events";
-import { describeApiError } from "@/lib/api-client";
+import { describeApiError, stripTrailingSlashes } from "@/lib/api-client";
 import type { SessionOut, TargetOut } from "@/lib/api-types";
 import { useLang, useT } from "@/lib/i18n";
 import {
@@ -203,6 +203,7 @@ function RecordingsPage() {
   const lang = useLang();
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
+  const router = useRouter();
   const { isAdmin } = useCurrentUser();
   const [uiPrefs] = useState(() => loadRecordingsUiPrefs());
   const [limit, setLimit] = useState<number>(initialSearch.limit ?? uiPrefs.limit);
@@ -235,6 +236,7 @@ function RecordingsPage() {
   }, [query]);
 
   useEffect(() => {
+    if (stripTrailingSlashes(router.state.location.pathname) !== "/recordings") return;
     const nextSearch: RecordingsSearch = {};
     const pageNum = Math.floor(offset / limit) + 1;
     if (debouncedQuery) nextSearch.q = debouncedQuery;
@@ -256,6 +258,7 @@ function RecordingsPage() {
     void navigate({ search: nextSearch, replace: true });
   }, [
     navigate,
+    router,
     debouncedQuery,
     targetId,
     from,

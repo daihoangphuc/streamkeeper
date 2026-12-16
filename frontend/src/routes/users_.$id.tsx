@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Clock,
@@ -34,6 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { stripTrailingSlashes } from "@/lib/api-client";
 import type { RecordingOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
@@ -101,6 +102,7 @@ function UserWorkspacePage() {
   const { id } = Route.useParams();
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
+  const router = useRouter();
 
   const [activeTab, setActiveTab] = useState<"targets" | "recordings">(
     initialSearch.tab ?? "targets",
@@ -129,6 +131,7 @@ function UserWorkspacePage() {
   }, [recQuery]);
 
   useEffect(() => {
+    if (stripTrailingSlashes(router.state.location.pathname) !== `/users/${id}`) return;
     const next: InspectSearch = {};
     if (activeTab !== "targets") next.tab = activeTab;
     if (recTargetId) next.target = recTargetId;
@@ -142,6 +145,7 @@ function UserWorkspacePage() {
     }
     void navigate({ search: next, replace: true });
   }, [
+    id,
     activeTab,
     recTargetId,
     userPreviewMode,
@@ -149,6 +153,7 @@ function UserWorkspacePage() {
     initialSearch.target,
     initialSearch.preview,
     navigate,
+    router,
   ]);
 
   const workspaceQuery = useQuery({

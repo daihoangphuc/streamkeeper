@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
@@ -8,7 +8,7 @@ import { LiveBadge, PlatformDot } from "@/components/badges";
 import { MobileCurvedSheet } from "@/components/mobile-curved-sheet";
 import { TargetAvatar } from "@/components/target-avatar";
 import { LoadError } from "@/components/load-error";
-import { describeApiError } from "@/lib/api-client";
+import { describeApiError, stripTrailingSlashes } from "@/lib/api-client";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { API_LIMITS, type ProfileSearchOut, type ProfileSuggestionOut } from "@/lib/api-types";
 import { discoveryRepository } from "@/lib/repositories/discovery";
@@ -73,6 +73,7 @@ function DiscoveryPage() {
   const tr = useT();
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
+  const router = useRouter();
   const { isAdmin } = useCurrentUser();
   const [q, setQ] = useState(initialSearch.q ?? "");
   const [debouncedQ, setDebouncedQ] = useState(
@@ -93,11 +94,18 @@ function DiscoveryPage() {
   }, [q]);
 
   useEffect(() => {
+    if (stripTrailingSlashes(router.state.location.pathname) !== "/discovery") return;
     const nextSearch: DiscoverySearch = {};
     if (debouncedQ) nextSearch.q = debouncedQ;
     if (platform !== "tiktok") nextSearch.platform = platform;
+    if (
+      (initialSearch.q ?? undefined) === nextSearch.q &&
+      (initialSearch.platform ?? undefined) === nextSearch.platform
+    ) {
+      return;
+    }
     void navigate({ search: nextSearch, replace: true });
-  }, [navigate, debouncedQ, platform]);
+  }, [navigate, router, debouncedQ, platform, initialSearch.q, initialSearch.platform]);
 
   const activeQuery = debouncedQ.length >= 2 ? debouncedQ : "";
 

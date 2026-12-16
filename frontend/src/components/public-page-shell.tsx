@@ -75,7 +75,11 @@ function PublicPageShellInner({
   const lang = useLang();
   const homePath = getLocalizedLandingPath(lang);
   const rawPathname = useRouterState({ select: (s) => s.location.pathname });
+  const rawResolvedPathname = useRouterState({
+    select: (s) => s.resolvedLocation?.pathname ?? s.location.pathname,
+  });
   const pathname = stripTrailingSlashes(rawPathname) || "/";
+  const resolvedPathname = stripTrailingSlashes(rawResolvedPathname) || "/";
   const isAuthenticated = usePublicAuthState();
   const bootHint = readUiBootHint();
   const bffPendingWithHint = useBffSelector((s) => Boolean(bootHint?.authenticated) && !s.checked);
@@ -390,7 +394,7 @@ function PublicPageShellInner({
           data-user-shell={workspace ? "true" : undefined}
         >
           <div
-            key={pathname}
+            key={resolvedPathname}
             className={cn(
               "sk-page-enter mx-auto w-full px-4 sm:px-6",
               workspace ? "py-6 sm:py-8" : "pt-6 pb-8 sm:py-12",

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
@@ -31,7 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
-import { describeApiError } from "@/lib/api-client";
+import { describeApiError, stripTrailingSlashes } from "@/lib/api-client";
 import type { TargetOut } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -92,6 +92,7 @@ function TargetsPage() {
   const tr = useT();
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const {
     planTier,
@@ -152,6 +153,7 @@ function TargetsPage() {
   const paged = filtered.slice(from, from + pageSize);
 
   useEffect(() => {
+    if (stripTrailingSlashes(router.state.location.pathname) !== "/targets") return;
     const nextSearch: TargetsSearch = {};
     if (debouncedQuery) nextSearch.q = debouncedQuery;
     if (statusFilter !== "all") nextSearch.status = statusFilter;
@@ -166,6 +168,7 @@ function TargetsPage() {
     void navigate({ search: nextSearch, replace: true });
   }, [
     navigate,
+    router,
     debouncedQuery,
     statusFilter,
     safePage,

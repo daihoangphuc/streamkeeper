@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { AlertTriangle, GitMerge, RefreshCw, Search, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
@@ -27,7 +27,7 @@ import {
   type MergeUserCandidate,
 } from "@/components/users/user-dialogs";
 import { UsersList } from "@/components/users/users-list";
-import { describeApiError } from "@/lib/api-client";
+import { describeApiError, stripTrailingSlashes } from "@/lib/api-client";
 import { useLang } from "@/lib/i18n";
 import { qk } from "@/lib/queries";
 import { revokeUserSubscription, type AdminRefundPayload } from "@/lib/repositories/billing";
@@ -80,6 +80,7 @@ function UsersPage() {
   const lang = useLang();
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { user: currentUser } = useCurrentUser();
 
@@ -108,13 +109,33 @@ function UsersPage() {
   }, [searchQuery]);
 
   useEffect(() => {
+    if (stripTrailingSlashes(router.state.location.pathname) !== "/users") return;
     const nextSearch: UsersSearch = {};
     if (debouncedQuery) nextSearch.q = debouncedQuery;
     if (selectedRole !== "all") nextSearch.role = selectedRole;
     if (selectedPlan !== "all") nextSearch.plan = selectedPlan;
     if (page > 1) nextSearch.page = page;
+    if (
+      (initialSearch.q ?? undefined) === nextSearch.q &&
+      (initialSearch.role ?? undefined) === nextSearch.role &&
+      (initialSearch.plan ?? undefined) === nextSearch.plan &&
+      (initialSearch.page ?? undefined) === nextSearch.page
+    ) {
+      return;
+    }
     void navigate({ search: nextSearch, replace: true });
-  }, [navigate, debouncedQuery, selectedRole, selectedPlan, page]);
+  }, [
+    navigate,
+    router,
+    debouncedQuery,
+    selectedRole,
+    selectedPlan,
+    page,
+    initialSearch.q,
+    initialSearch.role,
+    initialSearch.plan,
+    initialSearch.page,
+  ]);
 
   const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: qk.users({

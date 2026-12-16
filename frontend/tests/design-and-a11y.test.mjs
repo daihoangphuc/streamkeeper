@@ -915,6 +915,30 @@ await test("design system, a11y and modularity regressions", async () => {
     "AdSlot must listen for SafeFrame frame_ready handshake before revealing the iframe",
   );
 
+  assert.match(
+    publicShellSrc,
+    /key=\{resolvedPathname\}/,
+    "PublicPageShell must key its content container on resolvedPathname (not pending pathname) so leaving /discovery never remounts DiscoveryPage during lazy route transitions",
+  );
+
+  assert.match(
+    discoverySrc,
+    /stripTrailingSlashes\(router\.state\.location\.pathname\)\s*!==\s*["']\/discovery["']/,
+    "routes/discovery.tsx must abort search-param sync when router is already navigating away from /discovery",
+  );
+  assert.match(
+    discoverySrc,
+    /\(initialSearch\.q\s*\?\?\s*undefined\)\s*===\s*nextSearch\.q/,
+    "routes/discovery.tsx must skip redundant replace navigation when search params are unchanged",
+  );
+
+  const usersSrc = fs.readFileSync(path.resolve(srcDir, "routes/users.tsx"), "utf8");
+  assert.match(
+    usersSrc,
+    /stripTrailingSlashes\(router\.state\.location\.pathname\)\s*!==\s*["']\/users["']/,
+    "routes/users.tsx must abort search-param sync when router is already navigating away from /users",
+  );
+
   const i18nSrc = fs.readFileSync(path.resolve(srcDir, "lib/i18n.ts"), "utf8");
   assert.match(
     i18nSrc,
