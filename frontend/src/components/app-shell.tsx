@@ -142,28 +142,18 @@ export function AppSidebar() {
       <div
         className={cn(
           "flex h-20 shrink-0 items-center border-b border-sidebar-border",
-          collapsed ? "justify-center px-0" : "px-4",
+          collapsed ? "justify-center px-0" : "justify-between gap-2 px-3",
         )}
       >
-        <Link
-          to="/"
-          aria-label="StreamKeeper"
-          className="group inline-flex items-center rounded-lg py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {collapsed ? <BrandLogo variant="icon" size="md" /> : <BrandLogo size="md" />}
-        </Link>
-      </div>
-
-      <SidebarNavList collapsed={collapsed} />
-
-      {/* Chân sidebar: thu gọn/mở rộng + đăng xuất.
-          Khi thu gọn, xếp dọc ngược lại để nút logout nằm TRÊN nút thu gọn. */}
-      <div
-        className={cn(
-          "flex shrink-0 items-center gap-2 border-t border-sidebar-border p-3",
-          collapsed && "flex-col-reverse",
-        )}
-      >
+        {!collapsed ? (
+          <Link
+            to="/"
+            aria-label="StreamKeeper"
+            className="group inline-flex min-w-0 items-center rounded-lg py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <BrandLogo size="sm" iconClassName="h-9 w-9" />
+          </Link>
+        ) : null}
         <Button
           type="button"
           variant="outline"
@@ -179,6 +169,17 @@ export function AppSidebar() {
             <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
           )}
         </Button>
+      </div>
+
+      <SidebarNavList collapsed={collapsed} />
+
+      {/* Chân sidebar: nhãn session + nút đăng xuất. */}
+      <div
+        className={cn(
+          "flex shrink-0 items-center gap-2 border-t border-sidebar-border p-3",
+          collapsed ? "justify-center" : "justify-between",
+        )}
+      >
         {!collapsed ? (
           <span className="flex-1 truncate data-label">{tr("shell.session")}</span>
         ) : null}
