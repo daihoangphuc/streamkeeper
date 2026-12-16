@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { useDeleteProgressMap } from "@/hooks/use-live-events";
 import { describeApiError, stripTrailingSlashes } from "@/lib/api-client";
 import type { SessionOut, TargetOut } from "@/lib/api-types";
-import { useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import {
   loadRecordingsUiPrefs,
   RECORDINGS_PAGE_SIZES,
@@ -28,7 +28,6 @@ import {
   saveRecordingsUiPrefs,
 } from "@/lib/player-prefs";
 import { getGlobalQueryClient, qk } from "@/lib/queries";
-import { formatRecordingTitle } from "@/lib/recording-display";
 import { recordingsRepository } from "@/lib/repositories/recordings";
 import { sessionsRepository } from "@/lib/repositories/sessions";
 import { targetsRepository } from "@/lib/repositories/targets";
@@ -200,7 +199,6 @@ function useRecordingsPage(params: {
 
 function RecordingsPage() {
   const tr = useT();
-  const lang = useLang();
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
   const router = useRouter();
@@ -322,56 +320,30 @@ function RecordingsPage() {
     const ids = [...selected];
     if (ids.length === 0) return;
     setDeleting(true);
-    const failures: string[] = [];
-    const rowById = new Map(rows.map((r) => [r.recording.id, r]));
-
-    for (let i = 0; i < ids.length; i += 4) {
-      const batch = ids.slice(i, i + 4);
-      const results = await Promise.allSettled(
-        batch.map(async (id) => {
-          await recordingsRepository.remove(id);
-          recordingsRepository.forgetThumbnail(id);
-        }),
-      );
-      results.forEach((res, idx) => {
-        if (res.status === "rejected") {
-          const id = batch[idx];
-          const matched = rowById.get(id);
-          const recLabel = matched
-            ? formatRecordingTitle({
-                recording: matched.recording,
-                session: matched.session,
-                target: matched.target,
-                lang,
-              })
-            : id;
-          failures.push(`${recLabel}: ${describeApiError(res.reason).message}`);
-        }
-      });
-    }
-
-    setDeleting(false);
-    setConfirmOpen(false);
-    setSelected(new Set());
-
-    if (failures.length === 0) {
+    try {
+      const res = await recordingsRepository.bulkRemove(ids);
+      const accepted = res.accepted_count ?? ids.length;
+      setConfirmOpen(false);
+      setSelected(new Set());
       toast.success(
         isAdmin
-          ? `Accepted delete request for ${ids.length} recordings (202 accepted)`
-          : tr("recordings.deletedToast", { n: ids.length }),
+          ? `Accepted bulk delete for ${accepted} recordings (202 accepted)`
+          : tr("recordings.deletedToast", { n: accepted }),
         isAdmin
-          ? { description: "Backend deletes asynchronously; progress appears on each row." }
+          ? {
+              description: `Queued ${res.queued_delete_count ?? 0} for storage cleanup · unlinked ${res.unlinked_count ?? 0}.`,
+            }
           : undefined,
       );
-    } else {
-      toast.error(
-        tr("recordings.deleteFailedToast", { failed: failures.length, total: ids.length }),
-        {
-          description: failures.slice(0, 3).join(" · "),
-        },
-      );
+      state.refetch();
+    } catch (err) {
+      const info = describeApiError(err);
+      toast.error(tr("recordings.deleteFailedToast", { failed: ids.length, total: ids.length }), {
+        description: info.message,
+      });
+    } finally {
+      setDeleting(false);
     }
-    state.refetch();
   }
 
   return (

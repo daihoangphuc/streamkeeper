@@ -22,6 +22,7 @@ import { TargetAvatar } from "@/components/target-avatar";
 import { AddTargetDialog, BulkAddTargetDialog } from "@/components/targets/target-dialogs";
 import { UploadProgressBar } from "@/components/upload-progress";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -111,6 +112,9 @@ function TargetsPage() {
   const [statusFilter, setStatusFilter] = useState<string>(initialSearch.status ?? "all");
   const [pageSize, setPageSize] = useState<number>(10);
   const [page, setPage] = useState(Math.max(0, (initialSearch.page ?? 1) - 1));
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const targetsState = useTargets();
   const platformsState = usePlatforms();
   const refetchTargets = targetsState.refetch;
@@ -151,6 +155,57 @@ function TargetsPage() {
   const safePage = Math.min(page, pageCount - 1);
   const from = safePage * pageSize;
   const paged = filtered.slice(from, from + pageSize);
+  const visibleIds = paged.map((t) => t.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+
+  const toggleSelect = useCallback((id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const toggleAllVisible = useCallback(() => {
+    setSelected((prev) => {
+      if (visibleIds.every((id) => prev.has(id))) {
+        const next = new Set(prev);
+        for (const id of visibleIds) next.delete(id);
+        return next;
+      }
+      const next = new Set(prev);
+      for (const id of visibleIds) next.add(id);
+      return next;
+    });
+  }, [visibleIds]);
+
+  async function removeSelectedTargets() {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setBulkDeleting(true);
+    try {
+      const result = await targetsRepository.bulkRemove(ids);
+      const count = result.deleted_count ?? ids.length;
+      if (isAdmin) {
+        toast.success(tr("targets.bulkDeletedToast", { n: count }), {
+          description: tr("target.deletedToastDesc")
+            .replace("{sessions}", String(result.stopped_sessions?.length ?? 0))
+            .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
+        });
+      } else {
+        toast.success(tr("targets.bulkDeletedToast", { n: count }));
+      }
+      setBulkConfirmOpen(false);
+      setSelected(new Set());
+      refreshTargetsAndQuota();
+    } catch (err) {
+      const info = describeApiError(err);
+      toast.error(info.title, { description: info.message });
+    } finally {
+      setBulkDeleting(false);
+    }
+  }
 
   useEffect(() => {
     if (stripTrailingSlashes(router.state.location.pathname) !== "/targets") return;
@@ -218,6 +273,17 @@ function TargetsPage() {
 
   return (
     <>
+      <ConfirmDialog
+        open={bulkConfirmOpen}
+        onOpenChange={setBulkConfirmOpen}
+        title={tr("targets.bulkDeleteTitle", { n: selected.size })}
+        description={tr("page.target.deleteDescription")}
+        confirmLabel={tr("targets.bulkDeleteConfirm", { n: selected.size })}
+        destructive
+        loading={bulkDeleting}
+        onConfirm={() => void removeSelectedTargets()}
+      />
+
       <Topbar
         title={isAdmin ? tr("page.targets.title") : tr("targets.channelsTitle")}
         subtitle={subtitle}
@@ -359,6 +425,49 @@ function TargetsPage() {
           </div>
         </div>
 
+        {!targetsState.initialLoading && !targetsState.error && paged.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <Checkbox
+                checked={allVisibleSelected}
+                onCheckedChange={toggleAllVisible}
+                disabled={visibleIds.length === 0}
+              />
+              {tr("recordings.selectAll").replace("{n}", String(visibleIds.length))}
+            </label>
+            {selected.size > 0 ? (
+              <>
+                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {tr("recordings.selected").replace("{n}", String(selected.size))}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="border-destructive/40 text-destructive hover:bg-destructive/10"
+                  onClick={() => setBulkConfirmOpen(true)}
+                  disabled={bulkDeleting}
+                >
+                  {bulkDeleting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {tr("targets.deleteSelectedBtn", { n: selected.size })}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSelected(new Set())}
+                >
+                  {tr("recordings.deselect")}
+                </Button>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+
         <MobileCurvedSheet className="space-y-4">
           <section className="panel min-h-[168px] overflow-hidden">
             {/* Hàng tiêu đề cột chỉ hiện ở desktop; dưới lg nhãn nằm trong từng card. */}
@@ -402,8 +511,18 @@ function TargetsPage() {
                     target={t}
                     isAdmin={isAdmin}
                     gridClass={gridClass}
+                    selected={selected.has(t.id)}
+                    onToggleSelect={toggleSelect}
                     deferRender={idx >= 8}
-                    onChanged={refreshTargetsAndQuota}
+                    onChanged={() => {
+                      setSelected((prev) => {
+                        if (!prev.has(t.id)) return prev;
+                        const next = new Set(prev);
+                        next.delete(t.id);
+                        return next;
+                      });
+                      refreshTargetsAndQuota();
+                    }}
                   />
                 ))}
               </div>
@@ -464,12 +583,16 @@ const TargetRow = memo(function TargetRow({
   target,
   isAdmin,
   gridClass,
+  selected,
+  onToggleSelect,
   deferRender = false,
   onChanged,
 }: {
   target: TargetOut;
   isAdmin: boolean;
   gridClass: string;
+  selected: boolean;
+  onToggleSelect: (id: string) => void;
   deferRender?: boolean;
   onChanged: () => void;
 }) {
@@ -524,7 +647,7 @@ const TargetRow = memo(function TargetRow({
       style={
         deferRender ? { contentVisibility: "auto", containIntrinsicSize: "auto 64px" } : undefined
       }
-      className="px-5 py-3 transition-colors hover:bg-surface-2/40"
+      className={`px-5 py-3 transition-colors hover:bg-surface-2/40 ${selected ? "bg-cobalt-soft/45" : ""}`}
     >
       <div className={gridClass}>
         <ConfirmDialog
@@ -544,6 +667,12 @@ const TargetRow = memo(function TargetRow({
           onConfirm={() => void remove()}
         />
         <div className="flex min-w-0 items-center gap-3">
+          <Checkbox
+            checked={selected}
+            onCheckedChange={() => onToggleSelect(target.id)}
+            aria-label={tr("targets.selectItemAria", { username: target.username })}
+            className="shrink-0"
+          />
           {/* TargetOut nay da co avatar_url / display_name (backend lay tu adapter
             discovery khi tao target), nen dung anh that thay vi monogram. */}
           <TargetAvatar

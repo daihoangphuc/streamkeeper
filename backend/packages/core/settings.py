@@ -172,6 +172,10 @@ class Settings(BaseSettings):
     # Seconds between lightweight Telegram API calls (getFile, deleteMessage, getMe, etc.)
     # 0.05s (~20 req/s) is safe and does not exceed Telegram limits.
     telegram_min_api_interval: float = 0.05
+    # HTTP/2 (h2) with httpx against api.telegram.org periodically triggers
+    # `ConnectionInputs.RECV_WINDOW_UPDATE in state ConnectionState.CLOSED` on
+    # busy streams. HTTP/1.1 keep-alive pooling avoids h2 stream-close crashes.
+    telegram_http2_enabled: bool = False
     telegram_max_retries: int = 5
     telegram_request_timeout: float = 120.0
     # getFile's file_path expires in roughly 1 hour. Cache it well under that.
@@ -411,6 +415,11 @@ class Settings(BaseSettings):
     db_prune_audit_logs_days: int = 180
     postprocess_concurrency: int = 1
     finalize_queue_maxsize: int = 64
+    # Dedicated coalesced deletion engine tuning (decoupled from finalize_queue)
+    delete_worker_batch_size: int = 32
+    delete_worker_max_objects_per_batch: int = 2000
+    delete_telegram_concurrency: int = 4
+    delete_wake_poll_seconds: float = 1.0
     default_webhook_secret: str = ""
 
     # --- Nhip cac vong lap nen -------------------------------------------

@@ -15,6 +15,7 @@ When `R2_*` / `B2_*` settings are unset, every helper is a fast, zero-cost no-op
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import importlib.util
@@ -24,6 +25,7 @@ import weakref
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from urllib.parse import quote, urlsplit
+from xml.sax.saxutils import escape as xml_escape
 
 import httpx
 
@@ -137,6 +139,8 @@ def sign_aws_sigv4_headers(
     secret_access_key: str,
     payload_sha256: str,
     content_type: str | None = None,
+    content_md5: str | None = None,
+    query_string: str = "",
     region: str = "auto",
     now_utc: datetime | None = None,
 ) -> tuple[str, dict[str, str]]:
@@ -148,9 +152,14 @@ def sign_aws_sigv4_headers(
     parsed = urlsplit(endpoint_url.rstrip("/"))
     host = parsed.netloc
     clean_key = key.lstrip("/")
-    encoded_key = quote(clean_key, safe="/-_.~")
-    canonical_uri = f"/{quote(bucket, safe='-_.~')}/{encoded_key}"
+    if clean_key:
+        encoded_key = quote(clean_key, safe="/-_.~")
+        canonical_uri = f"/{quote(bucket, safe='-_.~')}/{encoded_key}"
+    else:
+        canonical_uri = f"/{quote(bucket, safe='-_.~')}"
     url = f"{parsed.scheme}://{host}{canonical_uri}"
+    if query_string:
+        url = f"{url}?{query_string}"
 
     canonical_header_map: dict[str, str] = {
         "host": host,
@@ -159,6 +168,8 @@ def sign_aws_sigv4_headers(
     }
     if content_type:
         canonical_header_map["content-type"] = content_type
+    if content_md5:
+        canonical_header_map["content-md5"] = content_md5
 
     sorted_names = sorted(canonical_header_map.keys())
     canonical_headers = "".join(f"{name}:{canonical_header_map[name]}\n" for name in sorted_names)
@@ -168,7 +179,7 @@ def sign_aws_sigv4_headers(
         [
             method.upper(),
             canonical_uri,
-            "",
+            query_string,
             canonical_headers,
             signed_headers,
             payload_sha256,
@@ -196,6 +207,8 @@ def sign_aws_sigv4_headers(
     }
     if content_type:
         headers["Content-Type"] = content_type
+    if content_md5:
+        headers["Content-MD5"] = content_md5
     return url, headers
 
 
@@ -561,6 +574,79 @@ class R2OffloadClient:
                 await http_client.aclose()
         return resp.status_code in (200, 204, 404)
 
+    async def delete_objects_batch(
+        self,
+        keys: list[str],
+        *,
+        client: httpx.AsyncClient | None = None,
+    ) -> int:
+        """Delete up to thousands of keys via S3 Multi-Object Delete (`POST /{bucket}?delete=`).
+
+        Sends chunks of 1,000 keys per request (1000x fewer HTTP round-trips than
+        per-object DELETE) and falls back to bounded concurrent single deletes if
+        an S3-compatible endpoint rejects the batch request.
+        """
+        clean_keys = list(dict.fromkeys(k.strip().lstrip("/") for k in keys if k and k.strip()))
+        if not clean_keys:
+            return 0
+        if len(clean_keys) == 1:
+            return 1 if await self.delete_object(clean_keys[0], client=client) else 0
+
+        http_client, should_close = self._resolve_client(client)
+        deleted = 0
+        try:
+            for start in range(0, len(clean_keys), 1000):
+                chunk = clean_keys[start : start + 1000]
+                objects_xml = "".join(f"<Object><Key>{xml_escape(k)}</Key></Object>" for k in chunk)
+                body = (
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    f"<Delete><Quiet>true</Quiet>{objects_xml}</Delete>"
+                ).encode("utf-8")
+                sha256_hex = hashlib.sha256(body).hexdigest()
+                md5_b64 = base64.b64encode(
+                    hashlib.md5(body, usedforsecurity=False).digest()
+                ).decode("ascii")
+                url, headers = sign_aws_sigv4_headers(
+                    method="POST",
+                    endpoint_url=self.endpoint_url,
+                    bucket=self.bucket,
+                    key="",
+                    access_key_id=self.access_key_id,
+                    secret_access_key=self.secret_access_key,
+                    payload_sha256=sha256_hex,
+                    content_type="application/xml",
+                    content_md5=md5_b64,
+                    query_string="delete=",
+                    region=self.region,
+                )
+                resp = await http_client.post(
+                    url, content=body, headers=headers, timeout=self.timeout
+                )
+                if 200 <= resp.status_code < 300:
+                    err_count = resp.text.count("<Error>") if resp.text else 0
+                    deleted += max(0, len(chunk) - err_count)
+                else:
+                    log.warning(
+                        "r2.batch_delete_fallback",
+                        status=resp.status_code,
+                        count=len(chunk),
+                    )
+                    sem = asyncio.Semaphore(8)
+
+                    async def _del_one(k: str) -> int:
+                        async with sem:
+                            try:
+                                return 1 if await self.delete_object(k, client=http_client) else 0
+                            except Exception:  # noqa: BLE001
+                                return 0
+
+                    results = await asyncio.gather(*(_del_one(k) for k in chunk))
+                    deleted += sum(results)
+        finally:
+            if should_close:
+                await http_client.aclose()
+        return deleted
+
 
 def build_r2_client(settings: Settings) -> R2OffloadClient | None:
     if not is_r2_configured(settings):
@@ -765,16 +851,14 @@ async def delete_r2_objects_best_effort(settings: Settings, *keys: str | None) -
     client = build_r2_client(settings)
     if client is None:
         return 0
-    deleted = 0
-    for key in keys:
-        if not key or not key.strip():
-            continue
-        try:
-            if await client.delete_object(key.strip()):
-                deleted += 1
-        except Exception as exc:  # noqa: BLE001
-            log.warning("r2.delete_error", key=key, err=str(exc))
-    return deleted
+    clean_keys = list(dict.fromkeys(k.strip() for k in keys if k and k.strip()))
+    if not clean_keys:
+        return 0
+    try:
+        return await client.delete_objects_batch(clean_keys)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("r2.delete_batch_error", count=len(clean_keys), err=str(exc))
+        return 0
 
 
 async def delete_b2_objects_best_effort(settings: Settings, *keys: str | None) -> int:
@@ -782,13 +866,11 @@ async def delete_b2_objects_best_effort(settings: Settings, *keys: str | None) -
     client = build_b2_client(settings)
     if client is None:
         return 0
-    deleted = 0
-    for key in keys:
-        if not key or not key.strip():
-            continue
-        try:
-            if await client.delete_object(key.strip()):
-                deleted += 1
-        except Exception as exc:  # noqa: BLE001
-            log.warning("b2.delete_error", key=key, err=str(exc))
-    return deleted
+    clean_keys = list(dict.fromkeys(k.strip() for k in keys if k and k.strip()))
+    if not clean_keys:
+        return 0
+    try:
+        return await client.delete_objects_batch(clean_keys)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("b2.delete_batch_error", count=len(clean_keys), err=str(exc))
+        return 0

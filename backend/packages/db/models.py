@@ -409,6 +409,7 @@ class TelegramObject(Base):
         Index("ix_telegram_objects_storage_key", "storage_key", unique=True),
         Index("ix_telegram_objects_sha256", "sha256"),
         Index("ix_telegram_objects_state", "state"),
+        Index("ix_telegram_objects_file_id_state", "file_id", "state"),
     )
 
 

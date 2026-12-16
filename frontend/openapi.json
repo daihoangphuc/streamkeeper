@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "StreamKeeper API",
-    "description": "Multi-platform live-stream auto-recorder (TikTok-first). EN/VI.",
+    "description": "Multi-platform live-stream auto-recorder (TikTok-first). International 11-language API.",
     "version": "1.0.0"
   },
   "paths": {
@@ -286,6 +286,23 @@
             }
           },
           {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -406,6 +423,23 @@
               "type": "string",
               "format": "uuid",
               "title": "Target Id"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
             }
           },
           {
@@ -557,6 +591,66 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TargetDeleteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/targets/bulk-delete": {
+      "post": {
+        "tags": [
+          "targets"
+        ],
+        "summary": "Bulk Delete Targets",
+        "description": "Stop watching and delete up to 200 targets in ONE DB transaction.",
+        "operationId": "bulk_delete_targets_api_v1_targets_bulk_delete_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TargetBulkDeleteIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetBulkDeleteOut"
                 }
               }
             }
@@ -986,6 +1080,23 @@
             }
           },
           {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -1353,6 +1464,66 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MediaUrlOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recordings/bulk-delete": {
+      "post": {
+        "tags": [
+          "recordings"
+        ],
+        "summary": "Bulk Delete Recordings",
+        "description": "Bulk-delete up to 500 recordings in ONE DB transaction and wake the batch delete worker.",
+        "operationId": "bulk_delete_recordings_api_v1_recordings_bulk_delete_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingBulkDeleteIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingBulkDeleteOut"
                 }
               }
             }
@@ -1902,6 +2073,67 @@
         }
       }
     },
+    "/api/v1/webhooks/{webhook_id}/test": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Test Webhook",
+        "operationId": "test_webhook_api_v1_webhooks__webhook_id__test_post",
+        "parameters": [
+          {
+            "name": "webhook_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Webhook Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Test Webhook Api V1 Webhooks  Webhook Id  Test Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events/ticket": {
       "get": {
         "tags": [
@@ -2334,7 +2566,7 @@
           "nodes"
         ],
         "summary": "Claim Job For Node",
-        "description": "Allows an Edge Worker to atomically claim the oldest pending recording session.",
+        "description": "Allows an Edge Worker to atomically claim a pending recording session with weighted fairness.",
         "operationId": "claim_job_for_node_api_v1_nodes_claim_job_post",
         "parameters": [
           {
@@ -2520,7 +2752,7 @@
           "nodes"
         ],
         "summary": "Upload Segment",
-        "description": "Receives a recorded .ts segment or thumbnail from an Edge Node and stores it.",
+        "description": "Receives a recorded .ts segment or thumbnail from an Edge Node and stores it.\n\nMultipart parsing is intentionally performed AFTER `require_node_auth` succeeds\nso unauthenticated clients cannot trigger pre-auth SpooledTemporaryFile disk/RAM\nexhaustion. DB lookup uses a short-lived `session_scope()` released BEFORE\n`storage.upload_file(...)` so concurrent Telegram uploads can NEVER deadlock the\nbounded SQLite QueuePool.",
         "operationId": "upload_segment_api_v1_nodes_upload_segment_post",
         "parameters": [
           {
@@ -2540,16 +2772,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_upload_segment_api_v1_nodes_upload_segment_post"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2602,16 +2824,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_upload_manifest_api_v1_nodes_upload_manifest_post"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2829,8 +3041,60 @@
           "nodes"
         ],
         "summary": "Upload Export File",
-        "description": "Receives completed remuxed MP4 from an Edge Node.",
+        "description": "Receives completed remuxed MP4 from an Edge Node.\n\nMultipart parsing runs strictly AFTER `require_node_auth` succeeds to block\npre-auth 1 GiB disk/RAM exhaustion.",
         "operationId": "upload_export_file_api_v1_nodes_upload_export_file_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Upload Export File Api V1 Nodes Upload Export File Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/complete-export-job": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Complete Export Job",
+        "description": "Finalize a distributed MP4 export uploaded directly by an Edge Node to Cloudflare R2.",
+        "operationId": "complete_export_job_api_v1_nodes_complete_export_job_post",
         "parameters": [
           {
             "name": "x-node-auth",
@@ -2852,9 +3116,9 @@
         "requestBody": {
           "required": true,
           "content": {
-            "multipart/form-data": {
+            "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Body_upload_export_file_api_v1_nodes_upload_export_file_post"
+                "$ref": "#/components/schemas/CompleteExportJobRequest"
               }
             }
           }
@@ -2867,7 +3131,7 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": true,
-                  "title": "Response Upload Export File Api V1 Nodes Upload Export File Post"
+                  "title": "Response Complete Export Job Api V1 Nodes Complete Export Job Post"
                 }
               }
             }
@@ -3803,6 +4067,284 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Update My Profile",
+        "description": "Right to rectification: allow the user to update their own display name.",
+        "operationId": "update_my_profile_api_v1_users_me_patch",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelfProfileUpdateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Delete My Account",
+        "description": "Right to withdraw consent & immediate self-service account/personal data erasure.",
+        "operationId": "delete_my_account_api_v1_users_me_delete",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelfDeleteAccountIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete My Account Api V1 Users Me Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/me/renew-free": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Renew My Free Access",
+        "description": "Self-serve ad-supported free check-in renewal (+7 days, no stacking).",
+        "operationId": "renew_my_free_access_api_v1_users_me_renew_free_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FreeCheckinRenewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/me/consent": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Record My Privacy Consent",
+        "description": "Record verifiable, explicit opt-in consent for basic personal data processing (Law 91/2025/QH15 Art. 9).",
+        "operationId": "record_my_privacy_consent_api_v1_users_me_consent_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyConsentIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/me/data-export": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Export My Personal Data",
+        "description": "Right to access & portability: export all personal data held for the authenticated user.",
+        "operationId": "export_my_personal_data_api_v1_users_me_data_export_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDataExportOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/users/me/storage": {
@@ -4093,6 +4635,180 @@
         }
       }
     },
+    "/api/v1/users/me/storage/s3": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Get S3 Storage Settings",
+        "operationId": "get_s3_storage_settings_api_v1_users_me_storage_s3_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserS3StorageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Update S3 Storage Settings",
+        "operationId": "update_s3_storage_settings_api_v1_users_me_storage_s3_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserS3StorageUpdateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserS3StorageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/me/storage/s3/test": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Test S3 Storage Connection Endpoint",
+        "operationId": "test_s3_storage_connection_endpoint_api_v1_users_me_storage_s3_test_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UserS3StorageUpdateIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Test S3 Storage Connection Endpoint Api V1 Users Me Storage S3 Test Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users/me/storage/auto-create": {
       "post": {
         "tags": [
@@ -4150,7 +4866,7 @@
           "users"
         ],
         "summary": "List Users",
-        "description": "Lấy danh sách người dùng dành cho Admin/Owner.",
+        "description": "L\u1ea5y danh s\u00e1ch ng\u01b0\u1eddi d\u00f9ng d\u00e0nh cho Admin/Owner.",
         "operationId": "list_users_api_v1_users_get",
         "parameters": [
           {
@@ -4160,11 +4876,11 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "description": "Số trang (1-indexed)",
+              "description": "S\u1ed1 trang (1-indexed)",
               "default": 1,
               "title": "Page"
             },
-            "description": "Số trang (1-indexed)"
+            "description": "S\u1ed1 trang (1-indexed)"
           },
           {
             "name": "page_size",
@@ -4174,11 +4890,11 @@
               "type": "integer",
               "maximum": 100,
               "minimum": 1,
-              "description": "Kích thước trang",
+              "description": "K\u00edch th\u01b0\u1edbc trang",
               "default": 20,
               "title": "Page Size"
             },
-            "description": "Kích thước trang"
+            "description": "K\u00edch th\u01b0\u1edbc trang"
           },
           {
             "name": "q",
@@ -4193,10 +4909,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Tìm kiếm theo email hoặc tên",
+              "description": "T\u00ecm ki\u1ebfm theo email ho\u1eb7c t\u00ean",
               "title": "Q"
             },
-            "description": "Tìm kiếm theo email hoặc tên"
+            "description": "T\u00ecm ki\u1ebfm theo email ho\u1eb7c t\u00ean"
           },
           {
             "name": "role",
@@ -4211,10 +4927,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Lọc theo vai trò",
+              "description": "L\u1ecdc theo vai tr\u00f2",
               "title": "Role"
             },
-            "description": "Lọc theo vai trò"
+            "description": "L\u1ecdc theo vai tr\u00f2"
           },
           {
             "name": "plan",
@@ -4229,10 +4945,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Lọc theo gói dịch vụ",
+              "description": "L\u1ecdc theo g\u00f3i d\u1ecbch v\u1ee5",
               "title": "Plan"
             },
-            "description": "Lọc theo gói dịch vụ"
+            "description": "L\u1ecdc theo g\u00f3i d\u1ecbch v\u1ee5"
           },
           {
             "name": "authorization",
@@ -4279,7 +4995,7 @@
           "users"
         ],
         "summary": "Create User",
-        "description": "Tạo mới một người dùng (hỗ trợ đăng nhập Google OIDC / API key).",
+        "description": "T\u1ea1o m\u1edbi m\u1ed9t ng\u01b0\u1eddi d\u00f9ng (h\u1ed7 tr\u1ee3 \u0111\u0103ng nh\u1eadp Google OIDC / API key).",
         "operationId": "create_user_api_v1_users_post",
         "parameters": [
           {
@@ -4333,13 +5049,72 @@
         }
       }
     },
+    "/api/v1/users/{user_id}/workspace": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Inspect User Workspace",
+        "description": "Xem t\u1ed5ng quan kh\u00f4ng gian (k\u00eanh, b\u1ea3n ghi, dung l\u01b0\u1ee3ng) c\u1ee7a m\u1ed9t ng\u01b0\u1eddi d\u00f9ng \u1edf ch\u1ebf \u0111\u1ed9 ch\u1ec9 \u0111\u1ecdc + ghi AuditLog.",
+        "operationId": "inspect_user_workspace_api_v1_users__user_id__workspace_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserWorkspaceInspectOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users/{user_id}": {
       "get": {
         "tags": [
           "users"
         ],
         "summary": "Get User Detail",
-        "description": "Xem chi tiết một người dùng.",
+        "description": "Xem chi ti\u1ebft m\u1ed9t ng\u01b0\u1eddi d\u00f9ng.",
         "operationId": "get_user_detail_api_v1_users__user_id__get",
         "parameters": [
           {
@@ -4396,7 +5171,7 @@
           "users"
         ],
         "summary": "Update User",
-        "description": "Cập nhật thông tin/vai trò của người dùng.",
+        "description": "C\u1eadp nh\u1eadt th\u00f4ng tin/vai tr\u00f2 c\u1ee7a ng\u01b0\u1eddi d\u00f9ng.",
         "operationId": "update_user_api_v1_users__user_id__patch",
         "parameters": [
           {
@@ -4463,7 +5238,7 @@
           "users"
         ],
         "summary": "Delete User",
-        "description": "Xóa một người dùng (không cho phép tự xóa chính mình).",
+        "description": "X\u00f3a m\u1ed9t ng\u01b0\u1eddi d\u00f9ng (kh\u00f4ng cho ph\u00e9p t\u1ef1 x\u00f3a ch\u00ednh m\u00ecnh).",
         "operationId": "delete_user_api_v1_users__user_id__delete",
         "parameters": [
           {
@@ -4524,7 +5299,7 @@
           "users"
         ],
         "summary": "Merge User",
-        "description": "Gộp toàn bộ dữ liệu từ user_id sang target_user_id và xóa tài khoản nguồn.",
+        "description": "G\u1ed9p to\u00e0n b\u1ed9 d\u1eef li\u1ec7u t\u1eeb user_id sang target_user_id v\u00e0 x\u00f3a t\u00e0i kho\u1ea3n ngu\u1ed3n.",
         "operationId": "merge_user_api_v1_users__user_id__merge_post",
         "parameters": [
           {
@@ -6427,6 +7202,16 @@
       },
       "BillingPlansOut": {
         "properties": {
+          "billing_mode": {
+            "type": "string",
+            "title": "Billing Mode",
+            "default": "hidden"
+          },
+          "billing_enabled": {
+            "type": "boolean",
+            "title": "Billing Enabled",
+            "default": false
+          },
           "currency": {
             "type": "string",
             "title": "Currency",
@@ -6519,67 +7304,6 @@
         ],
         "title": "BillingPortalOut"
       },
-      "Body_upload_export_file_api_v1_nodes_upload_export_file_post": {
-        "properties": {
-          "job_id": {
-            "type": "string",
-            "title": "Job Id"
-          },
-          "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
-            "title": "File"
-          }
-        },
-        "type": "object",
-        "required": [
-          "job_id",
-          "file"
-        ],
-        "title": "Body_upload_export_file_api_v1_nodes_upload_export_file_post"
-      },
-      "Body_upload_manifest_api_v1_nodes_upload_manifest_post": {
-        "properties": {
-          "session_id": {
-            "type": "string",
-            "title": "Session Id"
-          },
-          "manifest_content": {
-            "type": "string",
-            "title": "Manifest Content"
-          }
-        },
-        "type": "object",
-        "required": [
-          "session_id",
-          "manifest_content"
-        ],
-        "title": "Body_upload_manifest_api_v1_nodes_upload_manifest_post"
-      },
-      "Body_upload_segment_api_v1_nodes_upload_segment_post": {
-        "properties": {
-          "session_id": {
-            "type": "string",
-            "title": "Session Id"
-          },
-          "filename": {
-            "type": "string",
-            "title": "Filename"
-          },
-          "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
-            "title": "File"
-          }
-        },
-        "type": "object",
-        "required": [
-          "session_id",
-          "filename",
-          "file"
-        ],
-        "title": "Body_upload_segment_api_v1_nodes_upload_segment_post"
-      },
       "CgroupOut": {
         "properties": {
           "available": {
@@ -6658,6 +7382,31 @@
           "node_name"
         ],
         "title": "ClaimJobRequest"
+      },
+      "CompleteExportJobRequest": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "storage_key": {
+            "type": "string",
+            "title": "Storage Key"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "maximum": 5368709120.0,
+            "minimum": 1.0,
+            "title": "Size Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "storage_key",
+          "size_bytes"
+        ],
+        "title": "CompleteExportJobRequest"
       },
       "ConfigGroupOut": {
         "properties": {
@@ -7200,6 +7949,28 @@
             ],
             "title": "Resolution"
           },
+          "video_codec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Codec"
+          },
+          "audio_codec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Codec"
+          },
           "storage_key": {
             "anyOf": [
               {
@@ -7239,6 +8010,39 @@
           "node_name"
         ],
         "title": "FinishJobRequest"
+      },
+      "FreeCheckinRenewOut": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "renewed_days": {
+            "type": "integer",
+            "title": "Renewed Days"
+          },
+          "resumed_targets": {
+            "type": "integer",
+            "title": "Resumed Targets",
+            "default": 0
+          },
+          "plan_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Plan Expires At"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/UserProfileOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "renewed_days",
+          "plan_expires_at",
+          "profile"
+        ],
+        "title": "FreeCheckinRenewOut"
       },
       "HTTPValidationError": {
         "properties": {
@@ -7555,6 +8359,16 @@
             "type": "object",
             "title": "System Info"
           },
+          "scheduler": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeSchedulerInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "active_sessions": {
             "items": {
               "$ref": "#/components/schemas/NodeActiveSessionItem"
@@ -7833,6 +8647,16 @@
             "additionalProperties": true,
             "type": "object",
             "title": "System Info"
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeSchedulerInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -7854,6 +8678,44 @@
           "created_at"
         ],
         "title": "NodeResponse"
+      },
+      "NodeSchedulerInfo": {
+        "properties": {
+          "tier": {
+            "type": "integer",
+            "title": "Tier"
+          },
+          "tier_label": {
+            "type": "string",
+            "title": "Tier Label"
+          },
+          "hardware_weight": {
+            "type": "number",
+            "title": "Hardware Weight"
+          },
+          "health_multiplier": {
+            "type": "number",
+            "title": "Health Multiplier"
+          },
+          "effective_weight": {
+            "type": "number",
+            "title": "Effective Weight"
+          },
+          "tier_share_pct": {
+            "type": "number",
+            "title": "Tier Share Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tier",
+          "tier_label",
+          "hardware_weight",
+          "health_multiplier",
+          "effective_weight",
+          "tier_share_pct"
+        ],
+        "title": "NodeSchedulerInfo"
       },
       "NodeUpdateRequest": {
         "properties": {
@@ -8255,6 +9117,46 @@
         "title": "PlaybackOut",
         "description": "URL cho player + dinh dang de SPA biet dua cho hls.js hay <video src>."
       },
+      "PrivacyConsentIn": {
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "title": "Accepted"
+          },
+          "policy_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Version"
+          },
+          "purposes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purposes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted"
+        ],
+        "title": "PrivacyConsentIn"
+      },
       "ProcessOut": {
         "properties": {
           "pid": {
@@ -8332,7 +9234,7 @@
           "platform"
         ],
         "title": "ProfileSearchOut",
-        "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache. `degraded=True` means the\nplatform search itself failed or timed out — the list may be incomplete and\nwas not cached, so the UI should offer a retry instead of claiming the\nprofile does not exist."
+        "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache. `degraded=True` means the\nplatform search itself failed or timed out \u2014 the list may be incomplete and\nwas not cached, so the UI should offer a retry instead of claiming the\nprofile does not exist."
       },
       "ProfileSuggestionOut": {
         "properties": {
@@ -8513,6 +9415,65 @@
           "sd"
         ],
         "title": "QualityPref"
+      },
+      "RecordingBulkDeleteIn": {
+        "properties": {
+          "recording_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Recording Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recording_ids"
+        ],
+        "title": "RecordingBulkDeleteIn",
+        "description": "Payload POST /recordings/bulk-delete: xoa hang loat trong 1 transaction."
+      },
+      "RecordingBulkDeleteOut": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": "deletion_accepted"
+          },
+          "accepted_count": {
+            "type": "integer",
+            "title": "Accepted Count",
+            "default": 0
+          },
+          "queued_delete_count": {
+            "type": "integer",
+            "title": "Queued Delete Count",
+            "default": 0
+          },
+          "unlinked_count": {
+            "type": "integer",
+            "title": "Unlinked Count",
+            "default": 0
+          },
+          "not_found_count": {
+            "type": "integer",
+            "title": "Not Found Count",
+            "default": 0
+          },
+          "deleting_recordings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deleting Recordings"
+          }
+        },
+        "type": "object",
+        "title": "RecordingBulkDeleteOut",
+        "description": "Ket qua POST /recordings/bulk-delete (202 Accepted)."
       },
       "RecordingDeleteOut": {
         "properties": {
@@ -8730,6 +9691,40 @@
           "session_id"
         ],
         "title": "RefreshStreamRequest"
+      },
+      "SelfDeleteAccountIn": {
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "default": false
+          },
+          "withdraw_consent": {
+            "type": "boolean",
+            "title": "Withdraw Consent",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "SelfDeleteAccountIn"
+      },
+      "SelfProfileUpdateIn": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "title": "SelfProfileUpdateIn"
       },
       "SessionOut": {
         "properties": {
@@ -9097,6 +10092,74 @@
         },
         "type": "object",
         "title": "TargetBulkCreateOut"
+      },
+      "TargetBulkDeleteIn": {
+        "properties": {
+          "target_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Target Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target_ids"
+        ],
+        "title": "TargetBulkDeleteIn",
+        "description": "Payload POST /targets/bulk-delete: xoa nhieu target trong 1 transaction."
+      },
+      "TargetBulkDeleteOut": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "deleted_count": {
+            "type": "integer",
+            "title": "Deleted Count",
+            "default": 0
+          },
+          "purged_count": {
+            "type": "integer",
+            "title": "Purged Count",
+            "default": 0
+          },
+          "archived_count": {
+            "type": "integer",
+            "title": "Archived Count",
+            "default": 0
+          },
+          "not_found_count": {
+            "type": "integer",
+            "title": "Not Found Count",
+            "default": 0
+          },
+          "stopped_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stopped Sessions"
+          },
+          "deleting_recordings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deleting Recordings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "TargetBulkDeleteOut",
+        "description": "Ket qua POST /targets/bulk-delete."
       },
       "TargetCreate": {
         "properties": {
@@ -9703,6 +10766,63 @@
         ],
         "title": "UserCreateIn"
       },
+      "UserDataExportOut": {
+        "properties": {
+          "exported_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Exported At"
+          },
+          "data_controller": {
+            "type": "string",
+            "title": "Data Controller",
+            "default": "StreamKeeper"
+          },
+          "data_classification": {
+            "type": "string",
+            "title": "Data Classification",
+            "default": "basic_personal_data_only"
+          },
+          "profile": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Profile"
+          },
+          "watched_channels": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Watched Channels"
+          },
+          "recordings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Recordings"
+          },
+          "consent_history": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Consent History"
+          }
+        },
+        "type": "object",
+        "required": [
+          "exported_at",
+          "profile",
+          "watched_channels",
+          "recordings",
+          "consent_history"
+        ],
+        "title": "UserDataExportOut"
+      },
       "UserListResponse": {
         "properties": {
           "items": {
@@ -9934,6 +11054,53 @@
             "title": "Can Export Mp4",
             "default": false
           },
+          "billing_enabled": {
+            "type": "boolean",
+            "title": "Billing Enabled",
+            "default": false
+          },
+          "billing_mode": {
+            "type": "string",
+            "title": "Billing Mode",
+            "default": "hidden"
+          },
+          "free_trial_enforced": {
+            "type": "boolean",
+            "title": "Free Trial Enforced",
+            "default": true
+          },
+          "free_checkin_enabled": {
+            "type": "boolean",
+            "title": "Free Checkin Enabled",
+            "default": false
+          },
+          "can_renew_free": {
+            "type": "boolean",
+            "title": "Can Renew Free",
+            "default": false
+          },
+          "free_checkin_days": {
+            "type": "integer",
+            "title": "Free Checkin Days",
+            "default": 7
+          },
+          "free_checkin_window_days": {
+            "type": "integer",
+            "title": "Free Checkin Window Days",
+            "default": 3
+          },
+          "next_free_checkin_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Free Checkin At"
+          },
           "is_suspended": {
             "type": "boolean",
             "title": "Is Suspended",
@@ -9949,6 +11116,39 @@
               }
             ],
             "title": "Suspended Reason"
+          },
+          "privacy_consent_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Consent At"
+          },
+          "privacy_policy_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Policy Version"
+          },
+          "current_privacy_policy_version": {
+            "type": "string",
+            "title": "Current Privacy Policy Version",
+            "default": "2026-12-12"
+          },
+          "requires_privacy_consent": {
+            "type": "boolean",
+            "title": "Requires Privacy Consent",
+            "default": false
           }
         },
         "type": "object",
@@ -9958,6 +11158,150 @@
           "role"
         ],
         "title": "UserProfileOut"
+      },
+      "UserS3StorageOut": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "endpoint_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Url"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "prefix": {
+            "type": "string",
+            "title": "Prefix",
+            "default": ""
+          },
+          "access_key_id_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Key Id Masked"
+          },
+          "has_secret_key": {
+            "type": "boolean",
+            "title": "Has Secret Key",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured"
+        ],
+        "title": "UserS3StorageOut"
+      },
+      "UserS3StorageUpdateIn": {
+        "properties": {
+          "endpoint_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Url"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "access_key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Key Id"
+          },
+          "secret_access_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Access Key"
+          },
+          "prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefix"
+          },
+          "clear": {
+            "type": "boolean",
+            "title": "Clear",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "UserS3StorageUpdateIn"
       },
       "UserStorageSettingsOut": {
         "properties": {
@@ -10139,6 +11483,44 @@
         },
         "type": "object",
         "title": "UserUpdateIn"
+      },
+      "UserWorkspaceInspectOut": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserAdminOut"
+          },
+          "live_targets_count": {
+            "type": "integer",
+            "title": "Live Targets Count",
+            "default": 0
+          },
+          "active_targets_count": {
+            "type": "integer",
+            "title": "Active Targets Count",
+            "default": 0
+          },
+          "paused_targets_count": {
+            "type": "integer",
+            "title": "Paused Targets Count",
+            "default": 0
+          },
+          "total_recording_bytes": {
+            "type": "integer",
+            "title": "Total Recording Bytes",
+            "default": 0
+          },
+          "total_recording_seconds": {
+            "type": "integer",
+            "title": "Total Recording Seconds",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "user"
+        ],
+        "title": "UserWorkspaceInspectOut",
+        "description": "Read-only workspace summary for Admin support & compliance inspection."
       },
       "ValidationError": {
         "properties": {

@@ -521,4 +521,10 @@ async def ensure_schema_compatibility() -> None:
                     sync_conn.execute(
                         sqlalchemy.text("ALTER TABLE telegram_objects ADD COLUMN bot_id TEXT")
                     )
+                sync_conn.execute(
+                    sqlalchemy.text(
+                        "CREATE INDEX IF NOT EXISTS ix_telegram_objects_file_id_state"
+                        " ON telegram_objects(file_id, state)"
+                    )
+                )
         await conn.run_sync(_check)

@@ -357,32 +357,119 @@ async def resume_user_paused_targets(
     return resumed
 
 
+_SQLITE_BIND_CHUNK = 500
+
+
 async def purge_recordings(session: AsyncSession, target_id: UUID) -> list[str]:
     """Queue unowned/unlinked non-deleted recordings of `target_id` for async deletion."""
+    return await purge_recordings_for_targets(session, [target_id])
+
+
+async def purge_recordings_for_targets(
+    session: AsyncSession, target_ids: list[UUID]
+) -> list[str]:
+    """Bulk-queue unowned/unlinked non-deleted recordings across multiple targets."""
+    unique_tids = list(dict.fromkeys(target_ids))
+    if not unique_tids:
+        return []
     still_held = exists(
         select(literal(1))
         .select_from(UserRecording)
         .where(UserRecording.recording_file_id == RecordingFile.id)
     )
-    ids = (
-        await session.execute(
-            select(RecordingFile.id)
-            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-            .where(
-                RecordingSession.target_id == target_id,
-                RecordingFile.state != "deleted",
-                ~still_held,
+    ids: list[UUID] = []
+    for start in range(0, len(unique_tids), _SQLITE_BIND_CHUNK):
+        chunk = unique_tids[start : start + _SQLITE_BIND_CHUNK]
+        rows = (
+            await session.execute(
+                select(RecordingFile.id)
+                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .where(
+                    RecordingSession.target_id.in_(chunk),
+                    RecordingFile.state.notin_(("deleted", "deleting")),
+                    ~still_held,
+                )
             )
-        )
-    ).scalars().all()
+        ).scalars().all()
+        ids.extend(rows)
     if not ids:
         return []
-    await session.execute(
-        update(RecordingFile)
-        .where(RecordingFile.id.in_(ids))
-        .values(state="deleting", delete_progress_done=0, delete_error=None)
-    )
-    return [str(i) for i in ids]
+    unique_ids = list(dict.fromkeys(ids))
+    for start in range(0, len(unique_ids), _SQLITE_BIND_CHUNK):
+        chunk = unique_ids[start : start + _SQLITE_BIND_CHUNK]
+        await session.execute(
+            update(RecordingFile)
+            .where(RecordingFile.id.in_(chunk))
+            .values(state="deleting", delete_progress_done=0, delete_error=None)
+        )
+    return [str(i) for i in unique_ids]
+
+
+async def mark_unreferenced_recordings_deleting(
+    session: AsyncSession,
+    candidate_ids: list[UUID],
+    *,
+    fallback_owner_id: UUID | None = None,
+) -> tuple[list[str], set[UUID]]:
+    """Bulk-mark candidate RecordingFiles with ZERO UserRecording holders as `deleting`.
+
+    Eliminates per-recording N+1 loops across bulk recording delete, shared-target
+    delete, and user deletion. Returns `(newly_queued_id_strings, still_referenced_ids)`.
+    """
+    unique_ids = list(dict.fromkeys(candidate_ids))
+    if not unique_ids:
+        return [], set()
+
+    still_referenced: set[UUID] = set()
+    for start in range(0, len(unique_ids), _SQLITE_BIND_CHUNK):
+        chunk = unique_ids[start : start + _SQLITE_BIND_CHUNK]
+        held_rows = (
+            await session.execute(
+                select(UserRecording.recording_file_id)
+                .where(UserRecording.recording_file_id.in_(chunk))
+                .distinct()
+            )
+        ).scalars().all()
+        still_referenced.update(held_rows)
+
+    orphaned = [fid for fid in unique_ids if fid not in still_referenced]
+    if not orphaned:
+        return [], still_referenced
+
+    to_mark: list[UUID] = []
+    for start in range(0, len(orphaned), _SQLITE_BIND_CHUNK):
+        chunk = orphaned[start : start + _SQLITE_BIND_CHUNK]
+        eligible = (
+            await session.execute(
+                select(RecordingFile.id).where(
+                    RecordingFile.id.in_(chunk),
+                    RecordingFile.state.notin_(("deleted", "deleting")),
+                )
+            )
+        ).scalars().all()
+        to_mark.extend(eligible)
+
+    if not to_mark:
+        return [], still_referenced
+
+    for start in range(0, len(to_mark), _SQLITE_BIND_CHUNK):
+        chunk = to_mark[start : start + _SQLITE_BIND_CHUNK]
+        if fallback_owner_id is not None:
+            await session.execute(
+                update(RecordingFile)
+                .where(
+                    RecordingFile.id.in_(chunk),
+                    RecordingFile.owner_user_id.is_(None),
+                )
+                .values(owner_user_id=fallback_owner_id)
+            )
+        await session.execute(
+            update(RecordingFile)
+            .where(RecordingFile.id.in_(chunk))
+            .values(state="deleting", delete_progress_done=0, delete_error=None)
+        )
+
+    return [str(fid) for fid in to_mark], still_referenced
 
 
 async def enrich_profile(session: AsyncSession, target: Target, platform_row: Platform) -> bool:

@@ -23,10 +23,12 @@ export type TargetBulkCreateOut = Schemas["TargetBulkCreateOut"];
 export type TargetUpdate = Schemas["TargetUpdate"];
 export type TargetOut = Schemas["TargetOut"];
 export type TargetDeleteOut = Schemas["TargetDeleteOut"];
+export type TargetBulkDeleteOut = Schemas["TargetBulkDeleteOut"];
 export type TargetStopOut = Schemas["TargetStopOut"];
 export type SessionOut = Schemas["SessionOut"];
 export type RecordingOut = Schemas["RecordingOut"];
 export type RecordingDeleteOut = Schemas["RecordingDeleteOut"];
+export type RecordingBulkDeleteOut = Schemas["RecordingBulkDeleteOut"];
 export type TargetStorageOut = {
   username: string;
   display_name?: string | null;

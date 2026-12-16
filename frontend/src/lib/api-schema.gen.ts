@@ -118,6 +118,26 @@ export interface paths {
         patch: operations["update_target_api_v1_targets__target_id__patch"];
         trace?: never;
     };
+    "/api/v1/targets/bulk-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk Delete Targets
+         * @description Stop watching and delete up to 200 targets in ONE DB transaction.
+         */
+        post: operations["bulk_delete_targets_api_v1_targets_bulk_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/targets/{target_id}/sessions": {
         parameters: {
             query?: never;
@@ -280,6 +300,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/recordings/bulk-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk Delete Recordings
+         * @description Bulk-delete up to 500 recordings in ONE DB transaction and wake the batch delete worker.
+         */
+        post: operations["bulk_delete_recordings_api_v1_recordings_bulk_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/recordings/{recording_id}/export-jobs": {
         parameters: {
             query?: never;
@@ -405,6 +445,23 @@ export interface paths {
         post?: never;
         /** Delete Webhook */
         delete: operations["delete_webhook_api_v1_webhooks__webhook_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhooks/{webhook_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Webhook */
+        post: operations["test_webhook_api_v1_webhooks__webhook_id__test_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -539,7 +596,7 @@ export interface paths {
         put?: never;
         /**
          * Claim Job For Node
-         * @description Allows an Edge Worker to atomically claim the oldest pending recording session.
+         * @description Allows an Edge Worker to atomically claim a pending recording session with weighted fairness.
          */
         post: operations["claim_job_for_node_api_v1_nodes_claim_job_post"];
         delete?: never;
@@ -600,6 +657,12 @@ export interface paths {
         /**
          * Upload Segment
          * @description Receives a recorded .ts segment or thumbnail from an Edge Node and stores it.
+         *
+         *     Multipart parsing is intentionally performed AFTER `require_node_auth` succeeds
+         *     so unauthenticated clients cannot trigger pre-auth SpooledTemporaryFile disk/RAM
+         *     exhaustion. DB lookup uses a short-lived `session_scope()` released BEFORE
+         *     `storage.upload_file(...)` so concurrent Telegram uploads can NEVER deadlock the
+         *     bounded SQLite QueuePool.
          */
         post: operations["upload_segment_api_v1_nodes_upload_segment_post"];
         delete?: never;
@@ -697,8 +760,31 @@ export interface paths {
         /**
          * Upload Export File
          * @description Receives completed remuxed MP4 from an Edge Node.
+         *
+         *     Multipart parsing runs strictly AFTER `require_node_auth` succeeds to block
+         *     pre-auth 1 GiB disk/RAM exhaustion.
          */
         post: operations["upload_export_file_api_v1_nodes_upload_export_file_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/complete-export-job": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete Export Job
+         * @description Finalize a distributed MP4 export uploaded directly by an Edge Node to Cloudflare R2.
+         */
+        post: operations["complete_export_job_api_v1_nodes_complete_export_job_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -935,6 +1021,74 @@ export interface paths {
         get: operations["get_current_user_profile_api_v1_users_me_get"];
         put?: never;
         post?: never;
+        /**
+         * Delete My Account
+         * @description Right to withdraw consent & immediate self-service account/personal data erasure.
+         */
+        delete: operations["delete_my_account_api_v1_users_me_delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update My Profile
+         * @description Right to rectification: allow the user to update their own display name.
+         */
+        patch: operations["update_my_profile_api_v1_users_me_patch"];
+        trace?: never;
+    };
+    "/api/v1/users/me/renew-free": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew My Free Access
+         * @description Self-serve ad-supported free check-in renewal (+7 days, no stacking).
+         */
+        post: operations["renew_my_free_access_api_v1_users_me_renew_free_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record My Privacy Consent
+         * @description Record verifiable, explicit opt-in consent for basic personal data processing (Law 91/2025/QH15 Art. 9).
+         */
+        post: operations["record_my_privacy_consent_api_v1_users_me_consent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/data-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export My Personal Data
+         * @description Right to access & portability: export all personal data held for the authenticated user.
+         */
+        get: operations["export_my_personal_data_api_v1_users_me_data_export_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -978,6 +1132,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/storage/s3": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get S3 Storage Settings */
+        get: operations["get_s3_storage_settings_api_v1_users_me_storage_s3_get"];
+        /** Update S3 Storage Settings */
+        put: operations["update_s3_storage_settings_api_v1_users_me_storage_s3_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/storage/s3/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test S3 Storage Connection Endpoint */
+        post: operations["test_s3_storage_connection_endpoint_api_v1_users_me_storage_s3_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/me/storage/auto-create": {
         parameters: {
             query?: never;
@@ -1013,6 +1202,26 @@ export interface paths {
          * @description Tạo mới một người dùng (hỗ trợ đăng nhập Google OIDC / API key).
          */
         post: operations["create_user_api_v1_users_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inspect User Workspace
+         * @description Xem tổng quan không gian (kênh, bản ghi, dung lượng) của một người dùng ở chế độ chỉ đọc + ghi AuditLog.
+         */
+        get: operations["inspect_user_workspace_api_v1_users__user_id__workspace_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1793,6 +2002,16 @@ export interface components {
         /** BillingPlansOut */
         BillingPlansOut: {
             /**
+             * Billing Mode
+             * @default hidden
+             */
+            billing_mode: string;
+            /**
+             * Billing Enabled
+             * @default false
+             */
+            billing_enabled: boolean;
+            /**
              * Currency
              * @default USD
              */
@@ -1841,29 +2060,6 @@ export interface components {
             /** Portal Url */
             portal_url: string;
         };
-        /** Body_upload_export_file_api_v1_nodes_upload_export_file_post */
-        Body_upload_export_file_api_v1_nodes_upload_export_file_post: {
-            /** Job Id */
-            job_id: string;
-            /** File */
-            file: string;
-        };
-        /** Body_upload_manifest_api_v1_nodes_upload_manifest_post */
-        Body_upload_manifest_api_v1_nodes_upload_manifest_post: {
-            /** Session Id */
-            session_id: string;
-            /** Manifest Content */
-            manifest_content: string;
-        };
-        /** Body_upload_segment_api_v1_nodes_upload_segment_post */
-        Body_upload_segment_api_v1_nodes_upload_segment_post: {
-            /** Session Id */
-            session_id: string;
-            /** Filename */
-            filename: string;
-            /** File */
-            file: string;
-        };
         /** CgroupOut */
         CgroupOut: {
             /**
@@ -1886,6 +2082,15 @@ export interface components {
             node_name: string;
             /** Region */
             region?: string | null;
+        };
+        /** CompleteExportJobRequest */
+        CompleteExportJobRequest: {
+            /** Job Id */
+            job_id: string;
+            /** Storage Key */
+            storage_key: string;
+            /** Size Bytes */
+            size_bytes: number;
         };
         /** ConfigGroupOut */
         ConfigGroupOut: {
@@ -2100,6 +2305,10 @@ export interface components {
             duration_seconds?: number | null;
             /** Resolution */
             resolution?: string | null;
+            /** Video Codec */
+            video_codec?: string | null;
+            /** Audio Codec */
+            audio_codec?: string | null;
             /** Storage Key */
             storage_key?: string | null;
             /** Thumbnail Key */
@@ -2114,6 +2323,27 @@ export interface components {
              * @default 0
              */
             segment_count: number;
+        };
+        /** FreeCheckinRenewOut */
+        FreeCheckinRenewOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Renewed Days */
+            renewed_days: number;
+            /**
+             * Resumed Targets
+             * @default 0
+             */
+            resumed_targets: number;
+            /**
+             * Plan Expires At
+             * Format: date-time
+             */
+            plan_expires_at: string;
+            profile: components["schemas"]["UserProfileOut"];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2234,6 +2464,7 @@ export interface components {
             system_info?: {
                 [key: string]: unknown;
             };
+            scheduler?: components["schemas"]["NodeSchedulerInfo"] | null;
             /** Active Sessions */
             active_sessions?: components["schemas"]["NodeActiveSessionItem"][];
             /**
@@ -2348,6 +2579,22 @@ export interface components {
             system_info?: {
                 [key: string]: unknown;
             };
+            scheduler?: components["schemas"]["NodeSchedulerInfo"] | null;
+        };
+        /** NodeSchedulerInfo */
+        NodeSchedulerInfo: {
+            /** Tier */
+            tier: number;
+            /** Tier Label */
+            tier_label: string;
+            /** Hardware Weight */
+            hardware_weight: number;
+            /** Health Multiplier */
+            health_multiplier: number;
+            /** Effective Weight */
+            effective_weight: number;
+            /** Tier Share Pct */
+            tier_share_pct: number;
         };
         /** NodeUpdateRequest */
         NodeUpdateRequest: {
@@ -2477,6 +2724,15 @@ export interface components {
             url: string;
             /** Format */
             format: string;
+        };
+        /** PrivacyConsentIn */
+        PrivacyConsentIn: {
+            /** Accepted */
+            accepted: boolean;
+            /** Policy Version */
+            policy_version?: string | null;
+            /** Purposes */
+            purposes?: string[] | null;
         };
         /** ProcessOut */
         ProcessOut: {
@@ -2610,6 +2866,47 @@ export interface components {
          */
         QualityPref: "source" | "fhd" | "hd" | "sd";
         /**
+         * RecordingBulkDeleteIn
+         * @description Payload POST /recordings/bulk-delete: xoa hang loat trong 1 transaction.
+         */
+        RecordingBulkDeleteIn: {
+            /** Recording Ids */
+            recording_ids: string[];
+        };
+        /**
+         * RecordingBulkDeleteOut
+         * @description Ket qua POST /recordings/bulk-delete (202 Accepted).
+         */
+        RecordingBulkDeleteOut: {
+            /**
+             * Detail
+             * @default deletion_accepted
+             */
+            detail: string;
+            /**
+             * Accepted Count
+             * @default 0
+             */
+            accepted_count: number;
+            /**
+             * Queued Delete Count
+             * @default 0
+             */
+            queued_delete_count: number;
+            /**
+             * Unlinked Count
+             * @default 0
+             */
+            unlinked_count: number;
+            /**
+             * Not Found Count
+             * @default 0
+             */
+            not_found_count: number;
+            /** Deleting Recordings */
+            deleting_recordings?: string[];
+        };
+        /**
          * RecordingDeleteOut
          * @description Ket qua DELETE /recordings/{id}: xoa la ASYNC (202), state=deleting.
          */
@@ -2689,6 +2986,24 @@ export interface components {
             node_name: string;
             /** Session Id */
             session_id: string;
+        };
+        /** SelfDeleteAccountIn */
+        SelfDeleteAccountIn: {
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+            /**
+             * Withdraw Consent
+             * @default true
+             */
+            withdraw_consent: boolean;
+        };
+        /** SelfProfileUpdateIn */
+        SelfProfileUpdateIn: {
+            /** Name */
+            name?: string | null;
         };
         /** SessionOut */
         SessionOut: {
@@ -2830,6 +3145,46 @@ export interface components {
              * @default 0
              */
             quota_limit: number;
+        };
+        /**
+         * TargetBulkDeleteIn
+         * @description Payload POST /targets/bulk-delete: xoa nhieu target trong 1 transaction.
+         */
+        TargetBulkDeleteIn: {
+            /** Target Ids */
+            target_ids: string[];
+        };
+        /**
+         * TargetBulkDeleteOut
+         * @description Ket qua POST /targets/bulk-delete.
+         */
+        TargetBulkDeleteOut: {
+            /** Detail */
+            detail: string;
+            /**
+             * Deleted Count
+             * @default 0
+             */
+            deleted_count: number;
+            /**
+             * Purged Count
+             * @default 0
+             */
+            purged_count: number;
+            /**
+             * Archived Count
+             * @default 0
+             */
+            archived_count: number;
+            /**
+             * Not Found Count
+             * @default 0
+             */
+            not_found_count: number;
+            /** Stopped Sessions */
+            stopped_sessions?: string[];
+            /** Deleting Recordings */
+            deleting_recordings?: string[];
         };
         /** TargetCreate */
         TargetCreate: {
@@ -3089,6 +3444,40 @@ export interface components {
             /** Plan Expires At */
             plan_expires_at?: string | null;
         };
+        /** UserDataExportOut */
+        UserDataExportOut: {
+            /**
+             * Exported At
+             * Format: date-time
+             */
+            exported_at: string;
+            /**
+             * Data Controller
+             * @default StreamKeeper
+             */
+            data_controller: string;
+            /**
+             * Data Classification
+             * @default basic_personal_data_only
+             */
+            data_classification: string;
+            /** Profile */
+            profile: {
+                [key: string]: unknown;
+            };
+            /** Watched Channels */
+            watched_channels: {
+                [key: string]: unknown;
+            }[];
+            /** Recordings */
+            recordings: {
+                [key: string]: unknown;
+            }[];
+            /** Consent History */
+            consent_history: {
+                [key: string]: unknown;
+            }[];
+        };
         /** UserListResponse */
         UserListResponse: {
             /** Items */
@@ -3224,12 +3613,106 @@ export interface components {
              */
             can_export_mp4: boolean;
             /**
+             * Billing Enabled
+             * @default false
+             */
+            billing_enabled: boolean;
+            /**
+             * Billing Mode
+             * @default hidden
+             */
+            billing_mode: string;
+            /**
+             * Free Trial Enforced
+             * @default true
+             */
+            free_trial_enforced: boolean;
+            /**
+             * Free Checkin Enabled
+             * @default false
+             */
+            free_checkin_enabled: boolean;
+            /**
+             * Can Renew Free
+             * @default false
+             */
+            can_renew_free: boolean;
+            /**
+             * Free Checkin Days
+             * @default 7
+             */
+            free_checkin_days: number;
+            /**
+             * Free Checkin Window Days
+             * @default 3
+             */
+            free_checkin_window_days: number;
+            /** Next Free Checkin At */
+            next_free_checkin_at?: string | null;
+            /**
              * Is Suspended
              * @default false
              */
             is_suspended: boolean;
             /** Suspended Reason */
             suspended_reason?: string | null;
+            /** Privacy Consent At */
+            privacy_consent_at?: string | null;
+            /** Privacy Policy Version */
+            privacy_policy_version?: string | null;
+            /**
+             * Current Privacy Policy Version
+             * @default 2026-12-12
+             */
+            current_privacy_policy_version: string;
+            /**
+             * Requires Privacy Consent
+             * @default false
+             */
+            requires_privacy_consent: boolean;
+        };
+        /** UserS3StorageOut */
+        UserS3StorageOut: {
+            /** Configured */
+            configured: boolean;
+            /** Endpoint Url */
+            endpoint_url?: string | null;
+            /** Region */
+            region?: string | null;
+            /** Bucket */
+            bucket?: string | null;
+            /**
+             * Prefix
+             * @default
+             */
+            prefix: string;
+            /** Access Key Id Masked */
+            access_key_id_masked?: string | null;
+            /**
+             * Has Secret Key
+             * @default false
+             */
+            has_secret_key: boolean;
+        };
+        /** UserS3StorageUpdateIn */
+        UserS3StorageUpdateIn: {
+            /** Endpoint Url */
+            endpoint_url?: string | null;
+            /** Region */
+            region?: string | null;
+            /** Bucket */
+            bucket?: string | null;
+            /** Access Key Id */
+            access_key_id?: string | null;
+            /** Secret Access Key */
+            secret_access_key?: string | null;
+            /** Prefix */
+            prefix?: string | null;
+            /**
+             * Clear
+             * @default false
+             */
+            clear: boolean;
         };
         /** UserStorageSettingsOut */
         UserStorageSettingsOut: {
@@ -3271,6 +3754,38 @@ export interface components {
             is_suspended?: boolean | null;
             /** Suspended Reason */
             suspended_reason?: string | null;
+        };
+        /**
+         * UserWorkspaceInspectOut
+         * @description Read-only workspace summary for Admin support & compliance inspection.
+         */
+        UserWorkspaceInspectOut: {
+            user: components["schemas"]["UserAdminOut"];
+            /**
+             * Live Targets Count
+             * @default 0
+             */
+            live_targets_count: number;
+            /**
+             * Active Targets Count
+             * @default 0
+             */
+            active_targets_count: number;
+            /**
+             * Paused Targets Count
+             * @default 0
+             */
+            paused_targets_count: number;
+            /**
+             * Total Recording Bytes
+             * @default 0
+             */
+            total_recording_bytes: number;
+            /**
+             * Total Recording Seconds
+             * @default 0
+             */
+            total_recording_seconds: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -3451,6 +3966,7 @@ export interface operations {
         parameters: {
             query?: {
                 scope?: string;
+                user_id?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -3550,7 +4066,9 @@ export interface operations {
     };
     get_target_api_v1_targets__target_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                user_id?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -3638,6 +4156,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bulk_delete_targets_api_v1_targets_bulk_delete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TargetBulkDeleteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetBulkDeleteOut"];
                 };
             };
             /** @description Validation Error */
@@ -3798,6 +4351,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 scope?: string;
+                user_id?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -3986,6 +4540,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MediaUrlOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bulk_delete_recordings_api_v1_recordings_bulk_delete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordingBulkDeleteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingBulkDeleteOut"];
                 };
             };
             /** @description Validation Error */
@@ -4289,6 +4878,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_webhook_api_v1_webhooks__webhook_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -4666,11 +5290,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_upload_segment_api_v1_nodes_upload_segment_post"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -4703,11 +5323,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_upload_manifest_api_v1_nodes_upload_manifest_post"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -4851,9 +5467,42 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complete_export_job_api_v1_nodes_complete_export_job_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-node-auth"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
         requestBody: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_upload_export_file_api_v1_nodes_upload_export_file_post"];
+                "application/json": components["schemas"]["CompleteExportJobRequest"];
             };
         };
         responses: {
@@ -5400,6 +6049,175 @@ export interface operations {
             };
         };
     };
+    delete_my_account_api_v1_users_me_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelfDeleteAccountIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_my_profile_api_v1_users_me_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelfProfileUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    renew_my_free_access_api_v1_users_me_renew_free_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreeCheckinRenewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_my_privacy_consent_api_v1_users_me_consent_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrivacyConsentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_my_personal_data_api_v1_users_me_data_export_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDataExportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_storage_settings_api_v1_users_me_storage_get: {
         parameters: {
             query?: never;
@@ -5573,6 +6391,109 @@ export interface operations {
             };
         };
     };
+    get_s3_storage_settings_api_v1_users_me_storage_s3_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserS3StorageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_s3_storage_settings_api_v1_users_me_storage_s3_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserS3StorageUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserS3StorageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_s3_storage_connection_endpoint_api_v1_users_me_storage_s3_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UserS3StorageUpdateIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     auto_create_channel_api_v1_users_me_storage_auto_create_post: {
         parameters: {
             query?: never;
@@ -5670,6 +6591,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserAdminOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_user_workspace_api_v1_users__user_id__workspace_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserWorkspaceInspectOut"];
                 };
             };
             /** @description Validation Error */

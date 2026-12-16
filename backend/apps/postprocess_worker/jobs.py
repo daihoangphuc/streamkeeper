@@ -33,9 +33,12 @@ from packages.core.settings import get_settings
 
 # --- deletion ---
 delete_recording_objects = deletion.delete_recording_objects
+delete_recordings_batch = deletion.delete_recordings_batch
 delete_sweeper_loop = deletion.delete_sweeper_loop
+drain_deleting_recordings_once = deletion.drain_deleting_recordings_once
 orphan_sweep_once = deletion.orphan_sweep_once
 retention_loop = deletion.retention_loop
+signal_delete_worker = deletion.signal_delete_worker
 
 # --- finalize ---
 finalize_session = finalize.finalize_session

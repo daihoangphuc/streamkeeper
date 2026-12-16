@@ -395,13 +395,14 @@ async def test_delete_messages_message_not_found_does_not_disable_batch():
     res1 = await client.delete_messages("-1001234567890", [1, 2])
     assert client._delete_messages_supported is True
     assert delete_messages_called == 1
-    assert delete_message_called == 2
+    assert delete_message_called == 0
     assert res1[1] == (True, None)
     assert res1[2] == (True, None)
 
     await client.delete_messages("-1001234567890", [3, 4])
     assert client._delete_messages_supported is True
     assert delete_messages_called == 2
+    assert delete_message_called == 0
 
 
 @pytest.mark.asyncio

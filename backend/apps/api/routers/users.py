@@ -27,8 +27,12 @@ from apps.api.schemas import UtcDatetime
 from apps.api.target_service import (
     detach_target,
     enforce_user_target_cap,
+    mark_unreferenced_recordings_deleting,
+    purge_recordings_for_targets,
+    request_stop,
     resume_user_paused_targets,
 )
+from apps.postprocess_worker.deletion import signal_delete_worker
 from packages.core.logging import get_logger
 from packages.core.plans import (
     ALLOWED_PLAN_TIERS,
@@ -1984,15 +1988,73 @@ async def delete_user(
         .scalars()
         .all()
     )
+    user_rec_ids = list(
+        (await db.execute(select(UserRecording.recording_file_id).where(UserRecording.user_id == uid)))
+        .scalars()
+        .all()
+    )
+    owned_clip_ids = list(
+        (
+            await db.execute(
+                select(RecordingFile.id).where(
+                    RecordingFile.owner_user_id == uid,
+                    RecordingFile.state != "deleted",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     await db.execute(delete(UserTarget).where(UserTarget.user_id == uid))
     await db.execute(delete(UserRecording).where(UserRecording.user_id == uid))
     await db.execute(delete(Webhook).where(Webhook.user_id == uid))
     await db.execute(delete(OrganizationMember).where(OrganizationMember.user_id == uid))
     await db.flush()
+
+    from packages.db.recording_windows import close_user_window_for_target
+
+    detached_target_ids: list[uuid.UUID] = []
+    all_stopped: list[uuid.UUID] = []
     for tid in watched_target_ids:
         tgt = await db.get(Target, tid)
-        if tgt is not None:
-            await detach_target(db, tgt)
+        if tgt is None:
+            continue
+        purged, archived = await detach_target(db, tgt)
+        stopped_this: list[uuid.UUID] = []
+        if purged or archived:
+            stopped_this = await request_stop(db, tid)
+            detached_target_ids.append(tid)
+        else:
+            active_count = (
+                await db.execute(
+                    select(func.count())
+                    .select_from(UserTarget)
+                    .where(UserTarget.target_id == tid, UserTarget.status == "active")
+                )
+            ).scalar_one()
+            if active_count == 0:
+                tgt.status = "paused"
+                stopped_this = await request_stop(db, tid)
+        all_stopped.extend(stopped_this)
+        await close_user_window_for_target(
+            db,
+            uid,
+            tid,
+            stop_session_too=bool(stopped_this),
+            cancel_without_clip=True,
+        )
+
+    # Remove any leftover open windows owned by this user before deleting the user row.
+    await db.execute(delete(UserRecordingWindow).where(UserRecordingWindow.user_id == uid))
+
+    deleting_ids: list[str] = []
+    if detached_target_ids:
+        deleting_ids.extend(await purge_recordings_for_targets(db, detached_target_ids))
+    candidate_file_ids = list(dict.fromkeys([*user_rec_ids, *owned_clip_ids]))
+    if candidate_file_ids:
+        extra_ids, _ = await mark_unreferenced_recordings_deleting(db, candidate_file_ids)
+        deleting_ids.extend(extra_ids)
+    deleting_ids = list(dict.fromkeys(deleting_ids))
 
     await record_identity_revocation(
         db,
@@ -2004,6 +2066,21 @@ async def delete_user(
     await db.commit()
     invalidate_api_key_cache(uid, auth_subject=user_auth_subject, email=user_email)
 
-    log.info("admin.user_deleted", user_id=str(uid), email=user_email, operator=current_user.email)
-    return {"ok": True, "message": f"Đã xóa người dùng {user_email} thành công."}
+    if deleting_ids:
+        signal_delete_worker()
+
+    log.info(
+        "admin.user_deleted",
+        user_id=str(uid),
+        email=user_email,
+        operator=current_user.email,
+        stopped_sessions=len(all_stopped),
+        deleting_recordings=len(deleting_ids),
+    )
+    return {
+        "ok": True,
+        "message": f"Đã xóa người dùng {user_email} thành công.",
+        "stopped_sessions": len(all_stopped),
+        "deleting_recordings": len(deleting_ids),
+    }
 

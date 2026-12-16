@@ -281,6 +281,23 @@ class RecordingDeleteOut(BaseModel):
     recording_id: UUID
 
 
+class RecordingBulkDeleteIn(BaseModel):
+    """Payload POST /recordings/bulk-delete: xoa hang loat trong 1 transaction."""
+
+    recording_ids: list[UUID] = Field(min_length=1, max_length=500)
+
+
+class RecordingBulkDeleteOut(BaseModel):
+    """Ket qua POST /recordings/bulk-delete (202 Accepted)."""
+
+    detail: str = "deletion_accepted"
+    accepted_count: int = 0
+    queued_delete_count: int = 0
+    unlinked_count: int = 0
+    not_found_count: int = 0
+    deleting_recordings: list[str] = Field(default_factory=list)
+
+
 class PlaybackOut(BaseModel):
     """URL cho player + dinh dang de SPA biet dua cho hls.js hay <video src>."""
 
@@ -422,4 +439,22 @@ class TargetDeleteOut(BaseModel):
     archived: bool = False
     stopped_sessions: list[str] = Field(default_factory=list)
     # Recordings queued for deletion (files + their Telegram segments).
+    deleting_recordings: list[str] = Field(default_factory=list)
+
+
+class TargetBulkDeleteIn(BaseModel):
+    """Payload POST /targets/bulk-delete: xoa nhieu target trong 1 transaction."""
+
+    target_ids: list[UUID] = Field(min_length=1, max_length=200)
+
+
+class TargetBulkDeleteOut(BaseModel):
+    """Ket qua POST /targets/bulk-delete."""
+
+    detail: str
+    deleted_count: int = 0
+    purged_count: int = 0
+    archived_count: int = 0
+    not_found_count: int = 0
+    stopped_sessions: list[str] = Field(default_factory=list)
     deleting_recordings: list[str] = Field(default_factory=list)

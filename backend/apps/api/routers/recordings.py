@@ -47,10 +47,14 @@ from apps.api.schemas import (
     ExportJobOut,
     MediaUrlOut,
     PlaybackOut,
+    RecordingBulkDeleteIn,
+    RecordingBulkDeleteOut,
     RecordingDeleteOut,
     RecordingOut,
     sanitize_public_error_text,
 )
+from apps.api.target_service import mark_unreferenced_recordings_deleting
+from apps.postprocess_worker.deletion import signal_delete_worker
 from packages.core.hls import (
     filter_hls_manifest_by_range,
     local_ts_segment_sizes,
@@ -793,6 +797,102 @@ async def thumbnail_recording(
     return RedirectResponse(url, status_code=302)
 
 
+@router.post("/bulk-delete", status_code=202, response_model=RecordingBulkDeleteOut)
+async def bulk_delete_recordings(
+    body: RecordingBulkDeleteIn,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Bulk-delete up to 500 recordings in ONE DB transaction and wake the batch delete worker."""
+    ensure_writer(user)
+    requested_ids = list(dict.fromkeys(body.recording_ids))
+    is_super = is_configured_super_admin(user)
+    stmt_scope = "all" if is_super else "mine"
+
+    owned_ids: list[UUID] = []
+    for start in range(0, len(requested_ids), 500):
+        chunk = requested_ids[start : start + 500]
+        rows = (
+            await session.execute(
+                _owned_stmt(user, scope=stmt_scope).where(RecordingFile.id.in_(chunk))
+            )
+        ).scalars().all()
+        owned_ids.extend(r.id for r in rows)
+
+    owned_ids = list(dict.fromkeys(owned_ids))
+    not_found_count = len(requested_ids) - len(owned_ids)
+    if not owned_ids:
+        return RecordingBulkDeleteOut(
+            detail="deletion_accepted",
+            accepted_count=0,
+            queued_delete_count=0,
+            unlinked_count=0,
+            not_found_count=not_found_count,
+            deleting_recordings=[],
+        )
+
+    my_linked_ids: set[UUID] = set()
+    for start in range(0, len(owned_ids), 500):
+        chunk = owned_ids[start : start + 500]
+        linked = (
+            await session.execute(
+                select(UserRecording.recording_file_id).where(
+                    UserRecording.user_id == user.id,
+                    UserRecording.recording_file_id.in_(chunk),
+                )
+            )
+        ).scalars().all()
+        my_linked_ids.update(linked)
+
+    if my_linked_ids:
+        linked_list = list(my_linked_ids)
+        for start in range(0, len(linked_list), 500):
+            chunk = linked_list[start : start + 500]
+            await session.execute(
+                delete(UserRecording).where(
+                    UserRecording.user_id == user.id,
+                    UserRecording.recording_file_id.in_(chunk),
+                )
+            )
+
+    if is_super:
+        admin_forced = [fid for fid in owned_ids if fid not in my_linked_ids]
+        for start in range(0, len(admin_forced), 500):
+            chunk = admin_forced[start : start + 500]
+            await session.execute(
+                delete(UserRecording).where(UserRecording.recording_file_id.in_(chunk))
+            )
+
+    await session.flush()
+    queued_ids, still_referenced = await mark_unreferenced_recordings_deleting(
+        session, owned_ids, fallback_owner_id=user.id
+    )
+    await session.commit()
+
+    # Wake the decoupled coalesced delete worker immediately (<= 1s) without
+    # flooding finalize_queue or blocking live stream finalizations.
+    if queued_ids or len(owned_ids) > len(still_referenced):
+        signal_delete_worker()
+
+    unlinked_count = len(still_referenced)
+    log.info(
+        "recordings.bulk_deleted",
+        user_id=str(user.id),
+        accepted=len(owned_ids),
+        queued_delete=len(queued_ids),
+        unlinked=unlinked_count,
+        not_found=not_found_count,
+    )
+    return RecordingBulkDeleteOut(
+        detail="deletion_accepted",
+        accepted_count=len(owned_ids),
+        queued_delete_count=len(queued_ids),
+        unlinked_count=unlinked_count,
+        not_found_count=not_found_count,
+        deleting_recordings=queued_ids,
+    )
+
+
 @router.delete("/{recording_id}", status_code=202, response_model=RecordingDeleteOut)
 async def delete_recording(
     recording_id: UUID,
@@ -834,11 +934,13 @@ async def delete_recording(
             session.add(row)
             await session.commit()
 
+            signal_delete_worker()
             pushed = await finalize_queue.put_unique("delete_recording", str(row.id))
             if not pushed:
                 log.info("delete_recording.local_enqueue_skipped", recording_id=str(row.id))
         else:
             await session.commit()
+            signal_delete_worker()
     else:
         await session.commit()
         log.info(
@@ -1149,48 +1251,31 @@ async def cleanup_empty_recordings(
     )
     rows = (await session.execute(stmt)).scalars().all()
     file_ids = [r.id for r in rows]
-    file_by_id = {r.id: r for r in rows}
     sess_ids = list({r.session_id for r in rows if r.session_id})
 
     queued_delete_ids: list[str] = []
     deleted_session_files: list[UUID] = []
     if file_ids:
         if is_super_all:
-            await session.execute(
-                delete(UserRecording).where(UserRecording.recording_file_id.in_(file_ids))
-            )
-            orphaned_ids = list(file_ids)
-        else:
-            await session.execute(
-                delete(UserRecording).where(
-                    UserRecording.user_id == user.id,
-                    UserRecording.recording_file_id.in_(file_ids),
-                )
-            )
-            await session.flush()
-            remaining_rows = (
+            for start in range(0, len(file_ids), 500):
+                chunk = file_ids[start : start + 500]
                 await session.execute(
-                    select(UserRecording.recording_file_id)
-                    .where(UserRecording.recording_file_id.in_(file_ids))
-                    .distinct()
+                    delete(UserRecording).where(UserRecording.recording_file_id.in_(chunk))
                 )
-            ).scalars().all()
-            still_referenced = set(remaining_rows)
-            orphaned_ids = [fid for fid in file_ids if fid not in still_referenced]
-
-        if orphaned_ids:
-            for fid in orphaned_ids:
-                rf = file_by_id.get(fid)
-                if rf is not None and rf.owner_user_id is None:
-                    rf.owner_user_id = user.id
-                    session.add(rf)
-            await session.execute(
-                update(RecordingFile)
-                .where(RecordingFile.id.in_(orphaned_ids))
-                .values(state="deleting", delete_progress_done=0, delete_error=None)
-            )
-            queued_delete_ids = [str(fid) for fid in orphaned_ids]
-            deleted_session_files = orphaned_ids
+        else:
+            for start in range(0, len(file_ids), 500):
+                chunk = file_ids[start : start + 500]
+                await session.execute(
+                    delete(UserRecording).where(
+                        UserRecording.user_id == user.id,
+                        UserRecording.recording_file_id.in_(chunk),
+                    )
+                )
+        await session.flush()
+        queued_delete_ids, still_referenced = await mark_unreferenced_recordings_deleting(
+            session, file_ids, fallback_owner_id=user.id
+        )
+        deleted_session_files = [fid for fid in file_ids if fid not in still_referenced]
 
     updated_sessions_count = 0
     if sess_ids and deleted_session_files:
@@ -1204,19 +1289,23 @@ async def cleanup_empty_recordings(
             .correlate(RecordingSession)
             .exists()
         )
-        sess_res = await session.execute(
-            update(RecordingSession)
-            .where(
-                RecordingSession.id.in_(sess_ids),
-                RecordingSession.status.in_(("finished", "completed")),
-                ~active_file_exists,
+        for start in range(0, len(sess_ids), 500):
+            chunk = sess_ids[start : start + 500]
+            sess_res = await session.execute(
+                update(RecordingSession)
+                .where(
+                    RecordingSession.id.in_(chunk),
+                    RecordingSession.status.in_(("finished", "completed")),
+                    ~active_file_exists,
+                )
+                .values(status="failed", error_message="Cleaned up: 0 bytes captured")
             )
-            .values(status="failed", error_message="Cleaned up: 0 bytes captured")
-        )
-        updated_sessions_count = int(sess_res.rowcount or 0)
+            updated_sessions_count += int(sess_res.rowcount or 0)
     await session.commit()
-    for rec_id in queued_delete_ids:
-        await finalize_queue.put_unique("delete_recording", rec_id)
+    if queued_delete_ids:
+        signal_delete_worker()
+        for rec_id in queued_delete_ids:
+            await finalize_queue.put_unique("delete_recording", rec_id)
     log.info(
         "recordings.empty_cleaned",
         deleted_files=len(file_ids),

@@ -22,6 +22,8 @@ from apps.api.schemas import (
     SessionOut,
     TargetBulkCreate,
     TargetBulkCreateOut,
+    TargetBulkDeleteIn,
+    TargetBulkDeleteOut,
     TargetCreate,
     TargetDeleteOut,
     TargetOut,
@@ -36,14 +38,17 @@ from apps.api.target_service import (
     get_platform,
     is_target_live,
     live_target_ids,
+    mark_unreferenced_recordings_deleting,
     normalize_username,
     owned_target,
     purge_recordings,
+    purge_recordings_for_targets,
     request_stop,
     revive_target,
     spawn_bg_task,
     stop_lock,
 )
+from apps.postprocess_worker.deletion import signal_delete_worker
 from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.plans import is_billing_enabled_for_user, resolve_user_entitlements
@@ -776,6 +781,174 @@ async def update_target(
     return TargetOut.from_model(target, target.platform.code, is_live, user_target=user_target)
 
 
+@router.post("/bulk-delete", response_model=TargetBulkDeleteOut)
+async def bulk_delete_targets(
+    body: TargetBulkDeleteIn,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Stop watching and delete up to 200 targets in ONE DB transaction."""
+    ensure_writer(user)
+    lang = request.state.lang
+    requested_ids = list(dict.fromkeys(body.target_ids))
+
+    if is_configured_super_admin(user):
+        stmt = (
+            select(Target, UserTarget)
+            .outerjoin(
+                UserTarget,
+                (UserTarget.target_id == Target.id) & (UserTarget.user_id == user.id),
+            )
+            .where(Target.id.in_(requested_ids), Target.status != "archived")
+        )
+    else:
+        stmt = (
+            select(Target, UserTarget)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(Target.id.in_(requested_ids), UserTarget.user_id == user.id)
+        )
+
+    matched_rows = (await session.execute(stmt)).all()
+    if not matched_rows:
+        return TargetBulkDeleteOut(
+            detail=t("target.deleted", lang),
+            deleted_count=0,
+            purged_count=0,
+            archived_count=0,
+            not_found_count=len(requested_ids),
+            stopped_sessions=[],
+            deleting_recordings=[],
+        )
+
+    targets_by_id = {tgt.id: (tgt, ut) for tgt, ut in matched_rows}
+    found_ids = [tid for tid in requested_ids if tid in targets_by_id]
+    not_found_count = len(requested_ids) - len(found_ids)
+
+    # Remove user's target links in one bulk DELETE.
+    await session.execute(
+        delete(UserTarget).where(
+            UserTarget.user_id == user.id,
+            UserTarget.target_id.in_(found_ids),
+        )
+    )
+
+    # Collect user's recordings & personal clips across all deleted targets in 2 queries.
+    user_rec_ids = list(
+        (
+            await session.execute(
+                select(UserRecording.recording_file_id)
+                .join(RecordingFile, RecordingFile.id == UserRecording.recording_file_id)
+                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .where(
+                    RecordingSession.target_id.in_(found_ids),
+                    UserRecording.user_id == user.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    owned_clip_ids = list(
+        (
+            await session.execute(
+                select(RecordingFile.id)
+                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .where(
+                    RecordingSession.target_id.in_(found_ids),
+                    RecordingFile.owner_user_id == user.id,
+                    RecordingFile.state != "deleted",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if user_rec_ids:
+        for start in range(0, len(user_rec_ids), 500):
+            chunk = user_rec_ids[start : start + 500]
+            await session.execute(
+                delete(UserRecording).where(
+                    UserRecording.user_id == user.id,
+                    UserRecording.recording_file_id.in_(chunk),
+                )
+            )
+    await session.flush()
+
+    purged_count = 0
+    archived_count = 0
+    all_stopped: list[UUID] = []
+    detached_target_ids: list[UUID] = []
+
+    for tid in found_ids:
+        tgt, _ = targets_by_id[tid]
+        purged, archived = await _detach_target(session, tgt)
+        stopped_this: list[UUID] = []
+        if purged or archived:
+            if purged:
+                purged_count += 1
+            if archived:
+                archived_count += 1
+            stopped_this = await _request_stop(session, tid)
+            detached_target_ids.append(tid)
+        else:
+            active_count = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(UserTarget)
+                    .where(UserTarget.target_id == tid, UserTarget.status == "active")
+                )
+            ).scalar_one()
+            if active_count == 0:
+                tgt.status = "paused"
+                stopped_this = await _request_stop(session, tid)
+        all_stopped.extend(stopped_this)
+        await close_user_window_for_target(
+            session,
+            user.id,
+            tid,
+            stop_session_too=bool(stopped_this),
+            cancel_without_clip=True,
+        )
+
+    recording_ids: list[str] = []
+    if detached_target_ids:
+        recording_ids.extend(
+            await purge_recordings_for_targets(session, detached_target_ids)
+        )
+    candidate_file_ids = list(dict.fromkeys([*user_rec_ids, *owned_clip_ids]))
+    if candidate_file_ids:
+        extra_ids, _ = await mark_unreferenced_recordings_deleting(
+            session, candidate_file_ids, fallback_owner_id=user.id
+        )
+        recording_ids.extend(extra_ids)
+
+    recording_ids = list(dict.fromkeys(recording_ids))
+    await session.commit()
+
+    if recording_ids:
+        signal_delete_worker()
+
+    log.info(
+        "targets.bulk_deleted",
+        user_id=str(user.id),
+        deleted_count=len(found_ids),
+        purged_count=purged_count,
+        archived_count=archived_count,
+        stopped_sessions=len(all_stopped),
+        deleting_recordings=len(recording_ids),
+    )
+    return TargetBulkDeleteOut(
+        detail=t("target.deleted", lang),
+        deleted_count=len(found_ids),
+        purged_count=purged_count,
+        archived_count=archived_count,
+        not_found_count=not_found_count,
+        stopped_sessions=[str(s) for s in all_stopped],
+        deleting_recordings=recording_ids,
+    )
+
+
 @router.delete("/{target_id}", response_model=TargetDeleteOut)
 async def delete_target(
     target_id: UUID,
@@ -823,12 +996,14 @@ async def delete_target(
         .all()
     )
     if user_rec_ids:
-        await session.execute(
-            delete(UserRecording).where(
-                UserRecording.user_id == user.id,
-                UserRecording.recording_file_id.in_(user_rec_ids),
+        for start in range(0, len(user_rec_ids), 500):
+            chunk = user_rec_ids[start : start + 500]
+            await session.execute(
+                delete(UserRecording).where(
+                    UserRecording.user_id == user.id,
+                    UserRecording.recording_file_id.in_(chunk),
+                )
             )
-        )
         await session.flush()
 
     purged, archived = await _detach_target(session, target)
@@ -850,28 +1025,13 @@ async def delete_target(
             target.status = "paused"
             stopped = await _request_stop(session, target.id)
 
-        # Even while other watchers remain on a shared target, delete any unlinked
-        # RecordingFile / personal clip that now has ZERO remaining holders so other
-        # watchers never inherit it and storage doesn't leak.
+        # Even while other watchers remain on a shared target, bulk-mark any unlinked
+        # RecordingFile / personal clip that now has ZERO remaining holders.
         candidate_file_ids = list(dict.fromkeys([*user_rec_ids, *owned_clip_ids]))
-        for fid in candidate_file_ids:
-            rem = (
-                await session.execute(
-                    select(func.count())
-                    .select_from(UserRecording)
-                    .where(UserRecording.recording_file_id == fid)
-                )
-            ).scalar_one()
-            if rem == 0:
-                rf = await session.get(RecordingFile, fid)
-                if rf is not None and rf.state not in ("deleted", "deleting"):
-                    if rf.owner_user_id is None:
-                        rf.owner_user_id = user.id
-                    rf.state = "deleting"
-                    rf.delete_progress_done = 0
-                    rf.delete_error = None
-                    session.add(rf)
-                    recording_ids.append(str(fid))
+        if candidate_file_ids:
+            recording_ids, _ = await mark_unreferenced_recordings_deleting(
+                session, candidate_file_ids, fallback_owner_id=user.id
+            )
 
     await close_user_window_for_target(
         session,
@@ -883,6 +1043,7 @@ async def delete_target(
     await session.commit()
 
     if recording_ids:
+        signal_delete_worker()
         from apps.worker.queue import finalize_queue
 
         for rec_id in recording_ids:

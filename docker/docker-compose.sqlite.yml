@@ -123,6 +123,10 @@ services:
       # --- Nhip cac vong lap nen -------------------------------------------
       DELETE_SWEEP_INTERVAL_SECONDS: ${DELETE_SWEEP_INTERVAL_SECONDS:-60}
       ORPHAN_SWEEP_INTERVAL_SECONDS: ${ORPHAN_SWEEP_INTERVAL_SECONDS:-600}
+      DELETE_WORKER_BATCH_SIZE: ${DELETE_WORKER_BATCH_SIZE:-32}
+      DELETE_WORKER_MAX_OBJECTS_PER_BATCH: ${DELETE_WORKER_MAX_OBJECTS_PER_BATCH:-2000}
+      DELETE_TELEGRAM_CONCURRENCY: ${DELETE_TELEGRAM_CONCURRENCY:-4}
+      DELETE_WAKE_POLL_SECONDS: ${DELETE_WAKE_POLL_SECONDS:-1.0}
       # Giu 10s: broadcaster la nguoi phat target.went_live/session.started,
       # Tang len 20s lam tre thong bao live toi 10s. Tiet kiem CPU da dat duoc
       # via gop 3 snapshot query thanh 1 transaction (xem events.py).
@@ -228,6 +232,7 @@ services:
       # Nhip goi Bot API. Truoc day bien nay nam trong .env nhung KHONG duoc
       # liet ke o day nen khong bao gio toi duoc container.
       TELEGRAM_MIN_API_INTERVAL: ${TELEGRAM_MIN_API_INTERVAL:-0.05}
+      TELEGRAM_HTTP2_ENABLED: ${TELEGRAM_HTTP2_ENABLED:-false}
       DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
       # So segment tai song song ve cache truoc khi remux. Giam 10 -> 4 de tranh
       # bão hoà CPU don va bang thong Telegram khi co nguoi xuat video (1 CPU).

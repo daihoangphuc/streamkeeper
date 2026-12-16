@@ -1,4 +1,9 @@
-import type { ExportJobOut, RecordingListQuery, RecordingOut } from "@/lib/api-types";
+import type {
+  ExportJobOut,
+  RecordingBulkDeleteOut,
+  RecordingListQuery,
+  RecordingOut,
+} from "@/lib/api-types";
 import { api, apiUrl } from "@/lib/api-client";
 import { registerCachePurger } from "@/lib/query-client";
 
@@ -101,6 +106,52 @@ export const recordingsRepository = {
   /** DELETE returns 202 — deletion is asynchronous on the backend. */
   async remove(id: string): Promise<{ detail: string }> {
     return (await api.delete<{ detail: string }>(`/api/v1/recordings/${id}`)).data;
+  },
+
+  /** Bulk-delete up to 500 recordings in ONE atomic API transaction (202 Accepted). */
+  async bulkRemove(ids: string[]): Promise<RecordingBulkDeleteOut> {
+    const uniqueIds = [...new Set(ids.filter(Boolean))];
+    if (uniqueIds.length === 0) {
+      return {
+        detail: "deletion_accepted",
+        accepted_count: 0,
+        queued_delete_count: 0,
+        unlinked_count: 0,
+        not_found_count: 0,
+        deleting_recordings: [],
+      };
+    }
+    const aggregated: RecordingBulkDeleteOut = {
+      detail: "deletion_accepted",
+      accepted_count: 0,
+      queued_delete_count: 0,
+      unlinked_count: 0,
+      not_found_count: 0,
+      deleting_recordings: [],
+    };
+    for (let i = 0; i < uniqueIds.length; i += 500) {
+      const chunk = uniqueIds.slice(i, i + 500);
+      const res = (
+        await api.post<RecordingBulkDeleteOut>("/api/v1/recordings/bulk-delete", {
+          recording_ids: chunk,
+        })
+      ).data;
+      aggregated.accepted_count = (aggregated.accepted_count ?? 0) + (res.accepted_count ?? 0);
+      aggregated.queued_delete_count =
+        (aggregated.queued_delete_count ?? 0) + (res.queued_delete_count ?? 0);
+      aggregated.unlinked_count = (aggregated.unlinked_count ?? 0) + (res.unlinked_count ?? 0);
+      aggregated.not_found_count = (aggregated.not_found_count ?? 0) + (res.not_found_count ?? 0);
+      if (res.deleting_recordings?.length) {
+        aggregated.deleting_recordings = [
+          ...(aggregated.deleting_recordings ?? []),
+          ...res.deleting_recordings,
+        ];
+      }
+      for (const id of chunk) {
+        recordingsRepository.forgetThumbnail(id);
+      }
+    }
+    return aggregated;
   },
 
   async playback(

@@ -106,6 +106,32 @@ def _is_method_unsupported(desc: str, status_code: int | None = None) -> bool:
     return status_code == 404 and "message" not in desc_lower
 
 
+_BENIGN_DELETE_400_HINTS = (
+    "message to delete not found",
+    "messages to delete not found",
+    "message can't be deleted",
+    "message not found",
+    "chat not found",
+    "message_id_invalid",
+)
+
+_ALREADY_GONE_DELETE_400_HINTS = (
+    "message to delete not found",
+    "messages to delete not found",
+    "message not found",
+)
+
+
+def _is_benign_delete_400(desc: str) -> bool:
+    low = (desc or "").lower()
+    return any(hint in low for hint in _BENIGN_DELETE_400_HINTS)
+
+
+def _is_already_gone_delete_400(desc: str) -> bool:
+    low = (desc or "").lower()
+    return any(hint in low for hint in _ALREADY_GONE_DELETE_400_HINTS)
+
+
 class TelegramClient:
     def __init__(self, settings: Settings):
         self._token = settings.telegram_bot_token
@@ -130,7 +156,11 @@ class TelegramClient:
         self._max_retries = settings.telegram_max_retries
         self._request_timeout = settings.telegram_request_timeout
 
-        use_http2 = _HTTP2_AVAILABLE and self._api_base.lower().startswith("https://")
+        use_http2 = (
+            _HTTP2_AVAILABLE
+            and bool(getattr(settings, "telegram_http2_enabled", False))
+            and self._api_base.lower().startswith("https://")
+        )
         limits = httpx.Limits(
             max_connections=32,
             max_keepalive_connections=16,
@@ -223,6 +253,25 @@ class TelegramClient:
             if clean and clean.split(":", 1)[0] == bot_id:
                 return clean
         return None
+
+    def token_for_bot_id(self, bot_id: str | None) -> str | None:
+        """Public lookup for a configured bot token matching a numeric `bot_id`."""
+        return self._token_for_bot_id(bot_id)
+
+    @staticmethod
+    def _token_id_prefix(token: str | None) -> str:
+        clean = (token or "").strip()
+        if clean and ":" in clean:
+            return clean.split(":", 1)[0]
+        return "default"
+
+    def candidate_delete_tokens(self, preferred_token: str | None = None) -> list[str]:
+        ordered: list[str] = []
+        for tok in (preferred_token, self._token, *self._tokens, *self._extra_tokens):
+            clean = (tok or "").strip()
+            if clean and clean not in ordered:
+                ordered.append(clean)
+        return ordered or ([self._token] if self._token else [""])
 
     def known_token_for_file(
         self, file_id: str | None = None, file_path: str | None = None
@@ -478,7 +527,7 @@ class TelegramClient:
                     last = self._last_api_time_by_token.get(token_key, 0.0)
                     ready_at = max(last + interval, now)
                     self._last_api_time_by_token[token_key] = ready_at
-                    if len(self._last_api_time_by_token) > 64:
+                    if len(self._last_api_time_by_token) > 256:
                         self._last_api_time_by_token.pop(next(iter(self._last_api_time_by_token)), None)
                 else:
                     last = self._last_api_time
@@ -1039,91 +1088,205 @@ class TelegramClient:
         bot_token: str | None = None,
     ) -> bool:
         token = bot_token or self._token
+        rate_key = f"del:{self._token_id_prefix(token)}:{chat_id}"
         try:
             response = await self._request_with_retry(
                 "POST",
                 f"/bot{token}/deleteMessage",
+                rate_limit_key=rate_key,
                 json={"chat_id": chat_id, "message_id": message_id},
             )
             result = response.json()
             return bool(result.get("ok"))
         except httpx.HTTPStatusError as e:
-            try:
-                resp_json = e.response.json()
-                desc = resp_json.get("description", "").lower()
-                if (
-                    "message to delete not found" in desc
-                    or "message can't be deleted" in desc
-                    or "message not found" in desc
-                    or "chat not found" in desc
-                ):
-                    return True
-            except Exception:
-                pass
-            if e.response.status_code == 400:
+            desc = _extract_telegram_description(e.response)
+            if _is_benign_delete_400(desc) or e.response.status_code == 400:
                 return True
-            log.warning("telegram.delete_message_failed", chat_id=chat_id, message_id=message_id, error=str(e))
+            log.warning(
+                "telegram.delete_message_failed",
+                chat_id=chat_id,
+                message_id=message_id,
+                error=str(e),
+            )
             return False
         except Exception as e:
-            log.warning("telegram.delete_message_failed", chat_id=chat_id, message_id=message_id, error=str(e))
+            log.warning(
+                "telegram.delete_message_failed",
+                chat_id=chat_id,
+                message_id=message_id,
+                error=str(e),
+            )
             return False
 
+    async def _delete_messages_single_fallback(
+        self,
+        chat_id: int | str,
+        message_ids: list[int],
+        *,
+        bot_token: str | None = None,
+        fallback_error: str = "deleteMessages not supported",
+    ) -> dict[int, tuple[bool, str | None]]:
+        """Bounded concurrent single-message fallback ONLY when deleteMessages is unsupported."""
+        results: dict[int, tuple[bool, str | None]] = {}
+        sem = asyncio.Semaphore(4)
+
+        async def _one(msg_id: int) -> None:
+            async with sem:
+                ok = await self.delete_message(chat_id, msg_id, bot_token=bot_token)
+                results[msg_id] = (ok, None if ok else fallback_error)
+
+        await asyncio.gather(*(_one(mid) for mid in message_ids))
+        return results
+
+    async def _call_delete_messages_once(
+        self,
+        chat_id: int | str,
+        chunk: list[int],
+        token: str,
+    ) -> tuple[bool, int | None, str, bool]:
+        """Execute 1 `deleteMessages` RPC.
+
+        Returns `(ok, status_code, description, is_transient_error)`.
+        """
+        rate_key = f"del:{self._token_id_prefix(token)}:{chat_id}"
+        try:
+            response = await self._request_with_retry(
+                "POST",
+                f"/bot{token}/deleteMessages",
+                rate_limit_key=rate_key,
+                json={"chat_id": chat_id, "message_ids": chunk},
+            )
+            res_json = response.json()
+            if res_json.get("ok"):
+                return True, int(getattr(response, "status_code", 200) or 200), "", False
+            desc = str(res_json.get("description") or "Unknown error")
+            status_code = int(getattr(response, "status_code", 400) or 400)
+            is_transient = status_code == 429 or status_code >= 500
+            return False, status_code, desc, is_transient
+        except httpx.HTTPStatusError as e:
+            status_code = int(getattr(e.response, "status_code", 0) or 0)
+            desc = _extract_telegram_description(e.response) or str(e)
+            is_transient = status_code == 429 or status_code >= 500
+            return False, status_code, desc, is_transient
+        except httpx.TransportError as e:
+            return False, None, str(e), True
+        except Exception as e:
+            return False, None, str(e), True
+
+    async def _delete_messages_chunk(
+        self,
+        chat_id: int | str,
+        chunk: list[int],
+        tokens: list[str],
+        *,
+        depth: int = 0,
+    ) -> dict[int, tuple[bool, str | None]]:
+        if not chunk:
+            return {}
+
+        primary_tok = tokens[0]
+        ok, status_code, desc, is_transient = await self._call_delete_messages_once(
+            chat_id, chunk, primary_tok
+        )
+        if ok:
+            return {msg_id: (True, None) for msg_id in chunk}
+
+        if _is_method_unsupported(desc, status_code):
+            if not self._delete_messages_warned:
+                log.warning("telegram.delete_messages_not_supported", error=desc)
+                self._delete_messages_warned = True
+            self._delete_messages_supported = False
+            return await self._delete_messages_single_fallback(
+                chat_id, chunk, bot_token=primary_tok, fallback_error=desc
+            )
+
+        # Transient 429 / 5xx / transport error: NEVER amplify into 100x single deletes!
+        if is_transient:
+            return {msg_id: (False, desc) for msg_id in chunk}
+
+        # Messages already missing in this chat: resolve entire batch in 1 RPC.
+        if status_code == 400 and _is_already_gone_delete_400(desc):
+            return {msg_id: (True, None) for msg_id in chunk}
+
+        # Multi-bot failover: if another bot in the pool owns/admins this chat,
+        # try 1 batch deleteMessages RPC per alternate bot (never 100x single calls).
+        last_status = status_code
+        last_desc = desc
+        is_group_or_channel = str(chat_id).strip().startswith("-")
+        should_failover = len(tokens) > 1 and (
+            _is_bot_failover_error(status_code or 400, desc)
+            or (status_code == 400 and is_group_or_channel and "can't be deleted" in desc.lower())
+        )
+        if should_failover:
+            for alt_tok in tokens[1:]:
+                alt_ok, alt_status, alt_desc, alt_transient = await self._call_delete_messages_once(
+                    chat_id, chunk, alt_tok
+                )
+                if alt_ok:
+                    return {msg_id: (True, None) for msg_id in chunk}
+                if _is_method_unsupported(alt_desc, alt_status):
+                    if not self._delete_messages_warned:
+                        log.warning("telegram.delete_messages_not_supported", error=alt_desc)
+                        self._delete_messages_warned = True
+                    self._delete_messages_supported = False
+                    return await self._delete_messages_single_fallback(
+                        chat_id, chunk, bot_token=alt_tok, fallback_error=alt_desc
+                    )
+                if alt_transient:
+                    return {msg_id: (False, alt_desc) for msg_id in chunk}
+                if alt_status == 400 and _is_already_gone_delete_400(alt_desc):
+                    return {msg_id: (True, None) for msg_id in chunk}
+                last_status = alt_status
+                last_desc = alt_desc
+
+        # Benign 400 after checking owning/alternate bots (e.g. private DM >48h
+        # "message can't be deleted" or deleted chat "chat not found"): complete in 1 RPC.
+        if last_status == 400 and _is_benign_delete_400(last_desc):
+            return {msg_id: (True, None) for msg_id in chunk}
+
+        # Unexpected non-benign 400 on a multi-message chunk: binary split in O(log N)
+        # to isolate any single bad message ID without falling back to N serial calls.
+        if last_status == 400 and len(chunk) > 1 and depth < 7:
+            mid = len(chunk) // 2
+            left_res = await self._delete_messages_chunk(
+                chat_id, chunk[:mid], tokens, depth=depth + 1
+            )
+            right_res = await self._delete_messages_chunk(
+                chat_id, chunk[mid:], tokens, depth=depth + 1
+            )
+            left_res.update(right_res)
+            return left_res
+
+        return {msg_id: (False, last_desc) for msg_id in chunk}
+
     async def delete_messages(
-        self, chat_id: int | str, message_ids: list[int]
+        self,
+        chat_id: int | str,
+        message_ids: list[int],
+        *,
+        bot_token: str | None = None,
     ) -> dict[int, tuple[bool, str | None]]:
         results: dict[int, tuple[bool, str | None]] = {}
         if not message_ids:
             return results
 
+        tokens = self.candidate_delete_tokens(bot_token)
         if not self._delete_messages_supported:
-            for msg_id in message_ids:
-                ok = await self.delete_message(chat_id, msg_id)
-                results[msg_id] = (ok, None if ok else "deleteMessages not supported")
-            return results
+            return await self._delete_messages_single_fallback(
+                chat_id, message_ids, bot_token=tokens[0]
+            )
 
         chunks = [message_ids[i:i + 100] for i in range(0, len(message_ids), 100)]
         for chunk in chunks:
-            try:
-                response = await self._request_with_retry(
-                    "POST",
-                    f"/bot{self._token}/deleteMessages",
-                    json={"chat_id": chat_id, "message_ids": chunk},
+            if not self._delete_messages_supported:
+                results.update(
+                    await self._delete_messages_single_fallback(
+                        chat_id, chunk, bot_token=tokens[0]
+                    )
                 )
-                res_json = response.json()
-                if res_json.get("ok"):
-                    for msg_id in chunk:
-                        results[msg_id] = (True, None)
-                else:
-                    desc = res_json.get("description", "Unknown error")
-                    if _is_method_unsupported(desc, response.status_code):
-                        if not self._delete_messages_warned:
-                            log.warning("telegram.delete_messages_not_supported", desc=desc)
-                            self._delete_messages_warned = True
-                        self._delete_messages_supported = False
-
-                    for msg_id in chunk:
-                        ok = await self.delete_message(chat_id, msg_id)
-                        results[msg_id] = (ok, None if ok else desc)
-            except Exception as e:
-                desc = str(e)
-                status_code = None
-                if isinstance(e, httpx.HTTPStatusError):
-                    status_code = e.response.status_code
-                    try:
-                        resp_data = e.response.json()
-                        desc = resp_data.get("description", desc)
-                    except Exception:
-                        pass
-
-                if _is_method_unsupported(desc, status_code):
-                    if not self._delete_messages_warned:
-                        log.warning("telegram.delete_messages_not_supported", error=desc)
-                        self._delete_messages_warned = True
-                    self._delete_messages_supported = False
-
-                for msg_id in chunk:
-                    ok = await self.delete_message(chat_id, msg_id)
-                    results[msg_id] = (ok, None if ok else desc)
+                continue
+            chunk_results = await self._delete_messages_chunk(chat_id, chunk, tokens)
+            results.update(chunk_results)
 
         return results
 
