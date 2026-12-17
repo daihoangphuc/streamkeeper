@@ -10,8 +10,24 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+use tracing::info;
 use url::{Host, Url};
 use uuid::Uuid;
+
+/// Retired legacy hostnames automatically rewritten at startup so PaaS edge nodes
+/// whose container environment still holds the old domain seamlessly connect to
+/// the active control plane after the old domain is retired.
+const RETIRED_ENDPOINT_HOST_MAP: &[(&str, &str)] = &[
+    (
+        "origin.streamkeeper.dpdns.org",
+        "origin.streamkeeper.loc.cc",
+    ),
+    ("streamkeeper.dpdns.org", "origin.streamkeeper.loc.cc"),
+    (
+        "resolver.streamkeeper.dpdns.org",
+        "resolver.streamkeeper.loc.cc",
+    ),
+];
 
 /// Agent version reported to the Master Control Plane in `/register` & telemetry.
 pub const AGENT_VERSION: &str = "2.0.0-rust";
@@ -127,6 +143,7 @@ impl EdgeConfig {
         let master_api_url = lookup("MASTER_API_URL")
             .map(|v| v.trim().trim_end_matches('/').to_owned())
             .filter(|v| !v.is_empty())
+            .map(|v| migrate_retired_endpoint_url(&v))
             .unwrap_or_else(|| "http://localhost:9000".to_owned());
 
         let worker_auth_token = lookup("WORKER_AUTH_TOKEN")
@@ -191,6 +208,13 @@ impl EdgeConfig {
 
         let resolver_url = lookup("TIKTOK_WORKER_RESOLVER_URL")
             .map(|v| v.trim().to_owned())
+            .map(|v| {
+                if v.is_empty() {
+                    v
+                } else {
+                    migrate_retired_endpoint_url(&v)
+                }
+            })
             .unwrap_or_default();
 
         let resolver_key = lookup("TIKTOK_WORKER_RESOLVER_KEY")
@@ -224,6 +248,29 @@ impl EdgeConfig {
             sweeper_interval: Duration::from_secs(RETAINED_SWEEPER_INTERVAL_SECS),
         }
     }
+}
+
+/// Rewrite an exact retired legacy hostname to its active replacement while
+/// preserving scheme, port, and path. Any other URL is returned unchanged.
+pub fn migrate_retired_endpoint_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let Ok(mut parsed) = Url::parse(trimmed) else {
+        return trimmed.to_owned();
+    };
+    let Some(host) = parsed.host_str().map(str::to_owned) else {
+        return trimmed.to_owned();
+    };
+    for &(retired, active) in RETIRED_ENDPOINT_HOST_MAP {
+        if host.eq_ignore_ascii_case(retired) && parsed.set_host(Some(active)).is_ok() {
+            info!(
+                from_host = retired,
+                to_host = active,
+                "migrated_retired_endpoint_host"
+            );
+            return parsed.as_str().trim_end_matches('/').to_owned();
+        }
+    }
+    trimmed.to_owned()
 }
 
 /// Normalize a container format string (`"fmp4"` | `"cmaf"` | `"m4s"` -> `"fmp4"`, else `"ts"`).
@@ -520,5 +567,41 @@ mod tests {
         assert!((high - 13.8).abs() < 1e-6);
         assert!((nan_fallback - 12.0).abs() < 1e-6);
         assert!(jittered_poll_duration(Duration::from_secs(60), 1.0) <= Duration::from_secs(60));
+    }
+
+    #[test]
+    fn retired_legacy_hosts_are_automatically_migrated_at_startup() {
+        let mut map = HashMap::new();
+        map.insert(
+            "MASTER_API_URL",
+            "https://origin.streamkeeper.dpdns.org///".to_owned(),
+        );
+        map.insert(
+            "TIKTOK_WORKER_RESOLVER_URL",
+            "https://resolver.streamkeeper.dpdns.org/tiktok/live".to_owned(),
+        );
+
+        let cfg = EdgeConfig::from_lookup(|k| map.get(k).cloned());
+        assert_eq!(cfg.master_api_url, "https://origin.streamkeeper.loc.cc");
+        assert_eq!(
+            cfg.resolver_url,
+            "https://resolver.streamkeeper.loc.cc/tiktok/live"
+        );
+        assert!(cfg.has_local_resolver_url);
+
+        // Apex legacy host also maps to the active origin host (case-insensitive)
+        assert_eq!(
+            migrate_retired_endpoint_url("https://STREAMKEEPER.DPDNS.ORG/"),
+            "https://origin.streamkeeper.loc.cc"
+        );
+        // Active hosts and unrelated lookalike subdomains stay completely untouched
+        assert_eq!(
+            migrate_retired_endpoint_url("https://origin.streamkeeper.loc.cc"),
+            "https://origin.streamkeeper.loc.cc"
+        );
+        assert_eq!(
+            migrate_retired_endpoint_url("https://evil-origin.streamkeeper.dpdns.org"),
+            "https://evil-origin.streamkeeper.dpdns.org"
+        );
     }
 }
