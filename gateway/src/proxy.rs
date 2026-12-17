@@ -30,6 +30,7 @@ const DNS_CACHE_TTL: Duration = Duration::from_secs(15);
 pub struct GatewayCtx {
     pub is_sse: bool,
     pub is_media: bool,
+    pub is_progressive_hls_seg: bool,
     pub is_docs: bool,
     pub is_node_upload: bool,
     pub upload_max_bytes: Option<u64>,
@@ -214,6 +215,7 @@ impl ProxyHttp for StreamKeeperGateway {
         GatewayCtx {
             is_sse: false,
             is_media: false,
+            is_progressive_hls_seg: false,
             is_docs: false,
             is_node_upload: false,
             upload_max_bytes: None,
@@ -388,7 +390,16 @@ impl ProxyHttp for StreamKeeperGateway {
                             let key_bytes = clean_key.as_bytes();
                             let is_manifest = key_bytes.len() >= 5
                                 && key_bytes[key_bytes.len() - 5..].eq_ignore_ascii_case(b".m3u8");
+                            let is_hls_seg = (key_bytes.len() >= 3
+                                && key_bytes[key_bytes.len() - 3..].eq_ignore_ascii_case(b".ts"))
+                                || (key_bytes.len() >= 4
+                                    && key_bytes[key_bytes.len() - 4..]
+                                        .eq_ignore_ascii_case(b".m4s"));
                             let is_download = matches!(params.dl.as_deref(), Some("1" | "true"));
+                            let is_get = req.method == http::Method::GET;
+                            let has_range = req.headers.contains_key(http::header::RANGE);
+                            ctx.is_progressive_hls_seg =
+                                is_get && !has_range && !is_download && is_hls_seg;
                             if is_get_or_head && !is_manifest && !is_download {
                                 if let Some(cache_path) =
                                     resolve_under_root(&self.config.media_cache_root, &clean_key)
@@ -683,6 +694,13 @@ impl ProxyHttp for StreamKeeperGateway {
             upstream_request.remove_header("x-forwarded-proto");
         }
         upstream_request.insert_header("X-Forwarded-For", client_ip)?;
+        if ctx.is_media {
+            if ctx.is_progressive_hls_seg {
+                upstream_request.insert_header("x-sk-progressive", "1")?;
+            } else {
+                upstream_request.remove_header("x-sk-progressive");
+            }
+        }
         Ok(())
     }
 

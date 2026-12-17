@@ -65,6 +65,8 @@ async def _settle_bg_tasks() -> None:
     tm._SEEK_WARM_TASKS.clear()
     tm._AHEAD_WARM_TASKS.clear()
     tm._PREFETCH_TASKS_BY_PREFIX.clear()
+    tm._INFLIGHT_SEGMENTS.clear()
+    tm.invalidate_tg_obj_mem_cache()
     for task in tasks:
         if not task.done():
             task.cancel()
@@ -593,6 +595,266 @@ async def test_cut_through_hls_cleans_partial_and_locks_on_midstream_abort():
                 assert not any(name.endswith(".partial") for name in os.listdir(cache_dir))
             assert tm._foreground_media_inflight == 0
             assert tm._key_lock_waiter_count(key) == 0
+    finally:
+        await _settle_bg_tasks()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_cut_through_joins_inflight_seek_warm_before_full_download_completes():
+    """When warm_seek_cache starts downloading a cold segment first (holding _KeyLock),
+    an arriving x-sk-progressive: 1 request MUST join its _InFlightSegment and stream
+    chunk 1 immediately BEFORE chunk 2 finishes downloading from Telegram."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = _settings(tmpdir)
+            store = TelegramStorage(settings)
+            await store.ensure_bucket()
+
+            prefix = "twitch/qoe/join-inflight"
+            key = f"{prefix}/seg_00090.ts"
+            chunk1 = b"A" * 131072
+            chunk2 = b"B" * 131072
+            payload = chunk1 + chunk2
+            await _seed_object(
+                storage_key=key,
+                file_id="tg_qoe_join_90",
+                state="uploaded",
+                size_bytes=len(payload),
+                content_type="video/mp2t",
+                file_path_cache="/nonexistent/bot-api/documents/file_join_90.ts",
+                file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+
+            chunk1_yielded = asyncio.Event()
+            allow_chunk2 = asyncio.Event()
+            stream_calls = 0
+
+            async def staggered_stream(_file_path, chunk_size=131072):
+                nonlocal stream_calls
+                stream_calls += 1
+                yield chunk1
+                chunk1_yielded.set()
+                await allow_chunk2.wait()
+                yield chunk2
+
+            store.client.stream_file = staggered_stream
+
+            # 1. Simulate POST /seek-hint arriving 100ms BEFORE hls.js GET /media/.../seg_00090.ts
+            await tm.warm_seek_cache(store, f"{prefix}/index.m3u8", settings, target_segment=90, window=0)
+            await asyncio.wait_for(chunk1_yielded.wait(), timeout=2.0)
+            # Wait until chunk1 has been flushed to .partial and registered on _InFlightSegment
+            deadline = time.monotonic() + 2.0
+            while (
+                key not in tm._INFLIGHT_SEGMENTS
+                or tm._INFLIGHT_SEGMENTS[key].bytes_written < len(chunk1)
+            ) and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            assert key in tm._INFLIGHT_SEGMENTS
+            assert tm._INFLIGHT_SEGMENTS[key].bytes_written == len(chunk1)
+
+            # 2. Foreground progressive request arrives while warm_seek_cache still holds _KeyLock!
+            req = Request(
+                scope={
+                    "type": "http",
+                    "method": "GET",
+                    "headers": [(b"x-sk-progressive", b"1")],
+                    "query_string": b"",
+                }
+            )
+            resp = await asyncio.wait_for(
+                tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req),
+                timeout=1.0,
+            )
+            assert isinstance(resp, StreamingResponse)
+            assert resp.headers.get("X-StreamKeeper-Media-Source") == "origin-cut-through"
+
+            # Chunk 1 must arrive immediately even though chunk 2 is still blocked on Telegram!
+            it = resp.body_iterator
+            got1 = await asyncio.wait_for(anext(it), timeout=1.0)
+            assert got1 == chunk1
+            assert not os.path.exists(store.cache_path_for(key))
+            assert stream_calls == 1
+
+            # 3. Release chunk 2 -> reader finishes, cache finalizes cleanly with 0 open-handle races
+            allow_chunk2.set()
+            got2 = await asyncio.wait_for(anext(it), timeout=1.0)
+            assert got2 == chunk2
+            with pytest.raises(StopAsyncIteration):
+                await anext(it)
+
+            # Let background seek task exit cleanly
+            seek_task = tm._SEEK_WARM_TASKS.get(f"{prefix}:seek:90:hover")
+            if seek_task:
+                await asyncio.wait_for(seek_task, timeout=2.0)
+
+            cache_path = store.cache_path_for(key)
+            assert os.path.exists(cache_path)
+            with open(cache_path, "rb") as fh:
+                assert fh.read() == payload
+            cache_dir = os.path.dirname(cache_path)
+            assert not any(name.endswith(".partial") for name in os.listdir(cache_dir))
+            assert stream_calls == 1
+            assert tm._foreground_media_inflight == 0
+            assert tm._key_lock_waiter_count(key) == 0
+            assert key not in tm._INFLIGHT_SEGMENTS
+    finally:
+        await _settle_bg_tasks()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_foreground_cut_through_pauses_background_prefetch_and_lookahead_until_complete():
+    """Active cold foreground cut-through segment gets 100% exclusive Telegram bandwidth:
+    _prefetch_next and warm_ahead_cache pause until it completes."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = _settings(tmpdir)
+            store = TelegramStorage(settings)
+            await store.ensure_bucket()
+
+            prefix = "twitch/qoe/fg-exclusive"
+            c1 = b"1" * 16384
+            c2 = b"2" * 16384
+            payload = c1 + c2
+            for idx in (50, 51, 52):
+                await _seed_object(
+                    storage_key=f"{prefix}/seg_{idx:05d}.ts",
+                    file_id=f"tg_qoe_fg_{idx}",
+                    state="uploaded",
+                    size_bytes=len(payload),
+                    content_type="video/mp2t",
+                    file_path_cache=f"/nonexistent/bot-api/documents/file_fg_{idx}.ts",
+                    file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+                )
+
+            allow_seg50_end = asyncio.Event()
+            streamed_paths: list[str] = []
+
+            async def fake_stream(file_path, chunk_size=131072):
+                streamed_paths.append(file_path)
+                yield c1
+                if "file_fg_50.ts" in file_path:
+                    await allow_seg50_end.wait()
+                yield c2
+
+            store.client.stream_file = fake_stream
+
+            req = Request(
+                scope={
+                    "type": "http",
+                    "method": "GET",
+                    "headers": [(b"x-sk-progressive", b"1")],
+                    "query_string": b"",
+                }
+            )
+            resp = await tm.serve_media_telegram(
+                store, f"{prefix}/seg_00050.ts", "123", "sig", dl=0, p=1, request=req
+            )
+            assert isinstance(resp, StreamingResponse)
+            it = resp.body_iterator
+            assert await asyncio.wait_for(anext(it), timeout=1.0) == c1
+            assert tm._foreground_media_inflight == 1
+
+            # Trigger background lookahead AND prefetch while seg_00050 is mid-stream
+            await tm.warm_ahead_cache(store, f"{prefix}/index.m3u8", settings, 51, window=1)
+            await tm._prefetch_next(f"{prefix}/seg_00050.ts", 2, store, settings)
+            await asyncio.sleep(0.08)
+
+            # Zero competing Telegram downloads for seg_51 / seg_52 while seg_50 is still streaming!
+            assert streamed_paths == ["/nonexistent/bot-api/documents/file_fg_50.ts"]
+
+            # Complete seg_00050 -> foreground guard releases and seg_00051 immediately warms
+            allow_seg50_end.set()
+            assert await asyncio.wait_for(anext(it), timeout=1.0) == c2
+            with pytest.raises(StopAsyncIteration):
+                await anext(it)
+
+            deadline = time.monotonic() + 2.0
+            while not os.path.exists(store.cache_path_for(f"{prefix}/seg_00051.ts")) and time.monotonic() < deadline:
+                await asyncio.sleep(0.02)
+            assert os.path.exists(store.cache_path_for(f"{prefix}/seg_00051.ts"))
+    finally:
+        await _settle_bg_tasks()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_tg_obj_mem_cache_eliminates_duplicate_db_lookup_and_invalidates_on_delete(monkeypatch):
+    """warm_seek_cache seeds _TG_OBJ_MEM_CACHE so serve_media_telegram skips redundant SQLite
+    lookups on cold segments, and deleting the object invalidates its RAM entry immediately."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = _settings(tmpdir)
+            store = TelegramStorage(settings)
+            await store.ensure_bucket()
+
+            prefix = "twitch/qoe/mem-meta"
+            key = f"{prefix}/seg_00077.ts"
+            payload = b"M" * 4096
+            await _seed_object(
+                storage_key=key,
+                file_id="tg_qoe_mem_77",
+                state="uploaded",
+                size_bytes=len(payload),
+                content_type="video/mp2t",
+                file_path_cache="/nonexistent/bot-api/documents/file_mem_77.ts",
+                file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+
+            async def fake_stream(_file_path, chunk_size=131072):
+                yield payload
+
+            store.client.stream_file = fake_stream
+
+            # Seed metadata cache via warm_seek_cache
+            await tm.warm_seek_cache(store, f"{prefix}/index.m3u8", settings, target_segment=77, window=0)
+            task = tm._SEEK_WARM_TASKS.get(f"{prefix}:seek:77:hover")
+            if task:
+                await asyncio.wait_for(task, timeout=2.0)
+            assert tm._get_cached_tg_obj(store, key) is not None
+
+            # Remove cached disk file to force cold lookup, then assert ZERO session_scope calls
+            os.remove(store.cache_path_for(key))
+            db_calls = 0
+            orig_scope = tm.session_scope
+
+            def counting_scope():
+                nonlocal db_calls
+                db_calls += 1
+                return orig_scope()
+
+            monkeypatch.setattr(tm, "session_scope", counting_scope)
+
+            req = Request(
+                scope={
+                    "type": "http",
+                    "method": "GET",
+                    "headers": [(b"x-sk-progressive", b"1")],
+                    "query_string": b"",
+                }
+            )
+            resp = await tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req)
+            assert isinstance(resp, StreamingResponse)
+            got = b"".join([chunk async for chunk in resp.body_iterator])
+            assert got == payload
+            assert db_calls == 0
+
+            # Deleting cache entries must invalidate the RAM metadata snapshot
+            await store._remove_cache_entries_batch([key])
+            assert tm._get_cached_tg_obj(store, key) is None
     finally:
         await _settle_bg_tasks()
         async with engine.begin() as conn:

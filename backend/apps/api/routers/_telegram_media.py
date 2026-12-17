@@ -207,7 +207,7 @@ def _cancel_distant_same_prefix_tasks(prefix: str, current_seg: int) -> None:
         idx = _parse_seek_task_index(prefix, task_key)
         if idx is None:
             continue
-        if current_seg < idx - 1 or current_seg > idx + 5:
+        if current_seg < idx or current_seg > idx + 3:
             stale_task = _SEEK_WARM_TASKS.pop(task_key, None)
             if stale_task is not None and stale_task is not current and not stale_task.done():
                 stale_task.cancel()
@@ -216,7 +216,7 @@ def _cancel_distant_same_prefix_tasks(prefix: str, current_seg: int) -> None:
     ahead_entry = _AHEAD_WARM_TASKS.get(prefix)
     if ahead_entry is not None:
         ahead_idx, ahead_task = ahead_entry
-        if current_seg < ahead_idx - 1 or current_seg > ahead_idx + 6:
+        if current_seg < ahead_idx or current_seg > ahead_idx + 4:
             _AHEAD_WARM_TASKS.pop(prefix, None)
             if ahead_task is not current and not ahead_task.done():
                 ahead_task.cancel()
@@ -245,6 +245,130 @@ _VOD_MANIFEST_MEM_CACHE_MAX = 128
 _VOD_MANIFEST_MEM_CACHE: OrderedDict[
     tuple[str, int, int], tuple[str, list[float], list[int]]
 ] = OrderedDict()
+_TG_OBJ_MEM_CACHE_MAX = 2048
+_TG_OBJ_MEM_CACHE_TTL_SEC = 300.0
+
+
+class _CachedTgObj:
+    """Lightweight, session-detached TelegramObject snapshot for zero-DB cold-seek lookups."""
+
+    __slots__ = (
+        "id",
+        "storage_key",
+        "file_id",
+        "size_bytes",
+        "bot_id",
+        "file_path_cache",
+        "file_path_expires_at",
+    )
+
+    def __init__(
+        self,
+        *,
+        obj_id: object,
+        storage_key: str,
+        file_id: str,
+        size_bytes: int,
+        bot_id: str | None,
+        file_path_cache: str | None,
+        file_path_expires_at: datetime | None,
+    ) -> None:
+        self.id = obj_id
+        self.storage_key = storage_key
+        self.file_id = file_id
+        self.size_bytes = int(size_bytes or 0)
+        self.bot_id = bot_id
+        self.file_path_cache = file_path_cache
+        self.file_path_expires_at = file_path_expires_at
+
+
+# Maps (abs_cache_dir, storage_key) -> (_CachedTgObj, expires_mono).
+# Keyed by cache_dir so isolated storage roots / tests never cross-pollinate.
+_TG_OBJ_MEM_CACHE: OrderedDict[tuple[str, str], tuple[_CachedTgObj, float]] = OrderedDict()
+
+
+def _tg_obj_cache_key(store: TelegramStorage, storage_key: str) -> tuple[str, str]:
+    cache_dir = getattr(store, "cache_dir", "") or ""
+    return (os.path.abspath(cache_dir) if cache_dir else "", storage_key)
+
+
+def _remember_tg_obj(store: TelegramStorage, obj: object) -> None:
+    storage_key = getattr(obj, "storage_key", None)
+    file_id = getattr(obj, "file_id", None)
+    state = getattr(obj, "state", "uploaded")
+    if not storage_key or not file_id or state != "uploaded":
+        return
+    if isinstance(obj, _CachedTgObj):
+        snap = obj
+    else:
+        snap = _CachedTgObj(
+            obj_id=getattr(obj, "id", None),
+            storage_key=str(storage_key),
+            file_id=str(file_id),
+            size_bytes=int(getattr(obj, "size_bytes", 0) or 0),
+            bot_id=getattr(obj, "bot_id", None),
+            file_path_cache=getattr(obj, "file_path_cache", None),
+            file_path_expires_at=getattr(obj, "file_path_expires_at", None),
+        )
+    ck = _tg_obj_cache_key(store, snap.storage_key)
+    _TG_OBJ_MEM_CACHE[ck] = (snap, time.monotonic() + _TG_OBJ_MEM_CACHE_TTL_SEC)
+    _TG_OBJ_MEM_CACHE.move_to_end(ck)
+    while len(_TG_OBJ_MEM_CACHE) > _TG_OBJ_MEM_CACHE_MAX:
+        _TG_OBJ_MEM_CACHE.popitem(last=False)
+
+
+def _get_cached_tg_obj(store: TelegramStorage, storage_key: str) -> _CachedTgObj | None:
+    if not storage_key:
+        return None
+    ck = _tg_obj_cache_key(store, storage_key)
+    entry = _TG_OBJ_MEM_CACHE.get(ck)
+    if entry is None:
+        return None
+    snap, exp_mono = entry
+    if exp_mono <= time.monotonic():
+        _TG_OBJ_MEM_CACHE.pop(ck, None)
+        return None
+    _TG_OBJ_MEM_CACHE.move_to_end(ck)
+    return snap
+
+
+def _sync_tg_obj_mem_cache_fields(
+    storage_key: str,
+    *,
+    file_path_cache: str | None = None,
+    file_path_expires_at: datetime | None = None,
+    bot_id: str | None = None,
+    size_bytes: int | None = None,
+) -> None:
+    if not storage_key or not _TG_OBJ_MEM_CACHE:
+        return
+    for (_dir, key), (snap, _exp) in list(_TG_OBJ_MEM_CACHE.items()):
+        if key != storage_key:
+            continue
+        if file_path_cache is not None:
+            snap.file_path_cache = file_path_cache
+        if file_path_expires_at is not None:
+            snap.file_path_expires_at = file_path_expires_at
+        if bot_id:
+            snap.bot_id = bot_id
+        if size_bytes is not None and size_bytes > 0:
+            snap.size_bytes = size_bytes
+
+
+def invalidate_tg_obj_mem_cache(
+    cache_dir: str | None = None,
+    keys: list[str] | None = None,
+) -> None:
+    """Drop stale in-memory TelegramObject metadata (e.g. on recording delete or tests)."""
+    if cache_dir is None and keys is None:
+        _TG_OBJ_MEM_CACHE.clear()
+        return
+    norm_dir = os.path.abspath(cache_dir) if cache_dir else None
+    key_set = set(keys) if keys is not None else None
+    for ck in list(_TG_OBJ_MEM_CACHE.keys()):
+        c_dir, c_key = ck
+        if (norm_dir is None or c_dir == norm_dir) and (key_set is None or c_key in key_set):
+            _TG_OBJ_MEM_CACHE.pop(ck, None)
 
 _foreground_media_inflight = 0
 _foreground_idle_events: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event] = (
@@ -356,6 +480,101 @@ def _iter_telegram_stream(
     if chunk_size is None:
         return stream_fn(file_path)
     return stream_fn(file_path, chunk_size=chunk_size)
+
+
+_HLS_STREAM_CHUNK_BYTES = 131072  # 128 KiB (matches hls.js MIN_CHUNK_SIZE highWaterMark)
+_INFLIGHT_LIVE_FLUSH_BYTES = 262144  # 256 KiB flush cadence when live readers or first 1 MiB
+_INFLIGHT_HEAD_BYTES = 1024 * 1024  # Flush first 1 MiB rapidly so first keyframe lands fast
+
+
+class _InFlightSegment:
+    """Shared disk-backed state for an in-flight cold HLS segment download.
+
+    Lets a foreground `x-sk-progressive: 1` request tail live bytes from `.partial`
+    (hot in OS page cache, ~0 extra Python RAM) instead of blocking on `_KeyLock`
+    until a concurrent `warm_seek_cache` / prefetch finishes all 15-18 MB.
+    """
+
+    __slots__ = (
+        "key",
+        "partial_path",
+        "cache_path",
+        "store",
+        "settings",
+        "expected_size",
+        "bytes_written",
+        "first_chunk_ready",
+        "cond",
+        "writer_done",
+        "error",
+        "readers",
+        "has_bg_owner",
+        "finalized",
+        "cleaned",
+    )
+
+    def __init__(
+        self,
+        *,
+        key: str,
+        partial_path: str,
+        cache_path: str,
+        store: TelegramStorage,
+        settings: Settings,
+        expected_size: int = 0,
+        has_bg_owner: bool = False,
+    ) -> None:
+        self.key = key
+        self.partial_path = partial_path
+        self.cache_path = cache_path
+        self.store = store
+        self.settings = settings
+        self.expected_size = int(expected_size or 0)
+        self.bytes_written = 0
+        self.first_chunk_ready = asyncio.Event()
+        self.cond = asyncio.Condition()
+        self.writer_done = False
+        self.error: BaseException | None = None
+        self.readers = 0
+        self.has_bg_owner = has_bg_owner
+        self.finalized = False
+        self.cleaned = False
+
+
+_INFLIGHT_SEGMENTS: dict[str, _InFlightSegment] = {}
+
+
+def _inflight_reader_count(key: str) -> int:
+    inflight = _INFLIGHT_SEGMENTS.get(key)
+    return inflight.readers if inflight is not None else 0
+
+
+async def _settle_inflight_partial(inflight: _InFlightSegment) -> None:
+    """Atomically finalize or unlink `inflight.partial_path` once writer AND all readers exit."""
+    if not inflight.writer_done or inflight.readers > 0:
+        return
+    if inflight.error is None:
+        if inflight.finalized or inflight.cleaned:
+            return
+        inflight.finalized = True
+        if await asyncio.to_thread(os.path.exists, inflight.partial_path):
+            await _finalize_cache_file(
+                inflight.partial_path, inflight.cache_path, inflight.store, inflight.settings
+            )
+    else:
+        if inflight.cleaned:
+            return
+        inflight.cleaned = True
+        if await asyncio.to_thread(os.path.exists, inflight.partial_path):
+            try:
+                await asyncio.to_thread(os.remove, inflight.partial_path)
+            except OSError:
+                pass
+
+
+def _write_and_flush_sync(fh, payload: bytes) -> None:  # noqa: ANN001
+    fh.write(payload)
+    fh.flush()
 
 
 _prefetch_key_locks: dict[str, tuple[asyncio.Lock, int]] = {}
@@ -778,6 +997,12 @@ async def get_or_refresh_file_path(
         obj.file_path_expires_at = expires_at
         if resolved_bot_id and hasattr(obj, "bot_id"):
             obj.bot_id = resolved_bot_id
+        _sync_tg_obj_mem_cache_fields(
+            storage_key,
+            file_path_cache=file_path,
+            file_path_expires_at=expires_at,
+            bot_id=resolved_bot_id,
+        )
 
         # Fire-and-forget DB persistence: RAM cache already holds the fresh path,
         # so foreground playback never stalls up to 500ms waiting on SQLite locks
@@ -872,6 +1097,8 @@ def _to_local_path_with_bot_id(
 def _persist_size_bytes_bg(obj: TelegramObject, actual_size: int) -> None:
     raw_obj_id = getattr(obj, "id", None)
     storage_key = getattr(obj, "storage_key", "") or ""
+    if storage_key and actual_size > 0:
+        _sync_tg_obj_mem_cache_fields(storage_key, size_bytes=actual_size)
     if raw_obj_id is None or actual_size <= 0 or len(_DB_PERSIST_TASKS) >= _DB_PERSIST_TASKS_MAX:
         return
 
@@ -962,10 +1189,18 @@ async def _write_source_to_partial(
     file_id: str | None = None,
     expected_size: int | None = None,
     should_abort: Callable[[], Awaitable[bool]] | None = None,
+    inflight: _InFlightSegment | None = None,
 ) -> str:
     """Copy a Bot API volume file or stream via HTTP into `partial_path`, returning source label."""
     if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
         await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
+        if inflight is not None:
+            copied_size = await asyncio.to_thread(os.path.getsize, partial_path)
+            if copied_size > 0:
+                async with inflight.cond:
+                    inflight.bytes_written = copied_size
+                    inflight.first_chunk_ready.set()
+                    inflight.cond.notify_all()
         return "local_bot_api"
     if storage_key and hasattr(store.client, "note_candidate_token"):
         preferred_token = await _resolve_session_bot_token(storage_key)
@@ -976,25 +1211,52 @@ async def _write_source_to_partial(
     fh = await asyncio.to_thread(open, partial_path, "wb", _DISK_WRITE_BATCH_BYTES)
     write_buf = bytearray()
     try:
+        async def _flush_write_buf() -> None:
+            if not write_buf:
+                return
+            payload = bytes(write_buf)
+            write_buf.clear()
+            if inflight is not None:
+                await asyncio.to_thread(_write_and_flush_sync, fh, payload)
+                async with inflight.cond:
+                    inflight.bytes_written += len(payload)
+                    if inflight.bytes_written > 0 and not inflight.first_chunk_ready.is_set():
+                        inflight.first_chunk_ready.set()
+                    inflight.cond.notify_all()
+            else:
+                await asyncio.to_thread(fh.write, payload)
+
         async for chunk in _iter_telegram_stream(
             store.client,
             file_path,
-            chunk_size=262144,
+            chunk_size=_HLS_STREAM_CHUNK_BYTES,
             file_id=file_id,
             expected_size=expected_size,
         ):
-            if should_abort is not None and await should_abort():
+            if (
+                should_abort is not None
+                and (inflight is None or inflight.readers <= 0)
+                and await should_abort()
+            ):
                 raise _ClientDisconnectedError("client disconnected during cold segment download")
             if chunk:
                 write_buf.extend(chunk)
-                if len(write_buf) >= _DISK_WRITE_BATCH_BYTES:
-                    payload = bytes(write_buf)
-                    write_buf.clear()
-                    await asyncio.to_thread(fh.write, payload)
+                if inflight is not None:
+                    if inflight.bytes_written == 0:
+                        # Flush chunk 1 immediately so joining cut-through readers start at min TTFB.
+                        await _flush_write_buf()
+                    else:
+                        threshold = (
+                            _INFLIGHT_LIVE_FLUSH_BYTES
+                            if (inflight.readers > 0 or inflight.bytes_written < _INFLIGHT_HEAD_BYTES)
+                            else _DISK_WRITE_BATCH_BYTES
+                        )
+                        if len(write_buf) >= threshold:
+                            await _flush_write_buf()
+                elif len(write_buf) >= _DISK_WRITE_BATCH_BYTES:
+                    await _flush_write_buf()
         if write_buf:
-            payload = bytes(write_buf)
-            write_buf.clear()
-            await asyncio.to_thread(fh.write, payload)
+            await _flush_write_buf()
     finally:
         await asyncio.to_thread(fh.close)
     return "telegram_http"
@@ -1047,22 +1309,40 @@ async def _prefetch_next(
             partial_path: str | None = None
             bg_sem = _get_bg_media_semaphore()
             await _wait_for_active_seeks(prefix)
+            await _wait_for_foreground_idle()
             async with bg_sem, _KeyLock(target_key):
                 await _wait_for_active_seeks(prefix)
+                await _wait_for_foreground_idle()
                 target_c_path = store.cache_path_for(target_key)
                 if await asyncio.to_thread(os.path.exists, target_c_path):
                     return
+                inflight: _InFlightSegment | None = None
                 try:
-                    async with session_scope() as session:
-                        stmt2 = select(TelegramObject).where(TelegramObject.storage_key == target_key)
-                        res2 = await session.execute(stmt2)
-                        obj = res2.scalar_one_or_none()
-                        if not obj or not obj.file_id:
-                            return
+                    obj = _get_cached_tg_obj(store, target_key)
+                    if obj is None:
+                        async with session_scope() as session:
+                            stmt2 = select(TelegramObject).where(TelegramObject.storage_key == target_key)
+                            res2 = await session.execute(stmt2)
+                            obj = res2.scalar_one_or_none()
+                        if obj is not None:
+                            _remember_tg_obj(store, obj)
+                    if not obj or not obj.file_id:
+                        return
+
+                    await asyncio.to_thread(os.makedirs, os.path.dirname(target_c_path), exist_ok=True)
+                    partial_path = f"{target_c_path}.{uuid.uuid4().hex}.partial"
+                    inflight = _InFlightSegment(
+                        key=target_key,
+                        partial_path=partial_path,
+                        cache_path=target_c_path,
+                        store=store,
+                        settings=settings,
+                        expected_size=obj.size_bytes,
+                        has_bg_owner=True,
+                    )
+                    _INFLIGHT_SEGMENTS[target_key] = inflight
 
                     file_path = await get_or_refresh_file_path(obj, store.client, settings)
-                    await asyncio.to_thread(os.makedirs, os.path.dirname(target_c_path), exist_ok=True)
-                    partial_path = target_c_path + ".partial"
                     await _write_source_to_partial(
                         store,
                         file_path,
@@ -1070,6 +1350,7 @@ async def _prefetch_next(
                         storage_key=target_key,
                         file_id=obj.file_id,
                         expected_size=obj.size_bytes,
+                        inflight=inflight,
                     )
                     if obj.size_bytes > 0:
                         prefetched_size = await asyncio.to_thread(os.path.getsize, partial_path)
@@ -1077,9 +1358,24 @@ async def _prefetch_next(
                             raise _SegmentSizeMismatchError(
                                 f"incomplete prefetched segment ({prefetched_size}/{obj.size_bytes} bytes)"
                             )
-                    await _finalize_cache_file(partial_path, target_c_path, store, settings)
-                except asyncio.CancelledError:
-                    if partial_path and await asyncio.to_thread(os.path.exists, partial_path):
+                    if _INFLIGHT_SEGMENTS.get(target_key) is inflight:
+                        _INFLIGHT_SEGMENTS.pop(target_key, None)
+                    async with inflight.cond:
+                        inflight.writer_done = True
+                        inflight.first_chunk_ready.set()
+                        inflight.cond.notify_all()
+                    await _settle_inflight_partial(inflight)
+                except asyncio.CancelledError as cancel_exc:
+                    if inflight is not None:
+                        if _INFLIGHT_SEGMENTS.get(target_key) is inflight:
+                            _INFLIGHT_SEGMENTS.pop(target_key, None)
+                        async with inflight.cond:
+                            inflight.error = cancel_exc
+                            inflight.writer_done = True
+                            inflight.first_chunk_ready.set()
+                            inflight.cond.notify_all()
+                        await _settle_inflight_partial(inflight)
+                    elif partial_path and await asyncio.to_thread(os.path.exists, partial_path):
                         try:
                             await asyncio.to_thread(os.remove, partial_path)
                         except Exception:
@@ -1087,7 +1383,16 @@ async def _prefetch_next(
                     raise
                 except Exception as ex:
                     log.warning("telegram.prefetch_failed", key=target_key, error=_mask_string(str(ex)))
-                    if partial_path and await asyncio.to_thread(os.path.exists, partial_path):
+                    if inflight is not None:
+                        if _INFLIGHT_SEGMENTS.get(target_key) is inflight:
+                            _INFLIGHT_SEGMENTS.pop(target_key, None)
+                        async with inflight.cond:
+                            inflight.error = ex
+                            inflight.writer_done = True
+                            inflight.first_chunk_ready.set()
+                            inflight.cond.notify_all()
+                        await _settle_inflight_partial(inflight)
+                    elif partial_path and await asyncio.to_thread(os.path.exists, partial_path):
                         try:
                             await asyncio.to_thread(os.remove, partial_path)
                         except Exception:
@@ -1135,26 +1440,46 @@ async def _download_key_to_cache(
                         pass
         obj = prefetched_obj
         if obj is None:
+            obj = _get_cached_tg_obj(store, key)
+        if obj is None:
             async with session_scope() as session:
                 obj = (
                     await session.execute(
                         select(TelegramObject).where(TelegramObject.storage_key == key)
                     )
                 ).scalar_one_or_none()
+            if obj is not None:
+                _remember_tg_obj(store, obj)
         if not obj or not obj.file_id:
             return
-        if prefetched_file_path is not None:
-            file_path = prefetched_file_path
-        else:
-            try:
-                file_path = await get_or_refresh_file_path(
-                    obj, store.client, settings, force_refresh=refresh_file_path
-                )
-            except Exception as exc:
-                raise _FilePathResolveError(exc) from exc
+        is_hls_key = os.path.splitext(key)[1].lower() in _HLS_SEG_EXTS
         await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
-        partial_path = cache_path + ".partial"
+        partial_path = (
+            f"{cache_path}.{uuid.uuid4().hex}.partial" if is_hls_key else (cache_path + ".partial")
+        )
+        inflight: _InFlightSegment | None = None
+        if is_hls_key:
+            inflight = _InFlightSegment(
+                key=key,
+                partial_path=partial_path,
+                cache_path=cache_path,
+                store=store,
+                settings=settings,
+                expected_size=obj.size_bytes,
+                has_bg_owner=should_abort is None,
+            )
+            _INFLIGHT_SEGMENTS[key] = inflight
+
         try:
+            if prefetched_file_path is not None:
+                file_path = prefetched_file_path
+            else:
+                try:
+                    file_path = await get_or_refresh_file_path(
+                        obj, store.client, settings, force_refresh=refresh_file_path
+                    )
+                except Exception as exc:
+                    raise _FilePathResolveError(exc) from exc
             source = await _write_source_to_partial(
                 store,
                 file_path,
@@ -1163,6 +1488,7 @@ async def _download_key_to_cache(
                 file_id=obj.file_id,
                 expected_size=obj.size_bytes,
                 should_abort=should_abort,
+                inflight=inflight,
             )
             if obj.size_bytes > 0:
                 partial_size = await asyncio.to_thread(os.path.getsize, partial_path)
@@ -1185,19 +1511,42 @@ async def _download_key_to_cache(
                         raise _SegmentSizeMismatchError(
                             f"incomplete segment ({partial_size}/{obj.size_bytes} bytes)"
                         )
-            await _finalize_cache_file(partial_path, cache_path, store, settings)
-        except BaseException:
-            if await asyncio.to_thread(os.path.exists, partial_path):
+            if inflight is not None:
+                if _INFLIGHT_SEGMENTS.get(key) is inflight:
+                    _INFLIGHT_SEGMENTS.pop(key, None)
+                async with inflight.cond:
+                    inflight.writer_done = True
+                    inflight.first_chunk_ready.set()
+                    inflight.cond.notify_all()
+                await _settle_inflight_partial(inflight)
+            else:
+                await _finalize_cache_file(partial_path, cache_path, store, settings)
+        except BaseException as exc:
+            if inflight is not None:
+                if _INFLIGHT_SEGMENTS.get(key) is inflight:
+                    _INFLIGHT_SEGMENTS.pop(key, None)
+                async with inflight.cond:
+                    inflight.error = exc
+                    inflight.writer_done = True
+                    inflight.first_chunk_ready.set()
+                    inflight.cond.notify_all()
+                await _settle_inflight_partial(inflight)
+            elif await asyncio.to_thread(os.path.exists, partial_path):
                 try:
                     await asyncio.to_thread(os.remove, partial_path)
                 except OSError:
                     pass
             raise
+        final_size = (
+            await asyncio.to_thread(os.path.getsize, cache_path)
+            if await asyncio.to_thread(os.path.exists, cache_path)
+            else (inflight.bytes_written if inflight is not None else 0)
+        )
         log.info(
             "playback.cache_fill_complete",
             key=key,
             source=source,
-            size_bytes=await asyncio.to_thread(os.path.getsize, cache_path),
+            size_bytes=final_size,
             duration_ms=round((time.perf_counter() - started) * 1000, 1),
         )
 
@@ -1273,6 +1622,10 @@ async def warm_playback_cache(
 
             if not objects:
                 return
+            for obj in objects:
+                _remember_tg_obj(store, obj)
+            for init_obj in init_objects:
+                _remember_tg_obj(store, init_obj)
 
             if max_segments is not None:
                 # Explicit bounded window (tests / callers that need one).
@@ -1444,6 +1797,8 @@ async def warm_seek_cache(
 
             if not objects:
                 return
+            for obj in objects:
+                _remember_tg_obj(store, obj)
 
             # Lọc ra các segment chưa có trong cache
             to_warm = []
@@ -1459,11 +1814,11 @@ async def warm_seek_cache(
             seek_sem = _get_seek_warm_semaphore()
 
             async def one(target_obj: TelegramObject) -> None:
-                # Previously the look-ahead segments waited for foreground media
-                # to go idle (up to 15s) and then queued behind the single
-                # export/copy semaphore. Measured 2.6-15s of extra latency after
-                # the destination was already cached. A seek is user-initiated:
-                # warm it now, bounded only by the dedicated seek gate.
+                # Target segment (`to_warm[0]`) runs first (joining or feeding foreground
+                # cut-through via `_InFlightSegment` / `_KeyLock`), and look-ahead segments
+                # (`to_warm[1:]`) run strictly sequentially AFTER `to_warm[0]` completes,
+                # preventing concurrent Telegram bandwidth & 0.75-vCPU TLS contention
+                # without stalling when an older foreground stream holds `_ForegroundMediaGuard`.
                 try:
                     async with seek_sem:
                         await _download_key_to_cache(
@@ -1475,11 +1830,11 @@ async def warm_seek_cache(
                     log.debug("seek.warm_one_failed", key=target_obj.storage_key, error=str(exc))
 
             # Complete the exact target seek segment first so playback resumes
-            # immediately, then warm look-ahead segments concurrently within the
-            # bounded 2-slot seek gate to cut post-seek rebuffer risk in half.
+            # immediately, then warm look-ahead segments sequentially (seg_N+1 gets
+            # 100% bandwidth first and uses half the peak CPU/RAM on a 2 vCPU / 1 GB VPS).
             await one(to_warm[0])
-            if len(to_warm) > 1:
-                await asyncio.gather(*(one(o) for o in to_warm[1:]))
+            for o in to_warm[1:]:
+                await one(o)
             log.info("seek.warm_done", prefix=prefix, target=target_segment, warmed=len(to_warm))
         except Exception as exc:  # noqa: BLE001
             log.warning("seek.warm_failed", prefix=prefix, target=target_segment, error=str(exc))
@@ -1548,6 +1903,8 @@ async def warm_ahead_cache(
 
             if not objects:
                 return
+            for obj in objects:
+                _remember_tg_obj(store, obj)
 
             to_warm = []
             for obj in objects:
@@ -1561,8 +1918,10 @@ async def warm_ahead_cache(
             bg_sem = _get_bg_media_semaphore()
             for obj in to_warm:
                 await _wait_for_active_seeks(prefix)
+                await _wait_for_foreground_idle()
                 async with bg_sem:
                     await _wait_for_active_seeks(prefix)
+                    await _wait_for_foreground_idle()
                     try:
                         await _download_key_to_cache(
                             store, obj.storage_key, settings, prefetched_obj=obj
@@ -2286,6 +2645,107 @@ async def _serve_cold_hls_cut_through(
     Awaits `first_chunk` BEFORE returning HTTP 200 headers so upstream resolve/403/404
     failures still retry cleanly and surface as HTTP 502 instead of truncated 200s.
     """
+    # Fast path: if `warm_seek_cache` / `hover` / prefetch already started downloading
+    # this exact segment into `_INFLIGHT_SEGMENTS[key]`, join it as a live tail-reader
+    # instead of blocking on `_KeyLock` for the full 15-18 MB store-and-forward download!
+    inflight = _INFLIGHT_SEGMENTS.get(key)
+    if inflight is not None and not inflight.writer_done:
+        inflight.readers += 1
+        handed_off_join = False
+        try:
+            await inflight.first_chunk_ready.wait()
+            if inflight.bytes_written > 0 and inflight.error is None:
+                fg_guard = _ForegroundMediaGuard()
+                await fg_guard.__aenter__()
+                fh_read = None
+                released_join = False
+                completed_cleanly = False
+
+                async def _release_join_resources() -> None:
+                    nonlocal released_join, fh_read
+                    if released_join:
+                        return
+                    released_join = True
+                    if fh_read is not None:
+                        try:
+                            await asyncio.to_thread(fh_read.close)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        fh_read = None
+                    inflight.readers = max(0, inflight.readers - 1)
+                    try:
+                        await _settle_inflight_partial(inflight)
+                    except Exception as settle_exc:  # noqa: BLE001
+                        log.warning(
+                            "telegram.inflight_join_settle_failed",
+                            key=key,
+                            error=str(settle_exc),
+                        )
+                    await fg_guard.__aexit__(None, None, None)
+                    if completed_cleanly:
+                        _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
+
+                last_reader_abort_check = 0.0
+
+                async def _reader_disconnected() -> bool:
+                    nonlocal last_reader_abort_check
+                    now_mono = time.monotonic()
+                    if now_mono - last_reader_abort_check < 0.25:
+                        return False
+                    last_reader_abort_check = now_mono
+                    try:
+                        return bool(await request.is_disconnected())
+                    except Exception:  # noqa: BLE001
+                        return False
+
+                async def _joined_cut_through_body():
+                    nonlocal fh_read, completed_cleanly
+                    offset = 0
+                    try:
+                        fh_read = await asyncio.to_thread(open, inflight.partial_path, "rb", 0)
+                        while True:
+                            available = inflight.bytes_written - offset
+                            if available > 0:
+                                to_read = min(available, _HLS_STREAM_CHUNK_BYTES)
+                                chunk = await asyncio.to_thread(fh_read.read, to_read)
+                                if chunk:
+                                    offset += len(chunk)
+                                    yield chunk
+                                    continue
+                            if inflight.writer_done:
+                                if inflight.bytes_written > offset:
+                                    continue
+                                if inflight.error is not None:
+                                    raise inflight.error
+                                completed_cleanly = True
+                                break
+                            if await _reader_disconnected():
+                                log.debug(
+                                    "telegram.segment_cut_through_join_aborted",
+                                    key=key,
+                                    bytes_sent=offset,
+                                )
+                                break
+                            async with inflight.cond:
+                                if offset >= inflight.bytes_written and not inflight.writer_done:
+                                    await inflight.cond.wait()
+                    finally:
+                        await _release_join_resources()
+
+                handed_off_join = True
+                headers = _build_media_headers(key, dl, "origin-cut-through")
+                headers.pop("Accept-Ranges", None)
+                return StreamingResponse(
+                    _joined_cut_through_body(),
+                    headers=headers,
+                    media_type=media_type,
+                    background=BackgroundTask(_release_join_resources),
+                )
+        finally:
+            if not handed_off_join:
+                inflight.readers = max(0, inflight.readers - 1)
+                await _settle_inflight_partial(inflight)
+
     key_lock = _KeyLock(key)
     await key_lock.__aenter__()
     locks_handed_off = False
@@ -2350,7 +2810,7 @@ async def _serve_cold_hls_cut_through(
                 candidate_iter = _iter_telegram_stream(
                     store.client,
                     resolved_path,
-                    chunk_size=262144,
+                    chunk_size=_HLS_STREAM_CHUNK_BYTES,
                     file_id=obj.file_id,
                     expected_size=obj.size_bytes,
                 ).__aiter__()
@@ -2482,7 +2942,6 @@ async def _serve_cold_hls_cut_through(
             await fg_guard.__aexit__(None, None, None)
 
         locks_handed_off = True
-        _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
         headers = _build_media_headers(key, dl, "origin-cut-through")
         headers.pop("Accept-Ranges", None)
 
@@ -2492,6 +2951,7 @@ async def _serve_cold_hls_cut_through(
             write_failed = False
             write_buf = bytearray()
             total_bytes = 0
+            completed_cleanly = False
             try:
                 try:
                     await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
@@ -2577,8 +3037,11 @@ async def _serve_cold_hls_cut_through(
                         size_bytes=total_bytes,
                         duration_ms=round((time.perf_counter() - started) * 1000, 1),
                     )
+                completed_cleanly = True
             finally:
                 await _release_stream_resources()
+                if completed_cleanly:
+                    _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
 
         return StreamingResponse(
             _cut_through_body(),
@@ -2665,12 +3128,15 @@ async def serve_media_telegram(
         # overlaps cleanly with the WAN transfer to the browser.
         return FileResponse(cache_path, headers=headers, media_type=media_type)
 
-    async with session_scope() as session:
-        stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-        res = await session.execute(stmt)
-        obj = res.scalar_one_or_none()
-        if not obj or not obj.file_id:
-            raise HTTPException(status_code=404, detail="File not found")
+    obj = _get_cached_tg_obj(store, key)
+    if obj is None:
+        async with session_scope() as session:
+            stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+            res = await session.execute(stmt)
+            obj = res.scalar_one_or_none()
+            if not obj or not obj.file_id:
+                raise HTTPException(status_code=404, detail="File not found")
+        _remember_tg_obj(store, obj)
 
     range_header = ((request.headers.get("range") if request is not None else "") or "").strip()
     if is_hls_seg or is_init_mp4 or (range_header and ext == ".mp4"):
@@ -2708,7 +3174,7 @@ async def serve_media_telegram(
                 if now_mono - last_disconnect_check < 0.25:
                     return False
                 last_disconnect_check = now_mono
-                if _key_lock_waiter_count(key) > 1:
+                if _key_lock_waiter_count(key) > 1 or _inflight_reader_count(key) > 0:
                     return False
                 try:
                     return bool(await request.is_disconnected())

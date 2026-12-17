@@ -177,7 +177,7 @@ class TelegramClient:
         download_limits = httpx.Limits(
             max_connections=24,
             max_keepalive_connections=12,
-            keepalive_expiry=45.0,
+            keepalive_expiry=120.0,
         )
         self._download_client = httpx.AsyncClient(
             timeout=httpx.Timeout(min(float(self._request_timeout), 25.0), connect=5.0, pool=5.0),

@@ -37,7 +37,7 @@ export const PlayerTimeline = memo(function PlayerTimeline({
   pendingSeekRef: RefObject<number | null>;
   isScrubbingRef: RefObject<boolean>;
   seekToSecondsRef: RefObject<(targetSec: number) => void>;
-  sendSeekHintRef: RefObject<(timeSec: number, immediate?: boolean) => void>;
+  sendSeekHintRef: RefObject<(timeSec: number, immediate?: boolean, committed?: boolean) => void>;
   scheduleHoverSeekHintRef: RefObject<(timeSec: number) => void>;
   cancelHoverSeekHintRef: RefObject<() => void>;
   duration: number;

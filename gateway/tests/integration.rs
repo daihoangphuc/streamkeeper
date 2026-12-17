@@ -120,10 +120,16 @@ async fn spawn_mock_upstream() -> (u16, Arc<AtomicUsize>) {
                 if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
                     return;
                 }
+                let mut sk_progressive = String::new();
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).await.unwrap_or(0) == 0 || line == "\r\n" {
                         break;
+                    }
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.eq_ignore_ascii_case("x-sk-progressive") {
+                            sk_progressive = v.trim().to_string();
+                        }
                     }
                 }
                 let path = req_line.split_whitespace().nth(1).unwrap_or("/");
@@ -149,7 +155,8 @@ async fn spawn_mock_upstream() -> (u16, Arc<AtomicUsize>) {
                 } else if path.starts_with("/media/") {
                     let body = format!("UPSTREAM:{path}");
                     let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nServer: uvicorn\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nServer: uvicorn\r\nX-Upstream-Progressive: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        sk_progressive,
                         body.len(),
                         body
                     );
@@ -439,6 +446,14 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     )
     .await;
     assert_eq!(r_media_miss.status, 200);
+    assert_eq!(
+        r_media_miss
+            .headers
+            .get("x-upstream-progressive")
+            .map(String::as_str),
+        Some("1"),
+        "Pingora must inject x-sk-progressive: 1 on non-Range cold HLS segment cache misses"
+    );
     assert!(String::from_utf8_lossy(&r_media_miss.body).starts_with("UPSTREAM:/media/"));
     assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
 
@@ -527,6 +542,39 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     )
     .await;
     assert_eq!(r_weak_304.status, 304);
+
+    // 9. Range requests and manifests must NOT forward x-sk-progressive: 1 (even if client sends it)
+    let r_media_miss_range = send_http(
+        gw_port,
+        &format!(
+            "GET /media/tiktok/alice/sess1/seg_00099.ts?exp={exp}&sig={psig}&p=1 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-63\r\nx-sk-progressive: 1\r\nConnection: close\r\n\r\n"
+        ),
+    )
+    .await;
+    assert_eq!(r_media_miss_range.status, 200);
+    assert_eq!(
+        r_media_miss_range
+            .headers
+            .get("x-upstream-progressive")
+            .map(String::as_str),
+        Some("")
+    );
+
+    let r_media_miss_m4s = send_http(
+        gw_port,
+        &format!(
+            "GET /media/tiktok/alice/sess1/seg_00099.m4s?exp={exp}&sig={psig}&p=1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        ),
+    )
+    .await;
+    assert_eq!(r_media_miss_m4s.status, 200);
+    assert_eq!(
+        r_media_miss_m4s
+            .headers
+            .get("x-upstream-progressive")
+            .map(String::as_str),
+        Some("1")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

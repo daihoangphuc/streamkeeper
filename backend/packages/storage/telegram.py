@@ -407,7 +407,15 @@ class TelegramStorage(SignedUrlMixin):
         await self._remove_cache_entries_batch([key])
 
     async def _remove_cache_entries_batch(self, keys: list[str]) -> None:
-        paths = list(dict.fromkeys(self._get_cache_path(k) for k in keys if k))
+        clean_keys = [k for k in keys if k]
+        if clean_keys:
+            try:
+                from apps.api.routers._telegram_media import invalidate_tg_obj_mem_cache
+
+                invalidate_tg_obj_mem_cache(self.cache_dir, clean_keys)
+            except Exception:  # noqa: BLE001 - worker/standalone callers may not import api routers
+                pass
+        paths = list(dict.fromkeys(self._get_cache_path(k) for k in clean_keys))
         if not paths:
             return
         errors = await asyncio.to_thread(_purge_cache_paths_sync, paths)

@@ -167,7 +167,9 @@ export function useHlsPlayer({
   const activeSeekTargetRef = useRef<number | null>(null);
   const lastKeySeekAtRef = useRef(0);
   const lastAuto403RefreshAtRef = useRef(0);
-  const sendSeekHintRef = useRef<(timeSec: number, immediate?: boolean) => void>(() => {});
+  const sendSeekHintRef = useRef<
+    (timeSec: number, immediate?: boolean, committed?: boolean) => void
+  >(() => {});
   const scheduleHoverSeekHintRef = useRef<(timeSec: number) => void>(() => {});
   const cancelHoverSeekHintRef = useRef<() => void>(() => {});
   const resumePromptTimerRef = useRef<number | null>(null);
@@ -531,7 +533,7 @@ export function useHlsPlayer({
         }
       }
     };
-    const dispatchSeekHint = (timeSec: number, hover = false) => {
+    const dispatchSeekHint = (timeSec: number, hover = false, forceCommit = false) => {
       if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
       const nowMs = performance.now();
       if (nowMs < seekHintBackoffUntil) return;
@@ -539,7 +541,7 @@ export function useHlsPlayer({
       if (hover) {
         const gate = shouldDispatchHoverWarm(hoverHintState, timeSec, nowMs, {
           bucketSec: 15,
-          minIntervalMs: 1_800,
+          minIntervalMs: forceCommit ? 0 : 1_800,
           sameBucketCooldownMs: 20_000,
         });
         if (!gate.shouldSend) return;
@@ -553,7 +555,7 @@ export function useHlsPlayer({
         return;
       }
       const gate = shouldDispatchSeekWarm(seekHintState, timeSec, nowMs);
-      if (!gate.shouldSend) {
+      if (!gate.shouldSend && !(forceCommit && gate.deferMs > 0)) {
         if (gate.deferMs > 0) {
           pendingSeekHintSec = timeSec;
           if (seekCoalesceTimer === null) {
@@ -617,9 +619,13 @@ export function useHlsPlayer({
       }, 180);
     };
 
-    sendSeekHintRef.current = (timeSec: number, immediate = false) => {
+    sendSeekHintRef.current = (timeSec: number, immediate = false, committed = false) => {
       if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
       if (performance.now() < seekHintBackoffUntil) return;
+      // Uncommitted timeline pointerdown / drag-scrubbing pre-warms ONLY the single
+      // target segment (hover=true, window=0) so dragging across a long recording never
+      // launches 4-segment (64 MB) bursts or imposes a 600ms cooldown on the final release.
+      const isScrubPreview = isScrubbingRef.current && !committed;
       if (immediate) {
         if (seekHintTimer !== null) {
           window.clearTimeout(seekHintTimer);
@@ -629,7 +635,7 @@ export function useHlsPlayer({
           window.clearTimeout(throttleTimer);
           throttleTimer = null;
         }
-        dispatchSeekHint(timeSec);
+        dispatchSeekHint(timeSec, isScrubPreview, true);
         return;
       }
       // Trailing settle debounce while dragging or tapping keyboard arrows:
@@ -640,7 +646,7 @@ export function useHlsPlayer({
       const target = timeSec;
       throttleTimer = window.setTimeout(() => {
         throttleTimer = null;
-        if (!destroyed) dispatchSeekHint(target);
+        if (!destroyed) dispatchSeekHint(target, isScrubbingRef.current && !committed, false);
       }, 220);
     };
 
@@ -670,12 +676,12 @@ export function useHlsPlayer({
       if (isHls && hasTrackMapRef.current && sessionTrackMode !== "unknown") {
         const desiredMode = trackModeAtTime(audioRangesRef.current, clamped);
         if (desiredMode !== sessionTrackMode && switchTrackMode) {
-          sendSeekHintRef.current(clamped, !debounceHint);
+          sendSeekHintRef.current(clamped, !debounceHint, !debounceHint);
           switchTrackMode(desiredMode, clamped);
           return;
         }
       }
-      sendSeekHintRef.current(clamped, !debounceHint);
+      sendSeekHintRef.current(clamped, !debounceHint, !debounceHint);
       // StallFreeSeek coalescing: keep buffered jumps instantaneous (0ms), but coalesce
       // rapid back-to-back keyboard/double-tap unbuffered seeks (110ms) so intermediate
       // jumps never trigger aborted 15-18 MB cold origin downloads.

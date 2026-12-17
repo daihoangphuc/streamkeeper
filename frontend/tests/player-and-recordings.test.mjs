@@ -331,6 +331,16 @@ await test("player and recordings regressions", async () => {
     );
     assert.match(
       hlsPlayerSrc,
+      /const isScrubPreview = isScrubbingRef\.current && !committed/,
+      "use-hls-player.ts must route uncommitted drag/pointerdown scrub previews to single-segment hover=true warming",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /!\s*gate\.shouldSend && !\(forceCommit && gate\.deferMs > 0\)/,
+      "use-hls-player.ts must let committed explicit seeks bypass 600ms drag-cooldown deferral when jumping to a new bucket",
+    );
+    assert.match(
+      hlsPlayerSrc,
       /healthySince[\s\S]*softRemountCount = 0/,
       "use-hls-player.ts watchdog must reset softRemountCount after sustained healthy playback",
     );
