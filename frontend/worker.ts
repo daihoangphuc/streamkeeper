@@ -11,12 +11,15 @@
  */
 import {
   appendSafeFrameSrcToCsp,
+  appendVastMediaSrcToCsp,
   getPublicAdsConfig,
   handleAdFrameRequest,
   handleAdsTxtRequest,
   handleSafeFrameHostLockdown,
+  resolvePlayerAdsConfig,
   sanitizePublicOrigin,
 } from "./worker-ads";
+import { handleVastRequest } from "./worker-vast";
 import {
   type AdsRevenueEnv,
   handleAdminAdRevenueRequest,
@@ -399,6 +402,10 @@ export default {
       return handleAdFrameRequest(request, url, env);
     }
 
+    if (url.pathname === "/bff/vast") {
+      return handleVastRequest(request, url, env);
+    }
+
     if (url.pathname === "/bff/admin/ad-revenue") {
       const resolved = resolveOrigin(env, url);
       return handleAdminAdRevenueRequest(
@@ -483,15 +490,20 @@ export default {
       const rawAssetRes = await env.ASSETS.fetch(request);
       const assetRes = await enhancePublicSeoHtmlResponse(rawAssetRes, url, env);
       const safeFrameOrigin = sanitizePublicOrigin(env.ADS_FRAME_ORIGIN);
+      const playerAdsCfg = resolvePlayerAdsConfig(env);
+      const needsVastMediaCsp = Boolean(
+        playerAdsCfg && (playerAdsCfg.hasVastPreroll || playerAdsCfg.hasVastMidroll),
+      );
       const contentType = (assetRes.headers.get("content-type") || "").toLowerCase();
       const existingCsp = assetRes.headers.get("content-security-policy");
-      if (
-        safeFrameOrigin &&
-        safeFrameOrigin !== url.origin.toLowerCase() &&
-        contentType.includes("text/html") &&
-        existingCsp
-      ) {
-        const updatedCsp = appendSafeFrameSrcToCsp(existingCsp, safeFrameOrigin);
+      if (contentType.includes("text/html") && existingCsp) {
+        let updatedCsp = existingCsp;
+        if (safeFrameOrigin && safeFrameOrigin !== url.origin.toLowerCase()) {
+          updatedCsp = appendSafeFrameSrcToCsp(updatedCsp, safeFrameOrigin);
+        }
+        if (needsVastMediaCsp) {
+          updatedCsp = appendVastMediaSrcToCsp(updatedCsp);
+        }
         if (updatedCsp !== existingCsp) {
           const nextHeaders = new Headers(assetRes.headers);
           nextHeaders.set("Content-Security-Policy", updatedCsp);

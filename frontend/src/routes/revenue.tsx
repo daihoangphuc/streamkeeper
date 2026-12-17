@@ -415,6 +415,15 @@ function AdRevenuePage() {
                     detail={`Renew ${stack.gateSeconds.renew}s · MP4 ${stack.gateSeconds.export}s`}
                   />
                   <StackStatusRow
+                    label="In-Stream Video Ads"
+                    ok={Boolean(stack.playerAds && stack.playerAds.mode !== "off")}
+                    detail={
+                      stack.playerAds && stack.playerAds.mode !== "off"
+                        ? `${stack.playerAds.mode.toUpperCase()} · Skip ${stack.playerAds.skipSeconds}s · ${stack.playerAds.cooldownMinutes}m cap${stack.playerAds.midrollMinutes > 0 ? ` · Mid ${stack.playerAds.midrollMinutes}m` : ""}`
+                        : "Off"
+                    }
+                  />
+                  <StackStatusRow
                     label="Adsterra Live API"
                     ok={Boolean(data?.adsterraConnected && !data?.adsterraError)}
                     detail={data?.adsterraConnected ? "Connected" : "Token unset"}

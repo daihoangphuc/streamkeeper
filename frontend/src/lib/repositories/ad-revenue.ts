@@ -61,6 +61,14 @@ export interface AdStackHealthSnapshot {
     renew: number;
     export: number;
   };
+  playerAds?: {
+    mode: "off" | "overlay" | "vast" | "hybrid";
+    hasVastPreroll: boolean;
+    hasVastMidroll: boolean;
+    skipSeconds: number;
+    cooldownMinutes: number;
+    midrollMinutes: number;
+  };
   seo?: {
     indexNowConfigured: boolean;
     googleVerificationConfigured: boolean;

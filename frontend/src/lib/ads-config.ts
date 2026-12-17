@@ -8,6 +8,17 @@ export interface PublicAdSponsorConfig {
   badge?: string;
 }
 
+export type PlayerAdMode = "off" | "overlay" | "vast" | "hybrid";
+
+export interface PublicPlayerAdsConfig {
+  mode: Exclude<PlayerAdMode, "off">;
+  hasVastPreroll: boolean;
+  hasVastMidroll: boolean;
+  skipSeconds: number;
+  cooldownMinutes: number;
+  midrollMinutes: number;
+}
+
 export interface PublicAdsConfig {
   enabled: boolean;
   hasCookieProviders: boolean;
@@ -30,11 +41,13 @@ export interface PublicAdsConfig {
   sponsor?: PublicAdSponsorConfig;
   renewGateSeconds: number;
   exportGateSeconds: number;
+  player?: PublicPlayerAdsConfig;
 }
 
 export type AdPlacement =
   | "home_mid"
   | "player_below"
+  | "player_instream"
   | "recordings_top"
   | "recordings_bottom"
   | "targets_bottom"
@@ -193,6 +206,35 @@ function clampGateSeconds(raw: unknown, fallback: number): number {
   return Math.max(0, Math.min(15, Math.round(n)));
 }
 
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function parsePublicPlayerAdsConfig(raw: unknown): PublicPlayerAdsConfig | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const mode = obj.mode;
+  if (mode !== "overlay" && mode !== "vast" && mode !== "hybrid") {
+    return undefined;
+  }
+  const hasVastPreroll = obj.hasVastPreroll === true;
+  const hasVastMidroll = obj.hasVastMidroll === true;
+  if (mode === "vast" && !hasVastPreroll && !hasVastMidroll) {
+    return undefined;
+  }
+  const rawMidroll = clampInt(obj.midrollMinutes, 0, 0, 60);
+  return {
+    mode,
+    hasVastPreroll,
+    hasVastMidroll,
+    skipSeconds: clampInt(obj.skipSeconds, 5, 3, 15),
+    cooldownMinutes: clampInt(obj.cooldownMinutes, 15, 0, 120),
+    midrollMinutes: rawMidroll > 0 && rawMidroll < 5 ? 5 : rawMidroll,
+  };
+}
+
 function sanitizeSponsor(raw: unknown): PublicAdSponsorConfig | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const obj = raw as Record<string, unknown>;
@@ -248,7 +290,9 @@ export function parsePublicAdsConfig(raw: unknown): PublicAdsConfig | undefined 
   const hasAdsterra = hasBanner || hasMobile || hasRect || hasNative;
 
   const sponsor = sanitizeSponsor(obj.sponsor);
-  if (!hasAads && !hasAdsterra && !sponsor) return undefined;
+  const player = parsePublicPlayerAdsConfig(obj.player);
+  const hasVast = Boolean(player && (player.hasVastPreroll || player.hasVastMidroll));
+  if (!hasAads && !hasAdsterra && !sponsor && !hasVast) return undefined;
 
   const frameOrigin = sanitizeFrameOrigin(obj.frameOrigin);
   const frameBypassToken =
@@ -260,7 +304,7 @@ export function parsePublicAdsConfig(raw: unknown): PublicAdsConfig | undefined 
 
   return {
     enabled: true,
-    hasCookieProviders: Boolean(obj.hasCookieProviders) && hasAdsterra,
+    hasCookieProviders: Boolean(obj.hasCookieProviders) && (hasAdsterra || hasVast),
     requiresConsent,
     ...(frameOrigin ? { frameOrigin } : {}),
     ...(frameOrigin && frameBypassToken ? { frameBypassToken } : {}),
@@ -285,6 +329,7 @@ export function parsePublicAdsConfig(raw: unknown): PublicAdsConfig | undefined 
     ...(sponsor ? { sponsor } : {}),
     renewGateSeconds: clampGateSeconds(obj.renewGateSeconds, 5),
     exportGateSeconds: clampGateSeconds(obj.exportGateSeconds, 5),
+    ...(player ? { player } : {}),
   };
 }
 
@@ -353,7 +398,7 @@ export function resolveAdRenderPlan(
 
   const allowCookieAds =
     config.requiresConsent === false ? consent !== "contextual" : consent === "all";
-  const isRect = placement === "action_gate";
+  const isRect = placement === "action_gate" || placement === "player_instream";
   const safeTheme: AdFrameTheme = theme === "light" ? "light" : "dark";
   const frameBase = config.frameOrigin ? `${config.frameOrigin}/bff/ad-frame` : "/bff/ad-frame";
   const crossOriginSafeFrame = Boolean(config.frameOrigin);

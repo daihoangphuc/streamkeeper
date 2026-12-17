@@ -57,6 +57,15 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
   const adsProbeFile = path.resolve(probeDir, "__worker_ads_probe.mjs");
   fs.writeFileSync(adsProbeFile, adsJs);
 
+  const vastSrc = fs
+    .readFileSync(path.resolve(root, "worker-vast.ts"), "utf8")
+    .replace("./worker-ads", "./__worker_ads_probe.mjs");
+  const vastJs = ts.transpileModule(vastSrc, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const vastProbeFile = path.resolve(probeDir, "__worker_vast_probe.mjs");
+  fs.writeFileSync(vastProbeFile, vastJs);
+
   const adsRevSrc = fs
     .readFileSync(path.resolve(root, "worker-ads-revenue.ts"), "utf8")
     .replace("./worker-ads", "./__worker_ads_probe.mjs")
@@ -1138,6 +1147,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         .readFileSync(path.resolve(root, "worker.ts"), "utf8")
         .replace("./worker-ads-revenue", "./__worker_ads_revenue_probe.mjs")
         .replace("./worker-ads", "./__worker_ads_probe.mjs")
+        .replace("./worker-vast", "./__worker_vast_probe.mjs")
         .replace("./worker-bff", "./__worker_bff_probe.mjs")
         .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
         .replace("./worker-geo", "./__worker_geo_probe.mjs")
@@ -1999,6 +2009,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         .readFileSync(path.resolve(root, "worker.ts"), "utf8")
         .replace("./worker-ads-revenue", "./__worker_ads_revenue_probe.mjs")
         .replace("./worker-ads", "./__worker_ads_probe.mjs")
+        .replace("./worker-vast", "./__worker_vast_probe.mjs")
         .replace("./worker-bff", "./__worker_bff_probe.mjs")
         .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
         .replace("./worker-geo", "./__worker_geo_probe.mjs")
@@ -3109,6 +3120,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         .readFileSync(path.resolve(root, "worker.ts"), "utf8")
         .replace("./worker-ads-revenue", "./__worker_ads_revenue_probe.mjs")
         .replace("./worker-ads", "./__worker_ads_probe.mjs")
+        .replace("./worker-vast", "./__worker_vast_probe.mjs")
         .replace("./worker-bff", "./__worker_bff_probe.mjs")
         .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
         .replace("./worker-geo", "./__worker_geo_probe.mjs")
@@ -3577,6 +3589,186 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.ok(getSetCookies(healedRes).some((c) => c.startsWith("__Host-sk_session=")));
         const healedJson = await healedRes.json();
         assert.equal(healedJson[0]?.id, "rec-ok");
+
+        // 19) In-Stream Video Ads (YouTube-style Hybrid VAST + Overlay, SSRF/VPAID guards, CSP)
+        const vastMod = await import(pathToFileURL(vastProbeFile).href);
+        const adsModForVast = await import(pathToFileURL(adsProbeFile).href);
+        const adsClientForVast = await import(pathToFileURL(adsClientProbeFile).href);
+
+        // Duration & skip offset parsers
+        assert.equal(vastMod.parseVastDurationSeconds("00:00:15"), 15);
+        assert.equal(vastMod.parseVastDurationSeconds("00:01:30.5"), 90.5);
+        assert.equal(vastMod.parseVastDurationSeconds("invalid"), null);
+        assert.equal(vastMod.parseVastSkipOffsetSeconds("00:00:05", 30), 5);
+        assert.equal(vastMod.parseVastSkipOffsetSeconds("25%", 20), 5);
+
+        // Multi-hop Wrapper -> InLine resolution merges impressions + rejects VPAID + chooses MP4
+        const wrapperXml = `<?xml version="1.0" encoding="UTF-8"?>
+<VAST version="4.2">
+  <Ad id="wrap1">
+    <Wrapper>
+      <Impression><![CDATA[https://track.adnet.example/imp-wrapper]]></Impression>
+      <VASTAdTagURI><![CDATA[https://vast.adnet.example/inline.xml]]></VASTAdTagURI>
+      <Creatives><Creative><Linear><TrackingEvents>
+        <Tracking event="start"><![CDATA[https://track.adnet.example/start-wrapper]]></Tracking>
+      </TrackingEvents></Linear></Creative></Creatives>
+    </Wrapper>
+  </Ad>
+</VAST>`;
+        const inlineXml = `<?xml version="1.0" encoding="UTF-8"?>
+<VAST version="4.2">
+  <Ad id="inl1">
+    <InLine>
+      <AdTitle><![CDATA[Cloud Hosting Promo]]></AdTitle>
+      <Impression><![CDATA[https://track.adnet.example/imp-inline]]></Impression>
+      <Impression><![CDATA[http://insecure.example/ignored]]></Impression>
+      <Creatives><Creative><Linear skipoffset="00:00:05">
+        <Duration>00:00:15</Duration>
+        <TrackingEvents>
+          <Tracking event="start"><![CDATA[https://track.adnet.example/start-inline]]></Tracking>
+          <Tracking event="firstQuartile"><![CDATA[https://track.adnet.example/q1]]></Tracking>
+          <Tracking event="midpoint"><![CDATA[https://track.adnet.example/mid]]></Tracking>
+          <Tracking event="thirdQuartile"><![CDATA[https://track.adnet.example/q3]]></Tracking>
+          <Tracking event="complete"><![CDATA[https://track.adnet.example/done]]></Tracking>
+          <Tracking event="skip"><![CDATA[https://track.adnet.example/skip]]></Tracking>
+        </TrackingEvents>
+        <VideoClicks>
+          <ClickThrough><![CDATA[https://sponsor.example.com/offer?src=sk]]></ClickThrough>
+          <ClickTracking><![CDATA[https://track.adnet.example/click]]></ClickTracking>
+        </VideoClicks>
+        <MediaFiles>
+          <MediaFile delivery="progressive" type="application/javascript" apiFramework="VPAID"><![CDATA[https://evil.example/vpaid.js]]></MediaFile>
+          <MediaFile delivery="progressive" type="video/mp4" apiFramework="VPAID"><![CDATA[https://evil.example/vpaid.mp4]]></MediaFile>
+          <MediaFile delivery="streaming" type="video/mp4"><![CDATA[https://cdn.adnet.example/hls.m3u8]]></MediaFile>
+          <MediaFile delivery="progressive" type="video/webm" width="640" height="360" bitrate="700"><![CDATA[https://cdn.adnet.example/ad.webm]]></MediaFile>
+          <MediaFile delivery="progressive" type="video/mp4" width="1280" height="720" bitrate="1400"><![CDATA[https://cdn.adnet.example/ad-720p.mp4]]></MediaFile>
+        </MediaFiles>
+      </Linear></Creative></Creatives>
+    </InLine>
+  </Ad>
+</VAST>`;
+
+        const mockVastFetch = async (u) => {
+          const s = String(u);
+          if (s === "https://vast.adnet.example/wrapper.xml") {
+            return new Response(wrapperXml, {
+              status: 200,
+              headers: { "Content-Type": "application/xml" },
+            });
+          }
+          if (s === "https://vast.adnet.example/inline.xml") {
+            return new Response(inlineXml, {
+              status: 200,
+              headers: { "Content-Type": "application/xml" },
+            });
+          }
+          if (s === "https://vast.adnet.example/ssrf-redirect.xml") {
+            return new Response("", {
+              status: 302,
+              headers: { Location: "http://127.0.0.1:8080/internal" },
+            });
+          }
+          return new Response("", { status: 404 });
+        };
+
+        const vastRes = await vastMod.resolveVastTag(
+          "https://vast.adnet.example/wrapper.xml",
+          "preroll",
+          mockVastFetch,
+        );
+        assert.equal(vastRes.ok, true);
+        assert.equal(vastRes.creative.mediaUrl, "https://cdn.adnet.example/ad-720p.mp4");
+        assert.equal(vastRes.creative.mediaType, "video/mp4");
+        assert.equal(vastRes.creative.durationSeconds, 15);
+        assert.equal(vastRes.creative.skipOffsetSeconds, 5);
+        assert.equal(vastRes.creative.adTitle, "Cloud Hosting Promo");
+        assert.equal(vastRes.creative.clickThroughUrl, "https://sponsor.example.com/offer?src=sk");
+        assert.deepEqual(vastRes.creative.impressions, [
+          "https://track.adnet.example/imp-wrapper",
+          "https://track.adnet.example/imp-inline",
+        ]);
+        assert.deepEqual(vastRes.creative.tracking.start, [
+          "https://track.adnet.example/start-wrapper",
+          "https://track.adnet.example/start-inline",
+        ]);
+        assert.deepEqual(vastRes.creative.tracking.skip, ["https://track.adnet.example/skip"]);
+
+        // SSRF redirect to loopback is strictly blocked
+        const ssrfRes = await vastMod.resolveVastTag(
+          "https://vast.adnet.example/ssrf-redirect.xml",
+          "preroll",
+          mockVastFetch,
+        );
+        assert.equal(ssrfRes.ok, false);
+        assert.equal(ssrfRes.reason, "unsafe_redirect");
+
+        // Worker config exposes sanitized player metadata without leaking raw VAST tag URLs
+        const vastEnv = {
+          ADS_ENABLED: "true",
+          ADS_FRAME_ORIGIN: "https://ads.streamkeeper.loc.cc",
+          ADS_ADSTERRA_HOST: "bicea.org/22",
+          ADS_ADSTERRA_RECT_KEY: "a1b2c3d4e5f6a7b8c9d0e1f2",
+          ADS_VAST_PREROLL_URL: "https://vast.adnet.example/wrapper.xml",
+          ADS_PLAYER_MODE: "hybrid",
+          ADS_PLAYER_SKIP_SECONDS: "6",
+          ADS_PLAYER_COOLDOWN_MINUTES: "12",
+          ADS_PLAYER_MIDROLL_MINUTES: "15",
+        };
+        const pubVast = adsModForVast.getPublicAdsConfig(vastEnv, "US");
+        assert.ok(pubVast && pubVast.player);
+        assert.equal(pubVast.player.mode, "hybrid");
+        assert.equal(pubVast.player.hasVastPreroll, true);
+        assert.equal(pubVast.player.skipSeconds, 6);
+        assert.equal(pubVast.player.cooldownMinutes, 12);
+        assert.equal(pubVast.player.midrollMinutes, 15);
+        assert.equal(JSON.stringify(pubVast).includes("vast.adnet.example"), false);
+
+        // Client parsePublicAdsConfig round-trips player metadata & resolves player_instream as 300x250 rect
+        const parsedClientAds = adsClientForVast.parsePublicAdsConfig(pubVast);
+        assert.deepEqual(parsedClientAds?.player, pubVast.player);
+        const instreamPlan = adsClientForVast.resolveAdRenderPlan(
+          "player_instream",
+          parsedClientAds,
+          "unset",
+          false,
+          "dark",
+        );
+        assert.equal(instreamPlan.kind, "iframe");
+        assert.equal(instreamPlan.width, 300);
+        assert.equal(instreamPlan.height, 250);
+
+        // /bff/vast endpoint returns resolved creative & rejects non-GET + SafeFrame lockdown blocks /bff/vast
+        const bffVastRes = await vastMod.handleVastRequest(
+          new Request("https://streamkeeper.loc.cc/bff/vast?slot=preroll", { method: "GET" }),
+          new URL("https://streamkeeper.loc.cc/bff/vast?slot=preroll"),
+          vastEnv,
+          mockVastFetch,
+        );
+        assert.equal(bffVastRes.status, 200);
+        const bffVastJson = await bffVastRes.json();
+        assert.equal(bffVastJson.ok, true);
+        assert.equal(bffVastJson.creative.mediaUrl, "https://cdn.adnet.example/ad-720p.mp4");
+
+        const bffVastPost = await vastMod.handleVastRequest(
+          new Request("https://streamkeeper.loc.cc/bff/vast", { method: "POST" }),
+          new URL("https://streamkeeper.loc.cc/bff/vast"),
+          vastEnv,
+          mockVastFetch,
+        );
+        assert.equal(bffVastPost.status, 405);
+
+        const safeFrameVastLock = adsModForVast.handleSafeFrameHostLockdown(
+          new Request("https://ads.streamkeeper.loc.cc/bff/vast"),
+          new URL("https://ads.streamkeeper.loc.cc/bff/vast"),
+          vastEnv,
+        );
+        assert.ok(safeFrameVastLock && safeFrameVastLock.status === 404);
+
+        // Dynamic CSP appends https: to media-src ONLY when VAST is active
+        const mediaCsp = adsModForVast.appendVastMediaSrcToCsp(
+          "default-src 'self'; media-src 'self' blob:; frame-src 'self'",
+        );
+        assert.match(mediaCsp, /media-src 'self' blob: https:;/);
       } finally {
         fs.rmSync(seoMainFile, { force: true });
       }
@@ -3590,6 +3782,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     fs.rmSync(r2ProbeFile, rmOpts);
     fs.rmSync(geoProbeFile, rmOpts);
     fs.rmSync(adsProbeFile, rmOpts);
+    fs.rmSync(vastProbeFile, rmOpts);
     fs.rmSync(adsRevenueProbeFile, rmOpts);
     fs.rmSync(adsClientProbeFile, rmOpts);
     fs.rmSync(seoLocalesProbeFile, rmOpts);

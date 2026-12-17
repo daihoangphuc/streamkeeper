@@ -91,6 +91,14 @@ export interface AdStackHealthSnapshot {
     renew: number;
     export: number;
   };
+  playerAds?: {
+    mode: "off" | "overlay" | "vast" | "hybrid";
+    hasVastPreroll: boolean;
+    hasVastMidroll: boolean;
+    skipSeconds: number;
+    cooldownMinutes: number;
+    midrollMinutes: number;
+  };
   seo?: {
     indexNowConfigured: boolean;
     googleVerificationConfigured: boolean;
@@ -298,6 +306,23 @@ function buildAdStackHealth(env: AdsRevenueEnv): AdStackHealthSnapshot {
       renew: pub?.renewGateSeconds ?? 0,
       export: pub?.exportGateSeconds ?? 0,
     },
+    playerAds: pub?.player
+      ? {
+          mode: pub.player.mode,
+          hasVastPreroll: pub.player.hasVastPreroll,
+          hasVastMidroll: pub.player.hasVastMidroll,
+          skipSeconds: pub.player.skipSeconds,
+          cooldownMinutes: pub.player.cooldownMinutes,
+          midrollMinutes: pub.player.midrollMinutes,
+        }
+      : {
+          mode: "off",
+          hasVastPreroll: false,
+          hasVastMidroll: false,
+          skipSeconds: 0,
+          cooldownMinutes: 0,
+          midrollMinutes: 0,
+        },
     seo: {
       indexNowConfigured: /^[A-Za-z0-9-]{8,128}$/.test((env.SEO_INDEXNOW_KEY ?? "").trim()),
       googleVerificationConfigured: /^[A-Za-z0-9._-]{8,128}$/.test(

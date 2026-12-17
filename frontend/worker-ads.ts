@@ -53,8 +53,31 @@ export interface AdsEnv {
   ADS_RENEW_GATE_SECONDS?: string;
   /** Countdown seconds (0-15) in MP4 Export support dialog when an active ad unit is configured. */
   ADS_EXPORT_GATE_SECONDS?: string;
+  /** In-stream video player ad mode: "hybrid" (default) | "vast" | "overlay" | "off". */
+  ADS_PLAYER_MODE?: string;
+  /** Server-side HTTPS VAST 2.0-4.2 XML tag URL for pre-roll video ads (never leaked to client). */
+  ADS_VAST_PREROLL_URL?: string;
+  /** Optional separate HTTPS VAST XML tag URL for mid-roll video ads (falls back to pre-roll URL). */
+  ADS_VAST_MIDROLL_URL?: string;
+  /** Seconds before Skip Ad unlocks (3-15, default 5). */
+  ADS_PLAYER_SKIP_SECONDS?: string;
+  /** Minimum minutes between pre-roll breaks across video switches (0-120, default 15). */
+  ADS_PLAYER_COOLDOWN_MINUTES?: string;
+  /** Actual watched minutes between mid-roll breaks on >=20m videos (0=off, 5-60, default 0). */
+  ADS_PLAYER_MIDROLL_MINUTES?: string;
   /** Optional raw `/ads.txt` contents configured directly via Cloudflare Dashboard vars. */
   ADS_TXT?: string;
+}
+
+export type PlayerAdMode = "off" | "overlay" | "vast" | "hybrid";
+
+export interface PublicPlayerAdsConfig {
+  mode: Exclude<PlayerAdMode, "off">;
+  hasVastPreroll: boolean;
+  hasVastMidroll: boolean;
+  skipSeconds: number;
+  cooldownMinutes: number;
+  midrollMinutes: number;
 }
 
 export interface PublicAdSponsorConfig {
@@ -87,6 +110,7 @@ export interface PublicAdsConfig {
   sponsor?: PublicAdSponsorConfig;
   renewGateSeconds: number;
   exportGateSeconds: number;
+  player?: PublicPlayerAdsConfig;
 }
 
 export type AdFrameFormat = "banner" | "mobile" | "rect" | "native";
@@ -169,6 +193,14 @@ function sanitizeAadsId(raw: string | undefined): string | undefined {
   return val && AADS_ID_RE.test(val) ? val : undefined;
 }
 
+function clampInt(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const trimmed = raw?.trim();
+  if (!trimmed) return fallback;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(parsed)));
+}
+
 function isSafePublicHostname(host: string): boolean {
   const val = host.trim().toLowerCase();
   if (!val || !SAFE_HOSTNAME_RE.test(val)) return false;
@@ -177,11 +209,96 @@ function isSafePublicHostname(host: string): boolean {
     val.endsWith(".localhost") ||
     val.endsWith(".local") ||
     val.endsWith(".internal") ||
+    val.includes(":") ||
     /^\d+\.\d+\.\d+\.\d+$/.test(val)
   ) {
     return false;
   }
   return true;
+}
+
+/**
+ * Validate a public HTTPS URL (path + query allowed; no credentials, fragments,
+ * localhost, private IPs, or non-HTTPS schemes). Used for VAST tags & media URLs.
+ */
+export function sanitizePublicHttpsUrl(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || /[\s\\]/.test(trimmed)) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    return undefined;
+  }
+  if (!isSafePublicHostname(parsed.hostname)) {
+    return undefined;
+  }
+  parsed.hash = "";
+  return parsed.toString();
+}
+
+export function resolvePlayerAdsConfig(env: AdsEnv): PublicPlayerAdsConfig | undefined {
+  if (parseOptionalBool(env.ADS_ENABLED) === false) {
+    return undefined;
+  }
+  const rawMode = (env.ADS_PLAYER_MODE ?? "").trim().toLowerCase();
+  if (rawMode === "off" || rawMode === "false" || rawMode === "0" || rawMode === "none") {
+    return undefined;
+  }
+
+  const hasVastPreroll = Boolean(sanitizePublicHttpsUrl(env.ADS_VAST_PREROLL_URL));
+  const hasVastMidroll = Boolean(
+    sanitizePublicHttpsUrl(env.ADS_VAST_MIDROLL_URL) || hasVastPreroll,
+  );
+  const hasVast = hasVastPreroll || Boolean(sanitizePublicHttpsUrl(env.ADS_VAST_MIDROLL_URL));
+
+  const hasOverlayUnit = Boolean(
+    sanitizeAadsId(env.ADS_AADS_RECT_ID) ||
+    sanitizeAadsId(env.ADS_AADS_BANNER_ID) ||
+    resolveAdsterraUnit(env.ADS_ADSTERRA_RECT_KEY, env.ADS_ADSTERRA_HOST) ||
+    sanitizeSponsor(env),
+  );
+
+  let mode: Exclude<PlayerAdMode, "off">;
+  if (rawMode === "vast") {
+    if (!hasVast) return undefined;
+    mode = "vast";
+  } else if (rawMode === "overlay") {
+    if (!hasOverlayUnit) return undefined;
+    mode = "overlay";
+  } else {
+    if (!hasVast && !hasOverlayUnit) return undefined;
+    mode = hasVast ? "hybrid" : "overlay";
+  }
+
+  const rawMidroll = clampInt(env.ADS_PLAYER_MIDROLL_MINUTES, 0, 0, 60);
+  return {
+    mode,
+    hasVastPreroll,
+    hasVastMidroll,
+    skipSeconds: clampInt(env.ADS_PLAYER_SKIP_SECONDS, 5, 3, 15),
+    cooldownMinutes: clampInt(env.ADS_PLAYER_COOLDOWN_MINUTES, 15, 0, 120),
+    midrollMinutes: rawMidroll > 0 && rawMidroll < 5 ? 5 : rawMidroll,
+  };
+}
+
+/**
+ * Append `https:` to `media-src` ONLY when server-side VAST video ads are active
+ * so third-party MP4/WebM ad creatives play cleanly without weakening static `_headers`
+ * for deployments that do not use VAST.
+ */
+export function appendVastMediaSrcToCsp(cspHeader: string): string {
+  if (!cspHeader) return cspHeader;
+  return cspHeader.replace(/\bmedia-src\s+([^;]+)/i, (match, sources: string) => {
+    const tokens = sources.trim().split(/\s+/);
+    if (tokens.includes("https:")) {
+      return match;
+    }
+    return `media-src ${sources.trim()} https:`;
+  });
 }
 
 /**
@@ -497,8 +614,10 @@ export function getPublicAdsConfig(
   const hasAdsterra = Boolean(adsterraBanner || adsterraMobile || adsterraRect || adsterraNative);
 
   const sponsor = sanitizeSponsor(env);
+  const player = resolvePlayerAdsConfig(env);
+  const hasVast = Boolean(player && (player.hasVastPreroll || player.hasVastMidroll));
 
-  if (!hasAads && !hasAdsterra && !sponsor) {
+  if (!hasAads && !hasAdsterra && !sponsor && !hasVast) {
     return null;
   }
 
@@ -508,7 +627,7 @@ export function getPublicAdsConfig(
 
   return {
     enabled: true,
-    hasCookieProviders: hasAdsterra,
+    hasCookieProviders: hasAdsterra || hasVast,
     requiresConsent: requiresAdConsentForCountry(requestCountry, env.ADS_FORCE_CONSENT),
     ...(frameOrigin ? { frameOrigin } : {}),
     ...(hasAads
@@ -532,6 +651,7 @@ export function getPublicAdsConfig(
     ...(sponsor ? { sponsor } : {}),
     renewGateSeconds: clampGateSeconds(env.ADS_RENEW_GATE_SECONDS, defaultGate),
     exportGateSeconds: clampGateSeconds(env.ADS_EXPORT_GATE_SECONDS, defaultGate),
+    ...(player ? { player } : {}),
   };
 }
 

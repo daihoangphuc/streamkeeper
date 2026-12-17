@@ -673,6 +673,180 @@ await test("player and recordings regressions", async () => {
         `${rel} must render the shared PaginationBar component`,
       );
     }
+
+    // 12) YouTube-style In-Stream Video Ads (frequency cap, ad-free tiers, mid-roll & lazy UI)
+    const adsCfgProbe = transpileProbe("src/lib/ads-config.ts", "src/lib/__ads_cfg_probe.mjs");
+    probeFiles.push(adsCfgProbe);
+    const playerAdsRaw = fs
+      .readFileSync(path.resolve(root, "src/lib/player-ads.ts"), "utf8")
+      .replace(`from "@/lib/ads-config"`, `from "${pathToFileURL(adsCfgProbe).href}"`);
+    const playerAdsJs = ts.transpileModule(playerAdsRaw, {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const playerAdsProbe = path.resolve(probeDir, "__player_ads_probe.mjs");
+    fs.writeFileSync(playerAdsProbe, playerAdsJs);
+    probeFiles.push(playerAdsProbe);
+    const pAds = await import(pathToFileURL(playerAdsProbe).href);
+
+    const hybridAds = {
+      enabled: true,
+      hasCookieProviders: true,
+      requiresConsent: false,
+      frameOrigin: "https://ads.streamkeeper.loc.cc",
+      adsterra: { hasRect: true },
+      renewGateSeconds: 5,
+      exportGateSeconds: 5,
+      player: {
+        mode: "hybrid",
+        hasVastPreroll: true,
+        hasVastMidroll: true,
+        skipSeconds: 5,
+        cooldownMinutes: 15,
+        midrollMinutes: 15,
+      },
+    };
+
+    // Paid / Admin users NEVER see in-stream ads
+    assert.equal(
+      pAds.evaluatePlayerAdBreak({
+        slot: "preroll",
+        adsConfig: hybridAds,
+        consent: "unset",
+        isAdFreeUser: true,
+        nowMs: 1_000_000,
+        lastAdAtMs: 0,
+      }).eligible,
+      false,
+    );
+
+    // Free non-EEA user gets Hybrid (VAST + Overlay fallback) on first play
+    assert.deepEqual(
+      pAds.evaluatePlayerAdBreak({
+        slot: "preroll",
+        adsConfig: hybridAds,
+        consent: "unset",
+        isAdFreeUser: false,
+        nowMs: 1_000_000,
+        lastAdAtMs: 0,
+      }),
+      { eligible: true, tryVast: true, allowOverlayFallback: true, skipSeconds: 5 },
+    );
+
+    // Pre-roll respects 15-minute cooldown across video switches
+    assert.equal(
+      pAds.evaluatePlayerAdBreak({
+        slot: "preroll",
+        adsConfig: hybridAds,
+        consent: "unset",
+        isAdFreeUser: false,
+        nowMs: 1_000_000 + 10 * 60_000,
+        lastAdAtMs: 1_000_000,
+      }).eligible,
+      false,
+    );
+    assert.equal(
+      pAds.evaluatePlayerAdBreak({
+        slot: "preroll",
+        adsConfig: hybridAds,
+        consent: "unset",
+        isAdFreeUser: false,
+        nowMs: 1_000_000 + 16 * 60_000,
+        lastAdAtMs: 1_000_000,
+      }).eligible,
+      true,
+    );
+
+    // EEA visitor without cookie opt-in does NOT trigger cookie VAST/Adsterra
+    assert.equal(
+      pAds.evaluatePlayerAdBreak({
+        slot: "preroll",
+        adsConfig: { ...hybridAds, requiresConsent: true },
+        consent: "unset",
+        isAdFreeUser: false,
+        nowMs: 1_000_000,
+        lastAdAtMs: 0,
+      }).eligible,
+      false,
+    );
+
+    // Mid-roll skips short videos (<20m), skips near-end (<90s left), and fires on long continuous watch
+    assert.equal(
+      pAds.evaluatePlayerAdBreak({
+        slot: "midroll",
+        adsConfig: hybridAds,
+        consent: "unset",
+        isAdFreeUser: false,
+        durationSeconds: 900,
+        currentTimeSeconds: 600,
+        watchedSecondsSinceLastAd: 900,
+        midrollsShown: 0,
+      }).eligible,
+      false,
+    );
+    assert.equal(
+      pAds.evaluatePlayerAdBreak({
+        slot: "midroll",
+        adsConfig: hybridAds,
+        consent: "unset",
+        isAdFreeUser: false,
+        durationSeconds: 2400,
+        currentTimeSeconds: 2350,
+        watchedSecondsSinceLastAd: 950,
+        midrollsShown: 0,
+      }).eligible,
+      false,
+    );
+    assert.equal(
+      pAds.evaluatePlayerAdBreak({
+        slot: "midroll",
+        adsConfig: hybridAds,
+        consent: "unset",
+        isAdFreeUser: false,
+        durationSeconds: 2400,
+        currentTimeSeconds: 920,
+        watchedSecondsSinceLastAd: 905,
+        midrollsShown: 0,
+      }).eligible,
+      true,
+    );
+    assert.equal(
+      pAds.evaluatePlayerAdBreak({
+        slot: "midroll",
+        adsConfig: hybridAds,
+        consent: "unset",
+        isAdFreeUser: false,
+        durationSeconds: 7200,
+        currentTimeSeconds: 4000,
+        watchedSecondsSinceLastAd: 1000,
+        midrollsShown: 4,
+      }).eligible,
+      false,
+    );
+
+    // Payload parser rejects non-HTTPS or script MIME
+    assert.equal(
+      pAds.parseVastCreativePayload({
+        mediaUrl: "http://insecure.example/ad.mp4",
+        mediaType: "video/mp4",
+      }),
+      null,
+    );
+    assert.equal(
+      pAds.parseVastCreativePayload({
+        mediaUrl: "https://cdn.example/vpaid.js",
+        mediaType: "application/javascript",
+      }),
+      null,
+    );
+
+    // Architectural wiring checks: lazy overlay in video-player.tsx + adFree passed from recordings.$id.tsx
+    const videoPlayerSrc = fs.readFileSync(
+      path.resolve(root, "src/components/video-player.tsx"),
+      "utf8",
+    );
+    assert.match(videoPlayerSrc, /LazyPlayerAdOverlay/);
+    assert.match(videoPlayerSrc, /usePlayerAdBreak\(/);
+    assert.match(recordingDetailSrc, /adFree=\{isAdFreeUser\}/);
   } finally {
     for (const file of probeFiles) {
       fs.rmSync(file, { force: true });

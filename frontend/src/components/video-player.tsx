@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef } from "react";
 
 import { PlayerControls } from "@/components/player/player-controls";
 import { PlayerFooterBar, PlayerOverlays } from "@/components/player/player-overlays";
 import { PlayerTimeline } from "@/components/player/player-timeline";
 import { getPlayerLabels, type RecordingPlayerProps } from "@/components/player/player-types";
 import { useHlsPlayer } from "@/components/player/use-hls-player";
+import { usePlayerAdBreak } from "@/components/player/use-player-ad-break";
 import { usePlayerShortcuts } from "@/components/player/use-player-shortcuts";
 import { usePlayerUi } from "@/components/player/use-player-ui";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+
+const LazyPlayerAdOverlay = lazy(() =>
+  import("@/components/player/player-ad-overlay").then((m) => ({ default: m.PlayerAdOverlay })),
+);
 
 /**
  * Trinh phat cho trang chi tiet ban ghi.
@@ -27,6 +32,8 @@ export function RecordingPlayer({
   title,
   artist,
   isAdmin = false,
+  adFree,
+  billingVisible = false,
   onDurationResolved,
   className,
 }: RecordingPlayerProps) {
@@ -61,6 +68,18 @@ export function RecordingPlayer({
     controlsShownRef: controlsShownStateRef,
   });
 
+  const adBreak = usePlayerAdBreak({
+    recordingId,
+    adFree: adFree ?? isAdmin,
+    videoRef: player.videoRef,
+    hasStarted: player.hasStarted,
+    isPlaying: player.isPlaying,
+    loading: player.loading,
+    hasError: Boolean(player.error),
+    duration: player.duration,
+    rawTogglePlay: player.togglePlay,
+  });
+
   const ui = usePlayerUi({
     playerRef,
     videoRef: player.videoRef,
@@ -68,7 +87,7 @@ export function RecordingPlayer({
     isBuffering: player.isBuffering,
     hasError: Boolean(player.error),
     isEnded: player.isEnded,
-    onTogglePlay: player.togglePlay,
+    onTogglePlay: adBreak.togglePlayWithAds,
     onSeekBy: player.seekBy,
   });
 
@@ -88,7 +107,7 @@ export function RecordingPlayer({
     mutedRef: player.mutedRef,
     playbackRateRef: player.playbackRateRef,
     seekToSecondsRef: player.seekToSecondsRef,
-    togglePlay: player.togglePlay,
+    togglePlay: adBreak.togglePlayWithAds,
     seekBy: player.seekBy,
     toggleFullscreen: ui.toggleFullscreen,
     togglePip: ui.togglePip,
@@ -98,6 +117,7 @@ export function RecordingPlayer({
     revealControls: ui.revealControls,
     showSeekFeedback: ui.showSeekFeedback,
     labels,
+    disabled: Boolean(adBreak.activeBreak),
   });
 
   const { retryPlayback } = player;
@@ -181,7 +201,7 @@ export function RecordingPlayer({
           seekFeedback={ui.seekFeedback}
           isSpeedBoosted={ui.isSpeedBoosted}
           resumePrompt={player.resumePrompt}
-          onTogglePlay={player.togglePlay}
+          onTogglePlay={adBreak.togglePlayWithAds}
           onRestartFromZero={player.restartFromZero}
           onDismissResume={player.dismissResumePrompt}
           onRetry={handleRetry}
@@ -189,7 +209,20 @@ export function RecordingPlayer({
           labels={labels}
         />
 
-        {!player.loading && !player.error ? (
+        {adBreak.activeBreak ? (
+          <Suspense fallback={null}>
+            <LazyPlayerAdOverlay
+              activeBreak={adBreak.activeBreak}
+              initialMuted={player.isMuted}
+              initialVolume={player.volume}
+              billingVisible={billingVisible}
+              onComplete={adBreak.finishAdBreak}
+              onVastErrorFallback={adBreak.handleVastPlaybackError}
+            />
+          </Suspense>
+        ) : null}
+
+        {!player.loading && !player.error && !adBreak.activeBreak ? (
           <div
             className={cn(
               "absolute inset-x-0 bottom-0 z-30 flex flex-col gap-0.5 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-2.5 pb-1.5 pt-6 text-white transition-opacity duration-200 sm:gap-1 sm:px-4 sm:pb-3 sm:pt-10",
@@ -235,7 +268,7 @@ export function RecordingPlayer({
               isAudioOnly={player.isAudioOnly}
               isPip={player.isPip}
               isFullscreen={ui.isFullscreen}
-              onTogglePlay={player.togglePlay}
+              onTogglePlay={adBreak.togglePlayWithAds}
               onApplyMuted={player.applyMuted}
               onApplyVolume={player.applyVolume}
               onApplyPlaybackRate={player.applyPlaybackRate}

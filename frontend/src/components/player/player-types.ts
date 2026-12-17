@@ -14,6 +14,10 @@ export type RecordingPlayerProps = {
   title?: string;
   artist?: string;
   isAdmin?: boolean;
+  /** True for Admin or paid tiers (Pro/Studio/Unlimited) who never see in-stream ads. */
+  adFree?: boolean;
+  /** Whether billing / pricing page is visible (controls "Watch ad-free" CTA inside ad HUD). */
+  billingVisible?: boolean;
   onDurationResolved?: (durationSeconds: number) => void;
   className?: string;
 };

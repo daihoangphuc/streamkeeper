@@ -46,6 +46,14 @@ export interface BffPublicAdsSnapshot {
   sponsor?: { url: string; title: string; desc: string; cta: string; badge?: string };
   renewGateSeconds: number;
   exportGateSeconds: number;
+  player?: {
+    mode: "overlay" | "vast" | "hybrid";
+    hasVastPreroll: boolean;
+    hasVastMidroll: boolean;
+    skipSeconds: number;
+    cooldownMinutes: number;
+    midrollMinutes: number;
+  };
 }
 
 export type BffSessionMode = "api_key" | "google";

@@ -24,6 +24,7 @@ export function usePlayerShortcuts({
   revealControls,
   showSeekFeedback,
   labels,
+  disabled = false,
 }: {
   playerRef: RefObject<HTMLDivElement | null>;
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -41,8 +42,10 @@ export function usePlayerShortcuts({
   revealControls: () => void;
   showSeekFeedback: (text: string) => void;
   labels: PlayerLabels;
+  disabled?: boolean;
 }) {
   useEffect(() => {
+    if (disabled) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (
@@ -195,5 +198,6 @@ export function usePlayerShortcuts({
     revealControls,
     showSeekFeedback,
     labels,
+    disabled,
   ]);
 }

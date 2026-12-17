@@ -133,7 +133,7 @@ function findCachedRecording(recordingId: string): RecordingOut | undefined {
 function RecordingDetail() {
   const tr = useT();
   const lang = useLang();
-  const { canExportMp4, isAdmin, isPlanExpired, freeCheckinEnabled } = useCurrentUser();
+  const { canExportMp4, isAdmin, isPlanExpired, freeCheckinEnabled, planTier } = useCurrentUser();
   const { billingVisible } = useBillingVisibility();
   const adsConfig = useAdsConfig();
   const adConsent = useAdConsent();
@@ -145,6 +145,9 @@ function RecordingDetail() {
   const inspectEmail = isAdmin ? (routeSearch.inspectEmail ?? null) : null;
   const isUserPreview = Boolean(inspectUserId && routeSearch.preview === "user");
   const showAdminUi = isAdmin && !isUserPreview;
+  const isAdFreeUser =
+    showAdminUi ||
+    (!isUserPreview && (planTier === "pro" || planTier === "studio" || planTier === "unlimited"));
 
   useEffect(() => {
     preloadHlsModule();
@@ -1025,6 +1028,8 @@ function RecordingDetail() {
               title={displayTitle}
               artist={target ? target.display_name || `@${target.username}` : undefined}
               isAdmin={showAdminUi}
+              adFree={isAdFreeUser}
+              billingVisible={billingVisible}
               onDurationResolved={handleDurationResolved}
             />
             <div className="space-y-4 border-t border-border-subtle p-4 sm:p-5">
