@@ -782,6 +782,7 @@ async def test_foreground_cut_through_pauses_background_prefetch_and_lookahead_u
             while not os.path.exists(store.cache_path_for(f"{prefix}/seg_00051.ts")) and time.monotonic() < deadline:
                 await asyncio.sleep(0.02)
             assert os.path.exists(store.cache_path_for(f"{prefix}/seg_00051.ts"))
+            await _settle_bg_tasks()
     finally:
         await _settle_bg_tasks()
         async with engine.begin() as conn:
@@ -855,6 +856,176 @@ async def test_tg_obj_mem_cache_eliminates_duplicate_db_lookup_and_invalidates_o
             # Deleting cache entries must invalidate the RAM metadata snapshot
             await store._remove_cache_entries_batch([key])
             assert tm._get_cached_tg_obj(store, key) is None
+    finally:
+        await _settle_bg_tasks()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_cut_through_sets_content_length_and_protects_inflight_writer_from_cancellation():
+    """Cut-through streaming (both joined and direct) must emit Content-Length so downstream
+    proxies/Edge Cache can detect truncation, and stale-task cancellation must NEVER cancel
+    an active background _InFlightSegment writer that still has foreground readers."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = _settings(tmpdir)
+            store = TelegramStorage(settings)
+            await store.ensure_bucket()
+
+            prefix = "twitch/qoe/protect-inflight"
+            key = f"{prefix}/seg_00044.m4s"
+            chunk1 = b"F" * 131072
+            chunk2 = b"M" * 131072
+            payload = chunk1 + chunk2
+            await _seed_object(
+                storage_key=key,
+                file_id="tg_qoe_protect_44",
+                state="uploaded",
+                size_bytes=len(payload),
+                content_type="video/iso.segment",
+                file_path_cache="/nonexistent/bot-api/documents/file_protect_44.m4s",
+                file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+
+            chunk1_yielded = asyncio.Event()
+            allow_chunk2 = asyncio.Event()
+
+            async def staggered_stream(_file_path, chunk_size=524288):
+                # .m4s segments must use 512 KiB chunks to cut hls.js MP4Demuxer O(N^2) copies 4x
+                assert chunk_size == tm._FMP4_STREAM_CHUNK_BYTES
+                yield chunk1
+                chunk1_yielded.set()
+                await allow_chunk2.wait()
+                yield chunk2
+
+            store.client.stream_file = staggered_stream
+
+            # Background warm_seek_cache starts downloading seg_00044.m4s
+            await tm.warm_seek_cache(store, f"{prefix}/index.m3u8", settings, target_segment=44, window=0)
+            await asyncio.wait_for(chunk1_yielded.wait(), timeout=2.0)
+            deadline = time.monotonic() + 2.0
+            while (
+                key not in tm._INFLIGHT_SEGMENTS
+                or tm._INFLIGHT_SEGMENTS[key].bytes_written < len(chunk1)
+            ) and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+
+            req = Request(
+                scope={
+                    "type": "http",
+                    "method": "GET",
+                    "headers": [(b"x-sk-progressive", b"1")],
+                    "query_string": b"",
+                }
+            )
+            resp = await asyncio.wait_for(
+                tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req),
+                timeout=1.0,
+            )
+            assert isinstance(resp, StreamingResponse)
+            assert resp.headers.get("Content-Length") == str(len(payload))
+
+            it = resp.body_iterator
+            assert await asyncio.wait_for(anext(it), timeout=1.0) == chunk1
+
+            # Trigger BOTH distant same-prefix cancellation AND cross-prefix stale cancellation
+            # while the foreground viewer is still reading seg_00044.m4s!
+            tm._cancel_distant_same_prefix_tasks(prefix, 60)
+            tm._cancel_stale_background_tasks("twitch/qoe/other-video")
+            await asyncio.sleep(0.05)
+
+            # Writer must STILL be alive and finish delivering chunk2 intact (no mid-stream truncation!)
+            allow_chunk2.set()
+            assert await asyncio.wait_for(anext(it), timeout=1.0) == chunk2
+            with pytest.raises(StopAsyncIteration):
+                await anext(it)
+
+            cache_path = store.cache_path_for(key)
+            deadline = time.monotonic() + 2.0
+            while not os.path.exists(cache_path) and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            assert os.path.exists(cache_path)
+            with open(cache_path, "rb") as fh:
+                assert fh.read() == payload
+            await _settle_bg_tasks()
+    finally:
+        await _settle_bg_tasks()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_cut_through_raises_on_midstream_disconnect_instead_of_clean_eof():
+    """If client disconnects mid-stream during cut-through, body generator MUST raise
+    _ClientDisconnectedError instead of returning cleanly (which would emit a truncated 200 OK)."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = _settings(tmpdir)
+            store = TelegramStorage(settings)
+            await store.ensure_bucket()
+
+            key = "twitch/qoe/cut-through-disc/seg_00045.m4s"
+            c1 = b"A" * 16384
+            c2 = b"B" * 16384
+            payload = c1 + c2
+            await _seed_object(
+                storage_key=key,
+                file_id="tg_qoe_disc_45",
+                state="uploaded",
+                size_bytes=len(payload),
+                content_type="video/iso.segment",
+                file_path_cache="/nonexistent/bot-api/documents/file_disc_45.m4s",
+                file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+
+            disconnected = False
+
+            async def receive():
+                if disconnected:
+                    return {"type": "http.disconnect"}
+                await asyncio.sleep(0.05)
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            req = Request(
+                scope={
+                    "type": "http",
+                    "method": "GET",
+                    "headers": [(b"x-sk-progressive", b"1")],
+                    "query_string": b"",
+                },
+                receive=receive,
+            )
+
+            async def fake_is_disconnected():
+                return disconnected
+
+            req.is_disconnected = fake_is_disconnected  # type: ignore[method-assign]
+
+            async def slow_stream(_file_path, chunk_size=524288):
+                yield c1
+                await asyncio.sleep(0.3)
+                yield c2
+
+            store.client.stream_file = slow_stream
+
+            resp = await tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req)
+            assert isinstance(resp, StreamingResponse)
+            assert resp.headers.get("Content-Length") == str(len(payload))
+            it = resp.body_iterator
+            assert await anext(it) == c1
+            disconnected = True
+            with pytest.raises(tm._ClientDisconnectedError):
+                await anext(it)
+            assert not os.path.exists(store.cache_path_for(key))
+            assert tm._foreground_media_inflight == 0
+            assert tm._key_lock_waiter_count(key) == 0
     finally:
         await _settle_bg_tasks()
         async with engine.begin() as conn:

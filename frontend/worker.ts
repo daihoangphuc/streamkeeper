@@ -163,8 +163,16 @@ export function streamWithCancelAwareEdgeCache(
 
   const rawLength = upstream.headers.get("content-length");
   const parsedLength = rawLength ? Number(rawLength) : Number.NaN;
-  if (Number.isFinite(parsedLength) && parsedLength > MAX_EDGE_CACHE_BODY_BYTES) {
-    // Protect Worker 128 MB RAM limit: pass oversized responses straight through.
+  const expectedContentLength =
+    Number.isFinite(parsedLength) && parsedLength > 0 ? Math.floor(parsedLength) : null;
+  const isOriginCutThrough =
+    upstream.headers.get("x-streamkeeper-media-source") === "origin-cut-through";
+  if (
+    (expectedContentLength !== null && expectedContentLength > MAX_EDGE_CACHE_BODY_BYTES) ||
+    (isOriginCutThrough && expectedContentLength === null)
+  ) {
+    // Protect Worker 128 MB RAM limit AND never commit an unverified-length
+    // cut-through stream into Cloudflare Edge Cache (prevents 7-day truncation poisoning).
     return new Response(upstream.body, {
       status: upstream.status,
       statusText: upstream.statusText,
@@ -246,6 +254,14 @@ export function streamWithCancelAwareEdgeCache(
       try {
         const { done, value } = await reader.read();
         if (done) {
+          if (expectedContentLength !== null && streamedBytes !== expectedContentLength) {
+            const truncErr = new Error(
+              `truncated upstream media response (${streamedBytes}/${expectedContentLength} bytes)`,
+            );
+            failCache(truncErr);
+            clientCtrl.error(truncErr);
+            return;
+          }
           closeCache();
           clientCtrl.close();
           return;

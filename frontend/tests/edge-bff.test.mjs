@@ -1302,6 +1302,68 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           "oversized >16MB media must bypass Worker cache copy",
         );
 
+        // (c2) Cut-through stream without Content-Length must NOT be committed to Edge Cache
+        const noLenKeyReq = new Request(
+          "https://streamkeeper.loc.cc/media/s/seg_00101.m4s?exp=9999999999&sig=abc&p=1",
+        );
+        const upstreamNoLen = new Response(new Uint8Array([9, 8, 7, 6]), {
+          status: 200,
+          headers: {
+            "Content-Type": "video/iso.segment",
+            "X-StreamKeeper-Media-Source": "origin-cut-through",
+          },
+        });
+        const noLenRes = workerMod.streamWithCancelAwareEdgeCache(
+          upstreamNoLen,
+          noLenKeyReq,
+          3600,
+          fakeCache,
+          fakeCtx,
+        );
+        assert.deepEqual([...new Uint8Array(await noLenRes.arrayBuffer())], [9, 8, 7, 6]);
+        assert.equal(
+          await fakeCache.match(noLenKeyReq),
+          undefined,
+          "unverified-length origin-cut-through must bypass Edge Cache to prevent truncation poisoning",
+        );
+
+        // (c3) Truncated response (streamedBytes < Content-Length) must error client stream AND never poison Edge Cache
+        const truncKeyReq = new Request(
+          "https://streamkeeper.loc.cc/media/s/seg_00102.m4s?exp=9999999999&sig=abc&p=1",
+        );
+        const truncStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+            controller.close();
+          },
+        });
+        const upstreamTrunc = new Response(truncStream, {
+          status: 200,
+          headers: {
+            "Content-Type": "video/iso.segment",
+            "Content-Length": "1024",
+            "X-StreamKeeper-Media-Source": "origin-cut-through",
+          },
+        });
+        const truncRes = workerMod.streamWithCancelAwareEdgeCache(
+          upstreamTrunc,
+          truncKeyReq,
+          3600,
+          fakeCache,
+          fakeCtx,
+        );
+        await assert.rejects(
+          () => truncRes.arrayBuffer(),
+          /truncated upstream media response/,
+          "truncated segment must reject browser reader instead of delivering corrupt MSE EOF",
+        );
+        await Promise.allSettled(waitPromises);
+        assert.equal(
+          await fakeCache.match(truncKeyReq),
+          undefined,
+          "truncated segment must never be committed to Edge Cache",
+        );
+
         // (d) Signed finished VOD .m3u8 (X-StreamKeeper-Vod: 1) caches at Edge; live .m3u8 stays uncached
         const origCaches = globalThis.caches;
         const origFetchForWorker = globalThis.fetch;

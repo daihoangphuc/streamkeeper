@@ -270,6 +270,49 @@ await test("player and recordings regressions", async () => {
     assert.equal(prefs.bufferedAheadSeconds(wideHoleRanges, 2170), 9);
     assert.equal(prefs.bufferedAheadSeconds(wideHoleRanges, 2181), 0);
 
+    // Seek-jitter loop detector: ignores scattered seeks, triggers at 5 clustered seeks in 2.5s,
+    // respects 1.5s escape cooldown, and escalates levels 1 -> 2 -> 3.
+    const loopState = prefs.createSeekLoopState();
+    assert.deepEqual(prefs.recordSeekLoopEvent(loopState, 893.58, 100), {
+      triggered: false,
+      count: 1,
+      escapeLevel: 0,
+    });
+    assert.deepEqual(prefs.recordSeekLoopEvent(loopState, 893.58, 160), {
+      triggered: false,
+      count: 2,
+      escapeLevel: 0,
+    });
+    assert.deepEqual(prefs.recordSeekLoopEvent(loopState, 893.58, 220), {
+      triggered: false,
+      count: 3,
+      escapeLevel: 0,
+    });
+    assert.deepEqual(prefs.recordSeekLoopEvent(loopState, 893.6, 280), {
+      triggered: false,
+      count: 4,
+      escapeLevel: 0,
+    });
+    assert.deepEqual(prefs.recordSeekLoopEvent(loopState, 893.6, 340), {
+      triggered: true,
+      count: 5,
+      escapeLevel: 1,
+    });
+    // Cooldown prevents instant re-trigger before 1500ms
+    for (let i = 0; i < 5; i++) {
+      const r = prefs.recordSeekLoopEvent(loopState, 893.6, 400 + i * 50);
+      assert.equal(r.triggered, false);
+    }
+    // After cooldown expires (340 + 1500 = 1840), next event in cluster escalates to level 2
+    assert.deepEqual(prefs.recordSeekLoopEvent(loopState, 893.6, 1_900), {
+      triggered: true,
+      count: 6,
+      escapeLevel: 2,
+    });
+    prefs.resetSeekLoopState(loopState);
+    assert.equal(loopState.escapeLevel, 0);
+    assert.equal(loopState.anchorSec, -1);
+
     const hlsPlayerSrc = fs.readFileSync(
       path.resolve(root, "src/components/player/use-hls-player.ts"),
       "utf8",
@@ -343,6 +386,30 @@ await test("player and recordings regressions", async () => {
       hlsPlayerSrc,
       /healthySince[\s\S]*softRemountCount = 0/,
       "use-hls-player.ts watchdog must reset softRemountCount after sustained healthy playback",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /BUFFER_SEEK_OVER_HOLE[\s\S]*BUFFER_NUDGE_ON_STALL[\s\S]*handleSeekLoopEscape/,
+      "use-hls-player.ts must treat hls.js internal hole/nudge seeks as internal nudges and feed the seek-loop breaker",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /sameFragMediaErrorCount[\s\S]*media-error-skip-fragment[\s\S]*softRemountHls\(skipTo/,
+      "use-hls-player.ts must skip past repeatedly failing bufferAppendError fragments instead of looping recoverMediaError forever",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /stallLoadingGraceSince[\s\S]*15_000/,
+      "use-hls-player.ts watchdog must bound loadingNearPlayhead grace so a looping broken fragment cannot starve stall recovery",
+    );
+    const fragLoadedBlock = hlsPlayerSrc.match(
+      /Hls\.Events\.FRAG_LOADED,[\s\S]*?Hls\.Events\.ERROR/,
+    );
+    assert.ok(fragLoadedBlock, "expected FRAG_LOADED handler before ERROR handler");
+    assert.doesNotMatch(
+      fragLoadedBlock[0],
+      /mediaErrors\s*=\s*0/,
+      "FRAG_LOADED must NOT reset mediaErrors before MSE SourceBuffer.appendBuffer() executes",
     );
 
     const overlaysSrc = fs.readFileSync(

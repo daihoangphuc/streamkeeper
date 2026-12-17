@@ -577,3 +577,92 @@ export function findBufferedGapJumpTarget(
   }
   return bestStart !== null ? bestStart + leadIn : null;
 }
+
+export type SeekLoopState = {
+  anchorSec: number;
+  timestamps: number[];
+  escapeLevel: number;
+  lastEscapeAt: number;
+};
+
+export function createSeekLoopState(): SeekLoopState {
+  return {
+    anchorSec: -1,
+    timestamps: [],
+    escapeLevel: 0,
+    lastEscapeAt: -Infinity,
+  };
+}
+
+export function resetSeekLoopState(state: SeekLoopState): void {
+  state.anchorSec = -1;
+  state.timestamps.length = 0;
+  state.escapeLevel = 0;
+  state.lastEscapeAt = -Infinity;
+}
+
+/**
+ * Detects an involuntary MSE / GapController seek-jitter loop where the video
+ * element fires repeated `seeking` events clustered around the same timestamp
+ * without making forward playback progress.
+ */
+export function recordSeekLoopEvent(
+  state: SeekLoopState,
+  targetSec: number,
+  nowMs: number,
+  opts?: {
+    windowMs?: number;
+    radiusSec?: number;
+    threshold?: number;
+    cooldownMs?: number;
+  },
+): { triggered: boolean; count: number; escapeLevel: number } {
+  if (!Number.isFinite(targetSec) || targetSec < 0 || !Number.isFinite(nowMs)) {
+    return { triggered: false, count: 0, escapeLevel: state.escapeLevel };
+  }
+  const windowMs =
+    opts?.windowMs !== undefined && Number.isFinite(opts.windowMs) && opts.windowMs > 0
+      ? opts.windowMs
+      : 2_500;
+  const radiusSec =
+    opts?.radiusSec !== undefined && Number.isFinite(opts.radiusSec) && opts.radiusSec > 0
+      ? opts.radiusSec
+      : 0.5;
+  const threshold =
+    opts?.threshold !== undefined && Number.isFinite(opts.threshold) && opts.threshold >= 2
+      ? Math.floor(opts.threshold)
+      : 5;
+  const cooldownMs =
+    opts?.cooldownMs !== undefined && Number.isFinite(opts.cooldownMs) && opts.cooldownMs >= 0
+      ? opts.cooldownMs
+      : 1_500;
+
+  if (state.anchorSec < 0 || Math.abs(targetSec - state.anchorSec) > radiusSec) {
+    state.anchorSec = targetSec;
+    state.timestamps.length = 0;
+    state.timestamps.push(nowMs);
+    if (nowMs - state.lastEscapeAt > windowMs * 4) {
+      state.escapeLevel = 0;
+    }
+    return { triggered: false, count: 1, escapeLevel: state.escapeLevel };
+  }
+
+  const cutoff = nowMs - windowMs;
+  let keepFrom = 0;
+  while (keepFrom < state.timestamps.length && state.timestamps[keepFrom] < cutoff) {
+    keepFrom++;
+  }
+  if (keepFrom > 0) {
+    state.timestamps.splice(0, keepFrom);
+  }
+  state.timestamps.push(nowMs);
+  const count = state.timestamps.length;
+
+  if (count >= threshold && nowMs - state.lastEscapeAt >= cooldownMs) {
+    state.escapeLevel = Math.min(3, state.escapeLevel + 1);
+    state.lastEscapeAt = nowMs;
+    state.timestamps.length = 0;
+    return { triggered: true, count, escapeLevel: state.escapeLevel };
+  }
+  return { triggered: false, count, escapeLevel: state.escapeLevel };
+}

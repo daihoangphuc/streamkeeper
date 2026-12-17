@@ -25,11 +25,14 @@ import {
   bufferedAheadSeconds,
   clearWatchProgress,
   computeSeekHintBackoffUntil,
+  createSeekLoopState,
   findBufferedGapJumpTarget,
   getResumeSeconds,
   getWatchProgress,
   isTimeInBufferedRanges,
   loadPlayerPrefs,
+  recordSeekLoopEvent,
+  resetSeekLoopState,
   savePlayerPrefs,
   saveWatchProgress,
   shouldDispatchHoverWarm,
@@ -386,6 +389,11 @@ export function useHlsPlayer({
     let lastExplicitSeekAt = 0;
     let lastPlayingTime = 0;
     let internalNudgeUntil = 0;
+    const seekLoopState = createSeekLoopState();
+    let lastLoopEscapeTarget = -1;
+    let lastLoopEscapeAt = -Infinity;
+    let handleSeekLoopEscape: ((targetSec: number, nowMs: number) => boolean) | null = null;
+    let onHealthyPlaybackProgress: ((currentSec: number) => void) | null = null;
 
     // Cleanly abort in-flight fragment XHRs, detach MSE SourceBuffers, and free
     // the Web Worker whenever tearing down or switching recordings.
@@ -915,6 +923,10 @@ export function useHlsPlayer({
           lastPlayingTime = now;
           seekAwaitingFrame = false;
           setIsBuffering(false);
+          if (seekLoopState.anchorSec >= 0 && Math.abs(now - seekLoopState.anchorSec) >= 1.5) {
+            resetSeekLoopState(seekLoopState);
+          }
+          onHealthyPlaybackProgress?.(now);
         }
         if (isHls) {
           const ranges = readBufferedRanges();
@@ -986,6 +998,15 @@ export function useHlsPlayer({
       // playback so the loading spinner never covers the initial Play button.
       if (!hasStartedRef.current && video.paused && !isRecentExplicit && !isScrubbingRef.current) {
         return;
+      }
+      if (isRecentExplicit || isScrubbingRef.current) {
+        resetSeekLoopState(seekLoopState);
+      } else if (isHls && !video.paused && !video.ended) {
+        const isOwnLoopEscape =
+          nowMs - lastLoopEscapeAt < 400 && Math.abs(target - lastLoopEscapeTarget) <= 0.5;
+        if (!isOwnLoopEscape && handleSeekLoopEscape?.(target, nowMs)) {
+          return;
+        }
       }
       const isInternalTinyNudge =
         nowMs < internalNudgeUntil ||
@@ -1072,10 +1093,27 @@ export function useHlsPlayer({
           let fragLoadingSince = 0;
           let fragLoadingStart: number | null = null;
           let fragLoadingEnd: number | null = null;
+          let mediaErrorSkipCount = 0;
           const clearFragLoadingState = () => {
             fragLoadingSince = 0;
             fragLoadingStart = null;
             fragLoadingEnd = null;
+          };
+          const softRemountHls = (nextTarget: number, resume: boolean) => {
+            const prev = hls;
+            hls = null;
+            teardownHlsInstance(prev);
+            pendingResumeAfterSwitch = resume;
+            recoveryPositionRef.current = nextTarget;
+            resumeAfterRecoveryRef.current = resume;
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
+            applyMediaPrefs();
+            if (!destroyed) {
+              mountHls(nextTarget, resume);
+              dispatchSeekHint(nextTarget, false, true);
+            }
           };
           const mountHls = (mountStartPos: number, resumeAfterMount: boolean) => {
             clearFragLoadingState();
@@ -1141,6 +1179,7 @@ export function useHlsPlayer({
               details?: string;
               response?: { code?: number };
               frag?: {
+                sn?: number | string;
                 start?: number;
                 end?: number;
                 duration?: number;
@@ -1148,6 +1187,21 @@ export function useHlsPlayer({
               };
             };
             let mediaErrors = 0;
+            let lastMediaErrorFragSn: number | null = null;
+            let sameFragMediaErrorCount = 0;
+            let lastMediaErrorPos = -1;
+            onHealthyPlaybackProgress = (currentSec: number) => {
+              if (
+                mediaErrors > 0 &&
+                lastMediaErrorPos >= 0 &&
+                Math.abs(currentSec - lastMediaErrorPos) >= 1.5
+              ) {
+                mediaErrors = 0;
+                lastMediaErrorFragSn = null;
+                sameFragMediaErrorCount = 0;
+                lastMediaErrorPos = -1;
+              }
+            };
             const failPlayback = (message: string, skipTo?: number) => {
               isSwitchingTrackMode = false;
               pendingResumeAfterSwitch = false;
@@ -1276,10 +1330,24 @@ export function useHlsPlayer({
               if (instance !== hls) return;
               clearFragLoadingState();
             });
-            instance.on(Hls.Events.BUFFER_APPENDED, () => {
-              if (instance !== hls) return;
-              clearFragLoadingState();
-            });
+            instance.on(
+              Hls.Events.BUFFER_APPENDED,
+              (_evt: unknown, data?: { frag?: { sn?: number | string } }) => {
+                if (instance !== hls) return;
+                clearFragLoadingState();
+                const sn = typeof data?.frag?.sn === "number" ? data.frag.sn : null;
+                if (
+                  mediaErrors > 0 &&
+                  sn !== null &&
+                  (lastMediaErrorFragSn === null || sn > lastMediaErrorFragSn)
+                ) {
+                  mediaErrors = 0;
+                  lastMediaErrorFragSn = null;
+                  sameFragMediaErrorCount = 0;
+                  lastMediaErrorPos = -1;
+                }
+              },
+            );
             instance.on(
               Hls.Events.FRAG_LOADED,
               (
@@ -1288,7 +1356,6 @@ export function useHlsPlayer({
               ) => {
                 clearFragLoadingState();
                 netErrors = 0;
-                mediaErrors = 0;
                 if (instance !== hls) return;
                 // Bridge the R2 / CF Edge / Pingora cache-hit prefetch blindspot:
                 // whenever fragments finish loading near the forward buffer edge,
@@ -1318,6 +1385,19 @@ export function useHlsPlayer({
                   switchTrackMode?.(fragMode, video.currentTime);
                   return;
                 }
+              }
+              if (
+                !data?.fatal &&
+                (data?.details === Hls.ErrorDetails.BUFFER_SEEK_OVER_HOLE ||
+                  data?.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL) &&
+                !isSwitchingTrackMode
+              ) {
+                const nowMs = performance.now();
+                internalNudgeUntil = Math.max(internalNudgeUntil, nowMs + 800);
+                if (!video.paused && !video.ended && Number.isFinite(video.currentTime)) {
+                  handleSeekLoopEscape?.(video.currentTime, nowMs);
+                }
+                return;
               }
               if (
                 !data?.fatal &&
@@ -1413,7 +1493,44 @@ export function useHlsPlayer({
                 );
               } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
                 mediaErrors++;
-                if (mediaErrors <= 2) {
+                const fragSn = typeof data.frag?.sn === "number" ? data.frag.sn : null;
+                if (fragSn !== null && fragSn === lastMediaErrorFragSn) {
+                  sameFragMediaErrorCount++;
+                } else {
+                  lastMediaErrorFragSn = fragSn;
+                  sameFragMediaErrorCount = 1;
+                }
+                lastMediaErrorPos = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+                const fragEnd =
+                  data.frag && Number.isFinite(data.frag.end)
+                    ? data.frag.end!
+                    : data.frag &&
+                        Number.isFinite(data.frag.start) &&
+                        Number.isFinite(data.frag.duration)
+                      ? data.frag.start! + data.frag.duration!
+                      : null;
+                const dur =
+                  Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
+                const skipTo =
+                  fragEnd !== null && fragEnd + 0.15 < dur - 0.1 ? fragEnd + 0.15 : undefined;
+
+                if (sameFragMediaErrorCount === 1 && mediaErrors <= 2) {
+                  instance.recoverMediaError();
+                } else if (
+                  skipTo !== undefined &&
+                  mediaErrorSkipCount < 4 &&
+                  skipTo > lastMediaErrorPos + 0.2
+                ) {
+                  mediaErrorSkipCount += 1;
+                  console.warn("[streamkeeper.playback] media-error-skip-fragment", {
+                    recordingId,
+                    details: data.details,
+                    fragSn,
+                    skipToSeconds: Number(skipTo.toFixed(2)),
+                  });
+                  resetSeekLoopState(seekLoopState);
+                  softRemountHls(skipTo, !video.paused || resumeAfterRecoveryRef.current);
+                } else if (mediaErrors <= 2) {
                   instance.recoverMediaError();
                 } else {
                   resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
@@ -1421,6 +1538,7 @@ export function useHlsPlayer({
                     isAdminRef.current
                       ? `Video decoding error (${data.details ?? "media error"}): recovery failed after ${mediaErrors} attempts. Click Retry to resume from the current position.`
                       : translate("player.errMediaPlayback"),
+                    skipTo,
                   );
                 }
               } else {
@@ -1495,6 +1613,7 @@ export function useHlsPlayer({
           }
 
           let stallSince = 0;
+          let stallLoadingGraceSince = 0;
           let healthySince = 0;
           let pausedSeekStallSince = 0;
           let lastWatchdogTime = -1;
@@ -1502,9 +1621,60 @@ export function useHlsPlayer({
           let lastRecoveryAt = 0;
           let softRemountCount = 0;
           let lastSoftRemountTime = -1;
+
+          handleSeekLoopEscape = (targetSec: number, nowMs: number): boolean => {
+            const loop = recordSeekLoopEvent(seekLoopState, targetSec, nowMs);
+            if (!loop.triggered) return false;
+            const dur =
+              Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
+            if (targetSec >= dur - 0.25) return false;
+            const ranges = readBufferedRanges();
+            const gapJump = findBufferedGapJumpTarget(ranges, targetSec, {
+              minGapSec: 0.05,
+              maxGapSec: 25.0,
+            });
+            const rawEscape =
+              loop.escapeLevel === 1
+                ? (gapJump ?? targetSec + 1.0)
+                : Math.max(gapJump ?? targetSec + 5.0, targetSec + 5.0);
+            const escapeTarget = Math.min(dur - 0.1, rawEscape);
+            if (!Number.isFinite(escapeTarget) || escapeTarget <= targetSec + 0.05) {
+              return false;
+            }
+            console.warn("[streamkeeper.playback] seek-loop-escape", {
+              recordingId,
+              fromSeconds: Number(targetSec.toFixed(2)),
+              toSeconds: Number(escapeTarget.toFixed(2)),
+              level: loop.escapeLevel,
+              count: loop.count,
+            });
+            lastLoopEscapeTarget = escapeTarget;
+            lastLoopEscapeAt = nowMs;
+            internalNudgeUntil = nowMs + 1_000;
+            if (loop.escapeLevel >= 3 && softRemountCount < 3) {
+              softRemountCount += 1;
+              lastSoftRemountTime = targetSec;
+              stallSince = 0;
+              stallRecoveryStage = 0;
+              softRemountHls(escapeTarget, !video.paused || resumeAfterRecoveryRef.current);
+              return true;
+            }
+            try {
+              video.currentTime = escapeTarget;
+              if (loop.escapeLevel >= 2) {
+                dispatchSeekHint(escapeTarget, false, true);
+                hls?.startLoad(escapeTarget);
+              }
+            } catch {
+              /* ignore seek race during buffer update */
+            }
+            return true;
+          };
+
           watchdogTimer = window.setInterval(() => {
             if (destroyed || isSwitchingTrackMode || video.ended || isScrubbingRef.current) {
               stallSince = 0;
+              stallLoadingGraceSince = 0;
               healthySince = 0;
               pausedSeekStallSince = 0;
               stallRecoveryStage = 0;
@@ -1515,6 +1685,7 @@ export function useHlsPlayer({
             const ct = Number.isFinite(video.currentTime) ? video.currentTime : 0;
             if (video.paused) {
               stallSince = 0;
+              stallLoadingGraceSince = 0;
               healthySince = 0;
               stallRecoveryStage = 0;
               lastWatchdogTime = ct;
@@ -1566,12 +1737,14 @@ export function useHlsPlayer({
             if (lastWatchdogTime >= 0 && Math.abs(ct - lastWatchdogTime) >= 0.05) {
               lastWatchdogTime = ct;
               stallSince = 0;
+              stallLoadingGraceSince = 0;
               stallRecoveryStage = 0;
-              if (softRemountCount > 0) {
+              if (softRemountCount > 0 || mediaErrorSkipCount > 0) {
                 if (!healthySince) {
                   healthySince = now;
                 } else if (now - healthySince >= 15_000) {
                   softRemountCount = 0;
+                  mediaErrorSkipCount = 0;
                   lastSoftRemountTime = -1;
                   healthySince = 0;
                 }
@@ -1601,10 +1774,16 @@ export function useHlsPlayer({
 
             // Only wait on an active fragment download when the playhead itself lacks
             // buffered runway AND that download is actually fetching near currentTime.
-            // A prefetch 30s ahead must never mask a decoder stall at currentTime.
+            // Cap the grace window to 15s so an endlessly failing/retrying broken fragment
+            // can never starve stall recovery forever.
             if (aheadSec < 0.5 && loadingNearPlayhead) {
-              stallSince = 0;
-              return;
+              if (!stallLoadingGraceSince) stallLoadingGraceSince = now;
+              if (now - stallLoadingGraceSince < 15_000) {
+                stallSince = 0;
+                return;
+              }
+            } else {
+              stallLoadingGraceSince = 0;
             }
 
             if (!stallSince) stallSince = now;
@@ -1683,21 +1862,9 @@ export function useHlsPlayer({
                 softRemountCount += 1;
                 lastSoftRemountTime = ct;
                 stallSince = 0;
+                stallLoadingGraceSince = 0;
                 stallRecoveryStage = 0;
-                const prev = hls;
-                hls = null;
-                teardownHlsInstance(prev);
-                pendingResumeAfterSwitch = true;
-                recoveryPositionRef.current = nextTarget;
-                resumeAfterRecoveryRef.current = true;
-                video.pause();
-                video.removeAttribute("src");
-                video.load();
-                applyMediaPrefs();
-                if (!destroyed) {
-                  mountHls(nextTarget, true);
-                  dispatchSeekHint(nextTarget, false);
-                }
+                softRemountHls(nextTarget, true);
                 return;
               }
               try {

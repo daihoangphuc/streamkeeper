@@ -147,6 +147,26 @@ def _track_prefetch_task(prefix: str, task: asyncio.Task) -> None:
     task.add_done_callback(_cleanup)
 
 
+def _has_live_inflight_readers(task: asyncio.Task | None) -> bool:
+    """True when `task` is currently downloading an `_InFlightSegment` with live foreground readers."""
+    if task is None:
+        return False
+    return any(
+        seg.owner_task is task and seg.readers > 0 and not seg.writer_done
+        for seg in _INFLIGHT_SEGMENTS.values()
+    )
+
+
+def _cancel_task_if_safe(task: asyncio.Task | None, current: asyncio.Task | None) -> bool:
+    """Cancel a background task unless it is actively feeding a foreground tail-streaming viewer."""
+    if task is None or task is current or task.done():
+        return False
+    if _has_live_inflight_readers(task):
+        return False
+    task.cancel()
+    return True
+
+
 def _cancel_stale_background_tasks(
     active_prefix: str,
     *,
@@ -160,27 +180,23 @@ def _cancel_stale_background_tasks(
         if pfx != active_prefix:
             task = _PLAYBACK_WARM_TASKS.pop(pfx, None)
             _PLAYBACK_WARM_TARGETS.pop(pfx, None)
-            if task is not None and task is not current and not task.done():
-                task.cancel()
+            _cancel_task_if_safe(task, current)
     active_seek_prefix = f"{active_prefix}:seek:"
     for task_key in list(_SEEK_WARM_TASKS.keys()):
         if not task_key.startswith(active_seek_prefix):
             task = _SEEK_WARM_TASKS.pop(task_key, None)
-            if task is not None and task is not current and not task.done():
-                task.cancel()
+            _cancel_task_if_safe(task, current)
     for pfx in list(_AHEAD_WARM_TASKS.keys()):
         if pfx != active_prefix or cancel_same_prefix_prefetch:
             entry = _AHEAD_WARM_TASKS.pop(pfx, None)
             if entry is not None:
                 _ahead_idx, ahead_task = entry
-                if ahead_task is not current and not ahead_task.done():
-                    ahead_task.cancel()
+                _cancel_task_if_safe(ahead_task, current)
     for pfx in list(_PREFETCH_TASKS_BY_PREFIX.keys()):
         if pfx != active_prefix or cancel_same_prefix_prefetch:
             tasks = list(_PREFETCH_TASKS_BY_PREFIX.pop(pfx, ()))
             for task in tasks:
-                if task is not current and not task.done():
-                    task.cancel()
+                _cancel_task_if_safe(task, current)
 
 
 def _parse_seek_task_index(prefix: str, task_key: str) -> int | None:
@@ -209,8 +225,7 @@ def _cancel_distant_same_prefix_tasks(prefix: str, current_seg: int) -> None:
             continue
         if current_seg < idx or current_seg > idx + 3:
             stale_task = _SEEK_WARM_TASKS.pop(task_key, None)
-            if stale_task is not None and stale_task is not current and not stale_task.done():
-                stale_task.cancel()
+            if _cancel_task_if_safe(stale_task, current):
                 cancelled_distant = True
 
     ahead_entry = _AHEAD_WARM_TASKS.get(prefix)
@@ -218,15 +233,13 @@ def _cancel_distant_same_prefix_tasks(prefix: str, current_seg: int) -> None:
         ahead_idx, ahead_task = ahead_entry
         if current_seg < ahead_idx or current_seg > ahead_idx + 4:
             _AHEAD_WARM_TASKS.pop(prefix, None)
-            if ahead_task is not current and not ahead_task.done():
-                ahead_task.cancel()
+            if _cancel_task_if_safe(ahead_task, current):
                 cancelled_distant = True
 
     if cancelled_distant:
         tasks = list(_PREFETCH_TASKS_BY_PREFIX.pop(prefix, ()))
         for task in tasks:
-            if task is not current and not task.done():
-                task.cancel()
+            _cancel_task_if_safe(task, current)
 
 
 def _is_public_telegram_api(api_base: str) -> bool:
@@ -482,9 +495,14 @@ def _iter_telegram_stream(
     return stream_fn(file_path, chunk_size=chunk_size)
 
 
-_HLS_STREAM_CHUNK_BYTES = 131072  # 128 KiB (matches hls.js MIN_CHUNK_SIZE highWaterMark)
+_HLS_STREAM_CHUNK_BYTES = 131072  # 128 KiB for MPEG-TS (matches hls.js MIN_CHUNK_SIZE)
+_FMP4_STREAM_CHUNK_BYTES = 524288  # 512 KiB for single-moof .m4s (cuts MP4Demuxer O(N^2) copies 4x)
 _INFLIGHT_LIVE_FLUSH_BYTES = 262144  # 256 KiB flush cadence when live readers or first 1 MiB
 _INFLIGHT_HEAD_BYTES = 1024 * 1024  # Flush first 1 MiB rapidly so first keyframe lands fast
+
+
+def _hls_chunk_size_for_key(key: str) -> int:
+    return _FMP4_STREAM_CHUNK_BYTES if key.lower().endswith(".m4s") else _HLS_STREAM_CHUNK_BYTES
 
 
 class _InFlightSegment:
@@ -509,6 +527,7 @@ class _InFlightSegment:
         "error",
         "readers",
         "has_bg_owner",
+        "owner_task",
         "finalized",
         "cleaned",
     )
@@ -523,6 +542,7 @@ class _InFlightSegment:
         settings: Settings,
         expected_size: int = 0,
         has_bg_owner: bool = False,
+        owner_task: asyncio.Task | None = None,
     ) -> None:
         self.key = key
         self.partial_path = partial_path
@@ -537,6 +557,7 @@ class _InFlightSegment:
         self.error: BaseException | None = None
         self.readers = 0
         self.has_bg_owner = has_bg_owner
+        self.owner_task = owner_task
         self.finalized = False
         self.cleaned = False
 
@@ -1198,6 +1219,7 @@ async def _write_source_to_partial(
             copied_size = await asyncio.to_thread(os.path.getsize, partial_path)
             if copied_size > 0:
                 async with inflight.cond:
+                    inflight.expected_size = copied_size
                     inflight.bytes_written = copied_size
                     inflight.first_chunk_ready.set()
                     inflight.cond.notify_all()
@@ -1226,10 +1248,11 @@ async def _write_source_to_partial(
             else:
                 await asyncio.to_thread(fh.write, payload)
 
+        stream_chunk_bytes = _hls_chunk_size_for_key(storage_key or "")
         async for chunk in _iter_telegram_stream(
             store.client,
             file_path,
-            chunk_size=_HLS_STREAM_CHUNK_BYTES,
+            chunk_size=stream_chunk_bytes,
             file_id=file_id,
             expected_size=expected_size,
         ):
@@ -1243,11 +1266,19 @@ async def _write_source_to_partial(
                 write_buf.extend(chunk)
                 if inflight is not None:
                     if inflight.bytes_written == 0:
+                        known_cl = (
+                            store.client.known_file_size(file_id)
+                            if file_id and hasattr(store.client, "known_file_size")
+                            else None
+                        )
+                        if known_cl is not None and known_cl > 0:
+                            inflight.expected_size = known_cl
                         # Flush chunk 1 immediately so joining cut-through readers start at min TTFB.
                         await _flush_write_buf()
                     else:
+                        live_threshold = max(_INFLIGHT_LIVE_FLUSH_BYTES, stream_chunk_bytes)
                         threshold = (
-                            _INFLIGHT_LIVE_FLUSH_BYTES
+                            live_threshold
                             if (inflight.readers > 0 or inflight.bytes_written < _INFLIGHT_HEAD_BYTES)
                             else _DISK_WRITE_BATCH_BYTES
                         )
@@ -1339,6 +1370,7 @@ async def _prefetch_next(
                         settings=settings,
                         expected_size=obj.size_bytes,
                         has_bg_owner=True,
+                        owner_task=asyncio.current_task(),
                     )
                     _INFLIGHT_SEGMENTS[target_key] = inflight
 
@@ -1467,6 +1499,7 @@ async def _download_key_to_cache(
                 settings=settings,
                 expected_size=obj.size_bytes,
                 has_bg_owner=should_abort is None,
+                owner_task=asyncio.current_task(),
             )
             _INFLIGHT_SEGMENTS[key] = inflight
 
@@ -1577,8 +1610,7 @@ async def warm_playback_cache(
             if pfx != prefix and _PLAYBACK_WARM_TARGETS.get(pfx, 60) <= 2:
                 stale = _PLAYBACK_WARM_TASKS.pop(pfx, None)
                 _PLAYBACK_WARM_TARGETS.pop(pfx, None)
-                if stale is not None and stale is not current and not stale.done():
-                    stale.cancel()
+                _cancel_task_if_safe(stale, current)
 
     existing = _PLAYBACK_WARM_TASKS.get(prefix)
     if existing and not existing.done():
@@ -1587,8 +1619,7 @@ async def warm_playback_cache(
             # Upgrade an in-flight hover prefetch into a full opening warm window.
             _PLAYBACK_WARM_TASKS.pop(prefix, None)
             _PLAYBACK_WARM_TARGETS.pop(prefix, None)
-            if existing is not asyncio.current_task():
-                existing.cancel()
+            _cancel_task_if_safe(existing, asyncio.current_task())
         else:
             return
 
@@ -1735,18 +1766,17 @@ async def warm_seek_cache(
     if existing and not existing.done():
         return
 
+    current_task = asyncio.current_task()
     if window > 0:
         _cancel_stale_background_tasks(prefix, cancel_same_prefix_prefetch=True)
         pb_task = _PLAYBACK_WARM_TASKS.pop(prefix, None)
         _PLAYBACK_WARM_TARGETS.pop(prefix, None)
-        if pb_task and not pb_task.done():
-            pb_task.cancel()
+        _cancel_task_if_safe(pb_task, current_task)
         same_hover = f"{prefix}:seek:{target_segment}:hover"
         for active_key in list(_SEEK_WARM_TASKS.keys()):
             if active_key not in (task_key, same_hover) and active_key.startswith(f"{prefix}:seek:"):
                 stale_task = _SEEK_WARM_TASKS.pop(active_key, None)
-                if stale_task and not stale_task.done():
-                    stale_task.cancel()
+                _cancel_task_if_safe(stale_task, current_task)
     else:
         for active_key in list(_SEEK_WARM_TASKS.keys()):
             if (
@@ -1755,8 +1785,7 @@ async def warm_seek_cache(
                 and active_key.endswith(":hover")
             ):
                 stale_task = _SEEK_WARM_TASKS.pop(active_key, None)
-                if stale_task and not stale_task.done():
-                    stale_task.cancel()
+                _cancel_task_if_safe(stale_task, current_task)
 
     async def _runner() -> None:
         try:
@@ -2698,6 +2727,8 @@ async def _serve_cold_hls_cut_through(
                     except Exception:  # noqa: BLE001
                         return False
 
+                join_chunk_bytes = _hls_chunk_size_for_key(key)
+
                 async def _joined_cut_through_body():
                     nonlocal fh_read, completed_cleanly
                     offset = 0
@@ -2706,7 +2737,7 @@ async def _serve_cold_hls_cut_through(
                         while True:
                             available = inflight.bytes_written - offset
                             if available > 0:
-                                to_read = min(available, _HLS_STREAM_CHUNK_BYTES)
+                                to_read = min(available, join_chunk_bytes)
                                 chunk = await asyncio.to_thread(fh_read.read, to_read)
                                 if chunk:
                                     offset += len(chunk)
@@ -2725,7 +2756,9 @@ async def _serve_cold_hls_cut_through(
                                     key=key,
                                     bytes_sent=offset,
                                 )
-                                break
+                                raise _ClientDisconnectedError(
+                                    "client disconnected during joined cut-through stream"
+                                )
                             async with inflight.cond:
                                 if offset >= inflight.bytes_written and not inflight.writer_done:
                                     await inflight.cond.wait()
@@ -2735,6 +2768,13 @@ async def _serve_cold_hls_cut_through(
                 handed_off_join = True
                 headers = _build_media_headers(key, dl, "origin-cut-through")
                 headers.pop("Accept-Ranges", None)
+                join_content_length = (
+                    inflight.expected_size
+                    if inflight.expected_size > 0
+                    else (obj.size_bytes or 0)
+                )
+                if join_content_length > 0:
+                    headers["Content-Length"] = str(join_content_length)
                 return StreamingResponse(
                     _joined_cut_through_body(),
                     headers=headers,
@@ -2810,7 +2850,7 @@ async def _serve_cold_hls_cut_through(
                 candidate_iter = _iter_telegram_stream(
                     store.client,
                     resolved_path,
-                    chunk_size=_HLS_STREAM_CHUNK_BYTES,
+                    chunk_size=_hls_chunk_size_for_key(key),
                     file_id=obj.file_id,
                     expected_size=obj.size_bytes,
                 ).__aiter__()
@@ -2944,6 +2984,18 @@ async def _serve_cold_hls_cut_through(
         locks_handed_off = True
         headers = _build_media_headers(key, dl, "origin-cut-through")
         headers.pop("Accept-Ranges", None)
+        known_upstream_size = (
+            store.client.known_file_size(obj.file_id)
+            if hasattr(store.client, "known_file_size")
+            else None
+        )
+        direct_content_length = (
+            known_upstream_size
+            if (known_upstream_size is not None and known_upstream_size > 0)
+            else (obj.size_bytes or 0)
+        )
+        if direct_content_length > 0:
+            headers["Content-Length"] = str(direct_content_length)
 
         async def _cut_through_body():
             nonlocal fh
@@ -2995,7 +3047,9 @@ async def _serve_cold_hls_cut_through(
                             key=key,
                             bytes_sent=total_bytes,
                         )
-                        return
+                        raise _ClientDisconnectedError(
+                            "client disconnected during cut-through stream"
+                        )
                     yield chunk
                     total_bytes += len(chunk)
                     if not write_failed and fh is not None:
@@ -3108,8 +3162,7 @@ async def serve_media_telegram(
                 # warming immediately so it stops competing with deep-seek traffic.
                 opening_task = _PLAYBACK_WARM_TASKS.pop(prefix, None)
                 _PLAYBACK_WARM_TARGETS.pop(prefix, None)
-                if opening_task and not opening_task.done():
-                    opening_task.cancel()
+                _cancel_task_if_safe(opening_task, asyncio.current_task())
 
     cache_path = store.cache_path_for(key)
 

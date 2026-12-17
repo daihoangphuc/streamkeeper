@@ -1050,6 +1050,10 @@ class TelegramClient:
                             continue
                     if file_id:
                         self._remember_lru(self._file_id_tokens, file_id, tok, self._max_token_cache)
+                        if cl_int is not None and cl_int > 0:
+                            self._remember_int_lru(
+                                self._file_id_sizes, file_id, cl_int, self._max_token_cache
+                            )
                         if (
                             verified_token == tok
                             or len(self._tokens) <= 1
