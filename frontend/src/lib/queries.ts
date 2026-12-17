@@ -44,6 +44,12 @@ export const qk = {
     userId ? (["target", id, userId] as const) : (["target", id] as const),
   targetSessions: (id: string, limit: number | undefined) =>
     ["target-sessions", id, limit ?? null] as const,
+  targetRecordingsPage: (targetId: string, query: Record<string, unknown>) =>
+    ["target-recordings-page", targetId, query] as const,
+  targetRecordingsSidebar: (targetId: string, userId?: string) =>
+    userId
+      ? (["target-recordings-sidebar", targetId, userId] as const)
+      : (["target-recordings-sidebar", targetId] as const),
   platforms: () => ["platforms"] as const,
   webhooks: () => ["webhooks"] as const,
   recordings: (query: Record<string, unknown>) => ["recordings", query] as const,

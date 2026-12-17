@@ -296,8 +296,23 @@ await test("player and recordings regressions", async () => {
     );
     assert.match(
       hlsPlayerSrc,
-      /backBufferLength:\s*45[\s\S]*maxBufferLength:\s*50/,
-      "use-hls-player.ts must keep 50s forward runway (2.5x 20s segment) and bounded 45s back-buffer",
+      /backBufferLength:\s*30[\s\S]*maxBufferLength:\s*50[\s\S]*maxMaxBufferLength:\s*70[\s\S]*maxBufferSize:\s*48 \* 1000 \* 1000/,
+      "use-hls-player.ts must keep 50s forward runway (2.5x 20s segment) while bounding back-buffer to 30s and MSE RAM to 48 MB",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /r\.end - now < 35/,
+      "use-hls-player.ts must only trigger onTimeUpdate ahead-warm when forward buffer drops below 35s",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /nowMs - lastWatchSaveAt < 15_000[\s\S]*visibilitychange/,
+      "use-hls-player.ts must throttle periodic watch-progress saves to 15s and flush on visibilitychange",
+    );
+    assert.match(
+      hlsPlayerSrc,
+      /nowMs - lastBufferBarAt < 250/,
+      "use-hls-player.ts must throttle updateBufferBar during progressive chunk progress storms",
     );
     assert.match(
       hlsPlayerSrc,
@@ -369,6 +384,54 @@ await test("player and recordings regressions", async () => {
       recordingDetailSrc,
       /<TargetRecordingsList[\s\S]*currentRecordingId=\{recording\.id\}/,
       "recordings.$id.tsx must render TargetRecordingsList for the recording's username in the sidebar",
+    );
+    assert.match(
+      recordingDetailSrc,
+      /qk\.targetRecordingsSidebar\([\s\S]*useMemo\(\s*\(\)\s*=>\s*\(hasMoreTargetRecordings/,
+      "recordings.$id.tsx must isolate sidebar query key and memoize targetRecordings slice",
+    );
+    assert.match(
+      recordingDetailSrc,
+      /prev\?\.id === id && prev\.value === rounded \? prev : \{ id, value: rounded \}/,
+      "recordings.$id.tsx must guard setResolvedDurationById against duplicate durationchange re-renders",
+    );
+
+    const playerUiSrc = fs.readFileSync(
+      path.resolve(root, "src/components/player/use-player-ui.ts"),
+      "utf8",
+    );
+    assert.match(
+      playerUiSrc,
+      /controlsVisibleRef[\s\S]*revealControls = useCallback/,
+      "use-player-ui.ts must read controlsVisibleRef inside revealControls so fullscreen/keydown listeners stay stable",
+    );
+    const playerControlsSrc = fs.readFileSync(
+      path.resolve(root, "src/components/player/player-controls.tsx"),
+      "utf8",
+    );
+    assert.match(playerControlsSrc, /export const PlayerControls = memo\(/);
+    assert.match(overlaysSrc, /export const PlayerOverlays = memo\(/);
+    assert.match(overlaysSrc, /export const PlayerFooterBar = memo\(/);
+    assert.match(timelineSrc, /export const PlayerTimeline = memo\(/);
+    assert.match(timelineSrc, /const TimelineTrack = memo\(/);
+
+    const recordingThumbSrc = fs.readFileSync(
+      path.resolve(root, "src/components/recording-thumb.tsx"),
+      "utf8",
+    );
+    assert.match(
+      recordingThumbSrc,
+      /eager && canLoad && !isLoaded && !failed/,
+      "recording-thumb.tsx must only run infinite sk-shimmer on eager thumbnails so off-screen lazy rows do not waste GPU cycles",
+    );
+    const targetListSrc = fs.readFileSync(
+      path.resolve(root, "src/components/recordings/target-recordings-list.tsx"),
+      "utf8",
+    );
+    assert.match(
+      targetListSrc,
+      /contentVisibility:\s*"auto"[\s\S]*deferOffscreenPaint=\{idx >= 6\}/,
+      "target-recordings-list.tsx must defer paint only for below-the-fold sidebar rows (idx >= 6)",
     );
 
     // 8) Broadcast title resolution replaces raw UUID storage keys with friendly titles
@@ -549,6 +612,67 @@ await test("player and recordings regressions", async () => {
     const longPlain = "x".repeat(450);
     const boundedPlain = apiError.extractDetail(longPlain);
     assert.ok(boundedPlain.detail && boundedPlain.detail.length <= 301);
+
+    // 11) Full pagination pure helpers & wiring across list views
+    const paginationProbe = transpileProbe(
+      "src/lib/pagination.ts",
+      "src/lib/__pagination_probe.mjs",
+    );
+    probeFiles.push(paginationProbe);
+    const pg = await import(pathToFileURL(paginationProbe).href);
+
+    assert.equal(pg.computeTotalPages(null, 24), null);
+    assert.equal(pg.computeTotalPages(0, 24), 1);
+    assert.equal(pg.computeTotalPages(24, 24), 1);
+    assert.equal(pg.computeTotalPages(25, 24), 2);
+    assert.equal(pg.computeTotalPages(1615, 24), 68);
+
+    assert.equal(pg.clampPage(0, 10), 1);
+    assert.equal(pg.clampPage(15, 10), 10);
+    assert.equal(pg.clampPage(4, null), 4);
+
+    assert.deepEqual(pg.buildPaginationTokens(1, 1), [1]);
+    assert.deepEqual(pg.buildPaginationTokens(3, 5), [1, 2, 3, 4, 5]);
+    assert.deepEqual(pg.buildPaginationTokens(4, 7), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(pg.buildPaginationTokens(1, 10), [1, 2, 3, 4, 5, "ellipsis-right", 10]);
+    assert.deepEqual(pg.buildPaginationTokens(5, 10), [
+      1,
+      "ellipsis-left",
+      4,
+      5,
+      6,
+      "ellipsis-right",
+      10,
+    ]);
+    assert.deepEqual(pg.buildPaginationTokens(10, 10), [1, "ellipsis-left", 6, 7, 8, 9, 10]);
+    assert.deepEqual(pg.buildPaginationTokens(34, 68), [
+      1,
+      "ellipsis-left",
+      33,
+      34,
+      35,
+      "ellipsis-right",
+      68,
+    ]);
+
+    assert.equal(pg.parsePageJumpInput("", 10), null);
+    assert.equal(pg.parsePageJumpInput("abc", 10), null);
+    assert.equal(pg.parsePageJumpInput("0", 10), null);
+    assert.equal(pg.parsePageJumpInput("7", 10), 7);
+    assert.equal(pg.parsePageJumpInput("99", 10), 10);
+
+    for (const rel of [
+      "src/components/recordings/recordings-bulk-bar.tsx",
+      "src/routes/targets.$id.tsx",
+      "src/routes/users_.$id.tsx",
+      "src/components/users/users-list.tsx",
+    ]) {
+      assert.match(
+        fs.readFileSync(path.resolve(root, rel), "utf8"),
+        /<PaginationBar[\s>]/,
+        `${rel} must render the shared PaginationBar component`,
+      );
+    }
   } finally {
     for (const file of probeFiles) {
       fs.rmSync(file, { force: true });

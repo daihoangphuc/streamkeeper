@@ -78,7 +78,7 @@ export const recordingsRepository = {
       scope?: "mine" | "all";
       user_id?: string;
     } = {},
-  ): Promise<{ rows: RecordingOut[]; hasMore: boolean }> {
+  ): Promise<{ rows: RecordingOut[]; hasMore: boolean; total: number | null }> {
     const limit = query.limit ?? 50;
     const offset = query.offset ?? 0;
     const res = await api.get<RecordingOut[]>("/api/v1/recordings", {
@@ -106,7 +106,15 @@ export const recordingsRepository = {
     const header = res.headers?.get("x-has-more");
     const hasMore =
       header !== null && header !== undefined ? header === "1" : result.length === limit;
-    return { rows: result, hasMore };
+    const totalHeader = res.headers?.get("x-total-count");
+    let total: number | null = null;
+    if (totalHeader !== null && totalHeader !== undefined && totalHeader.trim() !== "") {
+      const parsedTotal = Number.parseInt(totalHeader, 10);
+      if (Number.isFinite(parsedTotal) && parsedTotal >= 0) {
+        total = parsedTotal;
+      }
+    }
+    return { rows: result, hasMore, total };
   },
 
   async get(id: string): Promise<RecordingOut> {

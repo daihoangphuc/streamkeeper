@@ -26,6 +26,7 @@ import { RecordingThumb } from "@/components/recording-thumb";
 import { TargetAvatar } from "@/components/target-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PaginationBar } from "@/components/ui/pagination-bar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Input } from "@/components/ui/input";
 import {
@@ -39,6 +40,7 @@ import { stripTrailingSlashes } from "@/lib/api-client";
 import type { RecordingOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
+import { computeTotalPages } from "@/lib/pagination";
 import { qk } from "@/lib/queries";
 import { formatRecordingTitle } from "@/lib/recording-display";
 import { recordingsRepository } from "@/lib/repositories/recordings";
@@ -172,7 +174,11 @@ function UserWorkspacePage() {
     refetchOnWindowFocus: false,
   });
 
-  const recordingsQuery = useQuery<{ rows: RecordingOut[]; hasMore: boolean }>({
+  const recordingsQuery = useQuery<{
+    rows: RecordingOut[];
+    hasMore: boolean;
+    total: number | null;
+  }>({
     queryKey: qk.userRecordingsPage(id, {
       targetId: recTargetId,
       q: debouncedRecQuery.toLowerCase(),
@@ -202,6 +208,24 @@ function UserWorkspacePage() {
   const targetById = useMemo(() => new Map(targets.map((t) => [t.id, t])), [targets]);
   const recordings = useMemo(() => recordingsQuery.data?.rows ?? [], [recordingsQuery.data?.rows]);
   const hasMoreRecs = Boolean(recordingsQuery.data?.hasMore);
+  const recTotal = recordingsQuery.data?.total ?? null;
+  const recPage = Math.floor(recOffset / REC_PAGE_SIZE) + 1;
+
+  useEffect(() => {
+    if (
+      recordingsQuery.isPlaceholderData ||
+      recTotal === null ||
+      recordings.length > 0 ||
+      recOffset <= 0
+    ) {
+      return;
+    }
+    const maxPages = computeTotalPages(recTotal, REC_PAGE_SIZE) ?? 1;
+    const clampedOffset = Math.max(0, (maxPages - 1) * REC_PAGE_SIZE);
+    if (clampedOffset !== recOffset) {
+      setRecOffset(clampedOffset);
+    }
+  }, [recordingsQuery.isPlaceholderData, recTotal, recordings.length, recOffset]);
 
   const filteredTargets = useMemo(() => {
     const needle = targetQuery.trim().toLowerCase();
@@ -821,32 +845,17 @@ function UserWorkspacePage() {
               </section>
             )}
 
-            {recOffset > 0 || hasMoreRecs ? (
-              <div className="flex items-center justify-between pt-1">
-                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                  {`Showing ${recOffset + 1}–${recOffset + recordings.length}`}
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={recOffset === 0 || recordingsQuery.isFetching}
-                    onClick={() => setRecOffset(Math.max(0, recOffset - REC_PAGE_SIZE))}
-                  >
-                    Previous
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={!hasMoreRecs || recordingsQuery.isFetching}
-                    onClick={() => setRecOffset(recOffset + REC_PAGE_SIZE)}
-                  >
-                    Next
-                  </Button>
-                </div>
-              </div>
+            {recOffset > 0 || hasMoreRecs || (recTotal !== null && recTotal > REC_PAGE_SIZE) ? (
+              <PaginationBar
+                page={recPage}
+                pageSize={REC_PAGE_SIZE}
+                rowCount={recordings.length}
+                total={recTotal}
+                hasNextPage={hasMoreRecs}
+                loading={recordingsQuery.isPlaceholderData}
+                onPageChange={(nextPage) => setRecOffset(Math.max(0, nextPage - 1) * REC_PAGE_SIZE)}
+                className="pt-1"
+              />
             ) : null}
           </div>
         )}

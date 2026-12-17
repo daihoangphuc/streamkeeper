@@ -1,12 +1,12 @@
 import { Maximize, Minimize, Pause, PictureInPicture2, Play, Volume2, VolumeX } from "lucide-react";
-import type { RefObject } from "react";
+import { memo, type RefObject } from "react";
 
 import type { PlayerLabels } from "@/components/player/player-types";
 import { formatPlayerTime } from "@/components/video-storyboard";
 import { PLAYER_PLAYBACK_RATES } from "@/lib/player-prefs";
 import { cn } from "@/lib/utils";
 
-export function PlayerControls({
+export const PlayerControls = memo(function PlayerControls({
   timeDisplayRef,
   mutedRef,
   isPlaying,
@@ -151,4 +151,4 @@ export function PlayerControls({
       </div>
     </div>
   );
-}
+});

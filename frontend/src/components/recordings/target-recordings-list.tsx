@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, Play } from "lucide-react";
 
@@ -7,7 +7,7 @@ import { RecordingThumb } from "@/components/recording-thumb";
 import { TargetAvatar } from "@/components/target-avatar";
 import type { RecordingOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
-import { useLang, useT } from "@/lib/i18n";
+import { type Lang, useLang, useT } from "@/lib/i18n";
 import {
   cancelPlaybackPrefetch,
   prefetchPlayback,
@@ -16,6 +16,127 @@ import {
 import { getWatchProgressPct } from "@/lib/player-prefs";
 import { formatRecordingTitle, isDeleting } from "@/lib/recording-display";
 import { cn } from "@/lib/utils";
+
+type InspectSearch = {
+  inspectUser: string;
+  inspectEmail?: string;
+  preview?: "user";
+};
+
+const OFF_SCREEN_ROW_STYLE = {
+  contentVisibility: "auto",
+  containIntrinsicSize: "auto 76px",
+} as const;
+
+const TargetRecordingRow = memo(function TargetRecordingRow({
+  item,
+  target,
+  lang,
+  isCurrent,
+  eagerThumb,
+  deferOffscreenPaint,
+  inspectSearch,
+  nowPlayingLabel,
+}: {
+  item: RecordingOut;
+  target: TargetOut | null;
+  lang: Lang;
+  isCurrent: boolean;
+  eagerThumb: boolean;
+  deferOffscreenPaint: boolean;
+  inspectSearch: InspectSearch | undefined;
+  nowPlayingLabel: string;
+}) {
+  const deleting = isDeleting(item);
+  const watchedPct = getWatchProgressPct(item.id, item.duration_seconds);
+  const itemTitle = formatRecordingTitle({
+    recording: item,
+    target,
+    lang,
+    includeCreator: false,
+  });
+
+  return (
+    <Link
+      to="/recordings/$id"
+      params={{ id: item.id }}
+      search={inspectSearch as never}
+      aria-current={isCurrent ? "page" : undefined}
+      style={deferOffscreenPaint ? OFF_SCREEN_ROW_STYLE : undefined}
+      onMouseEnter={() => {
+        if (!isCurrent && !deleting) schedulePlaybackPrefetch(item.id);
+      }}
+      onMouseLeave={() => {
+        if (!isCurrent) cancelPlaybackPrefetch(item.id);
+      }}
+      onPointerDown={() => {
+        if (!isCurrent && !deleting) prefetchPlayback(item.id);
+      }}
+      className={cn(
+        "group/rec flex items-start gap-2.5 px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+        isCurrent ? "border-s-2 border-s-primary-fill bg-coral-soft/65" : "hover:bg-surface-2/60",
+        deleting && "opacity-70",
+      )}
+    >
+      <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded-lg bg-brand-obsidian sm:w-32">
+        <RecordingThumb
+          recordingId={item.id}
+          thumbnailKey={item.thumbnail_key}
+          thumbnailUrl={item.thumbnail_url}
+          eager={eagerThumb}
+        />
+        {isCurrent ? (
+          <span className="pointer-events-none absolute inset-0 grid place-items-center bg-brand-obsidian/50">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow">
+              <Play className="h-3 w-3 translate-x-0.5 fill-current" aria-hidden="true" />
+            </span>
+          </span>
+        ) : null}
+        <span
+          dir="ltr"
+          className="absolute bottom-1 end-1 rounded bg-brand-obsidian/85 px-1 py-0.5 font-mono text-[10px] leading-none tabular-nums text-white"
+        >
+          {fmtDuration(item.duration_seconds)}
+        </span>
+        {watchedPct > 0 ? (
+          <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-white/20">
+            <span
+              className="block h-full origin-left bg-primary-fill rtl:origin-right"
+              style={{
+                transform: `scaleX(${Math.min(1, Math.max(0, watchedPct / 100))})`,
+              }}
+            />
+          </span>
+        ) : null}
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div
+          className={cn(
+            "line-clamp-2 text-xs font-medium leading-snug transition-colors",
+            isCurrent ? "text-primary" : "text-foreground group-hover/rec:text-primary",
+          )}
+        >
+          {itemTitle}
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums text-muted-foreground">
+          <span>{fmtAgo(item.created_at)}</span>
+          <span aria-hidden="true">·</span>
+          <span>{fmtBytes(item.file_size_bytes)}</span>
+        </div>
+        {isCurrent ? (
+          <div className="mt-1 font-mono text-[10px] font-medium text-primary">
+            {nowPlayingLabel}
+          </div>
+        ) : item.state !== "active" ? (
+          <div className="mt-1">
+            <StatusPill status={deleting ? "deleting" : item.state} friendly />
+          </div>
+        ) : null}
+      </div>
+    </Link>
+  );
+});
 
 export const TargetRecordingsList = memo(function TargetRecordingsList({
   target,
@@ -39,18 +160,23 @@ export const TargetRecordingsList = memo(function TargetRecordingsList({
   const tr = useT();
   const lang = useLang();
 
-  const inspectSearch = inspectUserId
-    ? {
-        inspectUser: inspectUserId,
-        ...(inspectEmail ? { inspectEmail } : {}),
-        ...(isUserPreview ? { preview: "user" as const } : {}),
-      }
-    : undefined;
+  const inspectSearch = useMemo<InspectSearch | undefined>(
+    () =>
+      inspectUserId
+        ? {
+            inspectUser: inspectUserId,
+            ...(inspectEmail ? { inspectEmail } : {}),
+            ...(isUserPreview ? { preview: "user" as const } : {}),
+          }
+        : undefined,
+    [inspectUserId, inspectEmail, isUserPreview],
+  );
 
   const targetId = target?.id ?? recordings[0]?.target_id ?? null;
   const heading = target
     ? tr("recording.channelVideos", { username: target.username })
     : tr("page.recordings.title");
+  const nowPlayingLabel = tr("recording.nowPlaying");
 
   return (
     <section className="panel flex flex-col overflow-hidden">
@@ -107,99 +233,19 @@ export const TargetRecordingsList = memo(function TargetRecordingsList({
         </div>
       ) : (
         <div className="max-h-[460px] divide-y divide-border-subtle overflow-y-auto lg:max-h-[calc(100vh-15rem)]">
-          {recordings.map((item) => {
-            const isCurrent = item.id === currentRecordingId;
-            const deleting = isDeleting(item);
-            const watchedPct = getWatchProgressPct(item.id, item.duration_seconds);
-            const itemTitle = formatRecordingTitle({
-              recording: item,
-              target,
-              lang,
-              includeCreator: false,
-            });
-
-            return (
-              <Link
-                key={item.id}
-                to="/recordings/$id"
-                params={{ id: item.id }}
-                search={inspectSearch as never}
-                aria-current={isCurrent ? "page" : undefined}
-                onMouseEnter={() => {
-                  if (!isCurrent && !deleting) schedulePlaybackPrefetch(item.id);
-                }}
-                onMouseLeave={() => {
-                  if (!isCurrent) cancelPlaybackPrefetch(item.id);
-                }}
-                onPointerDown={() => {
-                  if (!isCurrent && !deleting) prefetchPlayback(item.id);
-                }}
-                className={cn(
-                  "group/rec flex items-start gap-2.5 px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
-                  isCurrent
-                    ? "border-s-2 border-s-primary-fill bg-coral-soft/65"
-                    : "hover:bg-surface-2/60",
-                  deleting && "opacity-70",
-                )}
-              >
-                <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded-lg bg-brand-obsidian sm:w-32">
-                  <RecordingThumb
-                    recordingId={item.id}
-                    thumbnailKey={item.thumbnail_key}
-                    thumbnailUrl={item.thumbnail_url}
-                  />
-                  {isCurrent ? (
-                    <span className="pointer-events-none absolute inset-0 grid place-items-center bg-brand-obsidian/50">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary-fill text-primary-fill-foreground shadow">
-                        <Play className="h-3 w-3 translate-x-0.5 fill-current" aria-hidden="true" />
-                      </span>
-                    </span>
-                  ) : null}
-                  <span
-                    dir="ltr"
-                    className="absolute bottom-1 end-1 rounded bg-brand-obsidian/85 px-1 py-0.5 font-mono text-[10px] leading-none tabular-nums text-white"
-                  >
-                    {fmtDuration(item.duration_seconds)}
-                  </span>
-                  {watchedPct > 0 ? (
-                    <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-white/20">
-                      <span
-                        className="block h-full origin-left rtl:origin-right bg-primary-fill"
-                        style={{
-                          transform: `scaleX(${Math.min(1, Math.max(0, watchedPct / 100))})`,
-                        }}
-                      />
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  <div
-                    className={cn(
-                      "line-clamp-2 text-xs font-medium leading-snug transition-colors",
-                      isCurrent ? "text-primary" : "text-foreground group-hover/rec:text-primary",
-                    )}
-                  >
-                    {itemTitle}
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums text-muted-foreground">
-                    <span>{fmtAgo(item.created_at)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{fmtBytes(item.file_size_bytes)}</span>
-                  </div>
-                  {isCurrent ? (
-                    <div className="mt-1 font-mono text-[10px] font-medium text-primary">
-                      {tr("recording.nowPlaying")}
-                    </div>
-                  ) : item.state !== "active" ? (
-                    <div className="mt-1">
-                      <StatusPill status={deleting ? "deleting" : item.state} friendly />
-                    </div>
-                  ) : null}
-                </div>
-              </Link>
-            );
-          })}
+          {recordings.map((item, idx) => (
+            <TargetRecordingRow
+              key={item.id}
+              item={item}
+              target={target}
+              lang={lang}
+              isCurrent={item.id === currentRecordingId}
+              eagerThumb={idx < 5}
+              deferOffscreenPaint={idx >= 6}
+              inspectSearch={inspectSearch}
+              nowPlayingLabel={nowPlayingLabel}
+            />
+          ))}
         </div>
       )}
 

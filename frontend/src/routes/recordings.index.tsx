@@ -26,6 +26,7 @@ import {
   removeRecordingsFromCache,
   type RecordingsPageRawData,
 } from "@/lib/live-cache-patch";
+import { computeTotalPages } from "@/lib/pagination";
 import {
   loadRecordingsUiPrefs,
   RECORDINGS_PAGE_SIZES,
@@ -186,6 +187,7 @@ function useRecordingsPage(params: {
         targets,
         pageLength: recordings.length,
         hasMore: page.hasMore,
+        total: page.total,
       };
     },
     placeholderData: keepPreviousData,
@@ -253,6 +255,7 @@ function useRecordingsPage(params: {
       pageLength: query.data?.pageLength ?? 0,
       targets: query.data?.targets ?? EMPTY_TARGETS,
       hasMore: query.data?.hasMore ?? null,
+      total: query.data?.total ?? null,
       error: query.error ?? null,
       loading: query.isFetching,
       isPlaceholderData: query.isPlaceholderData,
@@ -352,7 +355,22 @@ function RecordingsPage() {
   const rows = state.rows;
   const pageLength = state.pageLength;
   const targets = state.targets;
+  const totalCount = state.total;
   const hasNextPage = state.hasMore ?? pageLength === limit;
+
+  // If the URL requested a page past the end (or deletions emptied the last
+  // page), snap cleanly back to the last existing page.
+  useEffect(() => {
+    if (state.isPlaceholderData || totalCount === null || rows.length > 0 || offset <= 0) {
+      return;
+    }
+    const maxPages = computeTotalPages(totalCount, limit) ?? 1;
+    const clampedOffset = Math.max(0, (maxPages - 1) * limit);
+    if (clampedOffset !== offset) {
+      setOffset(clampedOffset);
+      setSelected(new Set());
+    }
+  }, [state.isPlaceholderData, totalCount, rows.length, offset, limit]);
 
   // When filtering by an archived target (e.g. from Overview → Storage by target),
   // it isn't in the active targets dropdown; derive a clean @username label from the loaded row.
@@ -443,6 +461,15 @@ function RecordingsPage() {
     scrollToTopAccessible();
   }, [limit]);
 
+  const handlePageChange = useCallback(
+    (nextPage: number) => {
+      setOffset(Math.max(0, nextPage - 1) * limit);
+      setSelected(new Set());
+      scrollToTopAccessible();
+    },
+    [limit],
+  );
+
   async function removeSelected() {
     const ids = [...selected];
     if (ids.length === 0) return;
@@ -505,10 +532,13 @@ function RecordingsPage() {
             : state.error
               ? tr("common.error")
               : isAdmin
-                ? tr("recordings.subtitle")
+                ? `${tr("recordings.subtitle")
                     .replace("{n}", String(pageLength))
-                    .replace("{o}", String(offset))
-                : tr("recordings.savedCount", { n: pageLength })
+                    .replace(
+                      "{o}",
+                      String(offset),
+                    )}${totalCount !== null ? ` · ${totalCount.toLocaleString()} total` : ""}`
+                : tr("recordings.savedCount", { n: totalCount ?? pageLength })
         }
         actions={
           <div className="flex items-center gap-2">
@@ -659,15 +689,17 @@ function RecordingsPage() {
           )}
         </MobileCurvedSheet>
 
-        {isAdmin || offset > 0 || hasNextPage ? (
+        {isAdmin || offset > 0 || hasNextPage || (totalCount !== null && totalCount > limit) ? (
           <RecordingsPagination
             offset={offset}
             limit={limit}
             rowCount={rows.length}
+            total={totalCount}
             loading={state.isPlaceholderData}
             hasNextPage={hasNextPage}
             onPrev={handlePrev}
             onNext={handleNext}
+            onPageChange={handlePageChange}
           />
         ) : null}
 

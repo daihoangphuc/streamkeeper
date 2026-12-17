@@ -107,7 +107,9 @@ export const RecordingThumb = memo(function RecordingThumb({
         className,
       )}
     >
-      {canLoad && !isLoaded && !failed ? <div className="sk-shimmer absolute inset-0" /> : null}
+      {eager && canLoad && !isLoaded && !failed ? (
+        <div className="sk-shimmer absolute inset-0" />
+      ) : null}
 
       {canLoad && src && !failed ? (
         <img

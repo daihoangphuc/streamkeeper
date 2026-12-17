@@ -31,6 +31,7 @@ export type RecordingsPageRawData = {
   targets: TargetOut[];
   pageLength: number;
   hasMore: boolean;
+  total?: number | null;
 };
 
 type ProxyItemLike = {
@@ -218,6 +219,10 @@ export function patchRecordingInCache(
     updateItemById(prev, recordingId, (r) => applyRecordingPatch(r, patch)),
   );
 
+  qc.setQueriesData<RecordingOut[]>({ queryKey: ["target-recordings-sidebar"] }, (prev) =>
+    updateItemById(prev, recordingId, (r) => applyRecordingPatch(r, patch)),
+  );
+
   qc.setQueriesData<RecordingOut[]>({ queryKey: ["overview-recordings"] }, (prev) =>
     updateItemById(prev, recordingId, (r) => applyRecordingPatch(r, patch)),
   );
@@ -231,8 +236,17 @@ export function patchRecordingInCache(
     return { ...prev, recordings: nextRecs };
   });
 
-  qc.setQueriesData<{ rows: RecordingOut[]; hasMore: boolean }>(
+  qc.setQueriesData<{ rows: RecordingOut[]; hasMore: boolean; total?: number | null }>(
     { queryKey: ["admin-user-recordings-page"] },
+    (prev) => {
+      if (!prev || !Array.isArray(prev.rows)) return prev;
+      const nextRows = updateItemById(prev.rows, recordingId, (r) => applyRecordingPatch(r, patch));
+      if (!nextRows || nextRows === prev.rows) return prev;
+      return { ...prev, rows: nextRows };
+    },
+  );
+  qc.setQueriesData<{ rows: RecordingOut[]; hasMore: boolean; total?: number | null }>(
+    { queryKey: ["target-recordings-page"] },
     (prev) => {
       if (!prev || !Array.isArray(prev.rows)) return prev;
       const nextRows = updateItemById(prev.rows, recordingId, (r) => applyRecordingPatch(r, patch));
@@ -253,6 +267,10 @@ export function removeRecordingsFromCache(
     removeItemsById(prev, idSet),
   );
 
+  qc.setQueriesData<RecordingOut[]>({ queryKey: ["target-recordings-sidebar"] }, (prev) =>
+    removeItemsById(prev, idSet),
+  );
+
   qc.setQueriesData<RecordingOut[]>({ queryKey: ["overview-recordings"] }, (prev) =>
     removeItemsById(prev, idSet),
   );
@@ -261,20 +279,46 @@ export function removeRecordingsFromCache(
     if (!prev || !Array.isArray(prev.recordings)) return prev;
     const nextRecs = removeItemsById(prev.recordings, idSet);
     if (!nextRecs || nextRecs === prev.recordings) return prev;
+    const removedCount = prev.recordings.length - nextRecs.length;
     return {
       ...prev,
       recordings: nextRecs,
       pageLength: nextRecs.length,
+      ...(typeof prev.total === "number" ? { total: Math.max(0, prev.total - removedCount) } : {}),
     };
   });
 
-  qc.setQueriesData<{ rows: RecordingOut[]; hasMore: boolean }>(
+  qc.setQueriesData<{ rows: RecordingOut[]; hasMore: boolean; total?: number | null }>(
     { queryKey: ["admin-user-recordings-page"] },
     (prev) => {
       if (!prev || !Array.isArray(prev.rows)) return prev;
       const nextRows = removeItemsById(prev.rows, idSet);
       if (!nextRows || nextRows === prev.rows) return prev;
-      return { ...prev, rows: nextRows };
+      const removedCount = prev.rows.length - nextRows.length;
+      return {
+        ...prev,
+        rows: nextRows,
+        ...(typeof prev.total === "number"
+          ? { total: Math.max(0, prev.total - removedCount) }
+          : {}),
+      };
+    },
+  );
+
+  qc.setQueriesData<{ rows: RecordingOut[]; hasMore: boolean; total?: number | null }>(
+    { queryKey: ["target-recordings-page"] },
+    (prev) => {
+      if (!prev || !Array.isArray(prev.rows)) return prev;
+      const nextRows = removeItemsById(prev.rows, idSet);
+      if (!nextRows || nextRows === prev.rows) return prev;
+      const removedCount = prev.rows.length - nextRows.length;
+      return {
+        ...prev,
+        rows: nextRows,
+        ...(typeof prev.total === "number"
+          ? { total: Math.max(0, prev.total - removedCount) }
+          : {}),
+      };
     },
   );
 }

@@ -61,20 +61,24 @@ export const qk = {
     // -----------------------------------------------------------------------
     const { shouldInvalidateQuery } = qcMod;
 
-    // Live status only refreshes overview-live + the specific target
+    // Live status only refreshes overview-live + the specific target (and its paginated/sidebar recordings)
     const liveWanted = new Set(["overview-live", "target:t-1"]);
     assert.equal(shouldInvalidateQuery(["overview-live"], liveWanted), true);
     assert.equal(shouldInvalidateQuery(["target", "t-1"], liveWanted), true);
     assert.equal(shouldInvalidateQuery(["target", "t-1", "u-9"], liveWanted), true);
     assert.equal(shouldInvalidateQuery(["target-sessions", "t-1", 50], liveWanted), true);
+    assert.equal(shouldInvalidateQuery(["target-recordings-page", "t-1", {}], liveWanted), true);
+    assert.equal(shouldInvalidateQuery(["target-recordings-sidebar", "t-1"], liveWanted), true);
     assert.equal(shouldInvalidateQuery(["target", "t-2"], liveWanted), false);
     assert.equal(shouldInvalidateQuery(["target-sessions", "t-2", 50], liveWanted), false);
+    assert.equal(shouldInvalidateQuery(["target-recordings-page", "t-2", {}], liveWanted), false);
+    assert.equal(shouldInvalidateQuery(["target-recordings-sidebar", "t-2"], liveWanted), false);
     assert.equal(shouldInvalidateQuery(["targets"], liveWanted), false);
     assert.equal(shouldInvalidateQuery(["overview-storage", 14], liveWanted), false);
     assert.equal(shouldInvalidateQuery(["overview-billing"], liveWanted), false);
     assert.equal(shouldInvalidateQuery(["overview-recordings", 50], liveWanted), false);
 
-    // recordings-list invalidates list views ONLY — never detail pages or players
+    // recordings-list invalidates list views ONLY — never detail pages, players, or player sidebar
     const listWanted = new Set(["recordings-list"]);
     assert.equal(shouldInvalidateQuery(["recordings", { limit: 20 }], listWanted), true);
     assert.equal(shouldInvalidateQuery(["recordings-page", { limit: 24 }], listWanted), true);
@@ -82,6 +86,11 @@ export const qk = {
       shouldInvalidateQuery(["admin-user-recordings-page", "u-1", {}], listWanted),
       true,
     );
+    assert.equal(
+      shouldInvalidateQuery(["target-recordings-page", "t-1", { offset: 0 }], listWanted),
+      true,
+    );
+    assert.equal(shouldInvalidateQuery(["target-recordings-sidebar", "t-1"], listWanted), false);
     assert.equal(shouldInvalidateQuery(["recording", "r-1"], listWanted), false);
     assert.equal(shouldInvalidateQuery(["playback", "r-1"], listWanted), false);
     assert.equal(shouldInvalidateQuery(["recording-bundle", "r-1"], listWanted), false);
@@ -162,7 +171,14 @@ export const qk = {
       targets: [t2],
       pageLength: 2,
       hasMore: false,
+      total: 42,
     });
+    client.setQueryData(["target-recordings-page", "t-2", { offset: 0 }], {
+      rows: [r1, r2],
+      hasMore: false,
+      total: 12,
+    });
+    client.setQueryData(["target-recordings-sidebar", "t-2"], [r1, r2]);
     client.setQueryData(["overview-recordings", 50], [r1, r2]);
     client.setQueryData(["recording", "r-1"], r1);
 
@@ -179,6 +195,11 @@ export const qk = {
       r2,
       "untouched recording card keeps exact reference",
     );
+    assert.equal(
+      client.getQueryData(["target-recordings-page", "t-2", { offset: 0 }]).rows[0].state,
+      "deleting",
+    );
+    assert.equal(client.getQueryData(["target-recordings-sidebar", "t-2"])[0].state, "deleting");
     assert.equal(client.getQueryData(["recording", "r-1"]).state, "deleting");
 
     patchMod.removeRecordingsFromCache(client, ["r-1"]);
@@ -186,6 +207,15 @@ export const qk = {
     assert.equal(pageAfterRemove.recordings.length, 1);
     assert.deepEqual(pageAfterRemove.recordings[0], r2);
     assert.equal(pageAfterRemove.pageLength, 1);
+    assert.equal(pageAfterRemove.total, 41);
+    const targetPageAfterRemove = client.getQueryData([
+      "target-recordings-page",
+      "t-2",
+      { offset: 0 },
+    ]);
+    assert.equal(targetPageAfterRemove.rows.length, 1);
+    assert.equal(targetPageAfterRemove.total, 11);
+    assert.deepEqual(client.getQueryData(["target-recordings-sidebar", "t-2"]), [r2]);
     assert.equal(client.getQueryData(["overview-recordings", 50]).length, 1);
 
     // Nodes, Users, Billing, Proxies, Webhooks referential stability

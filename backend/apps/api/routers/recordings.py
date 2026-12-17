@@ -456,12 +456,21 @@ async def list_recordings(
             stmt = stmt.where(RecordingFile.created_at < to_dt)
         except (ValueError, TypeError):
             raise HTTPException(status_code=422, detail="Invalid date_to format")
-    stmt = stmt.order_by(RecordingFile.created_at.desc()).limit(l_val + 1).offset(o_val)
+    base_stmt = stmt
+    stmt = base_stmt.order_by(RecordingFile.created_at.desc()).limit(l_val + 1).offset(o_val)
     rows = (await session.execute(stmt)).scalars().all()
     has_more = len(rows) > l_val
     rows = rows[:l_val]
+    if not has_more and (o_val == 0 or len(rows) > 0):
+        total_count = o_val + len(rows)
+    else:
+        count_stmt = select(func.count()).select_from(
+            base_stmt.with_only_columns(RecordingFile.id).subquery()
+        )
+        total_count = int((await session.execute(count_stmt)).scalar() or 0)
     response.headers["X-Has-More"] = "1" if has_more else "0"
-    response.headers["Access-Control-Expose-Headers"] = "X-Has-More"
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["Access-Control-Expose-Headers"] = "X-Has-More, X-Total-Count"
 
     storage = get_storage()
     if getattr(storage, "cache_dir", None):

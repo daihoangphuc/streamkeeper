@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
   Eye,
@@ -19,10 +19,11 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RecordingThumb } from "@/components/recording-thumb";
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
-import type { SessionOut } from "@/lib/api-types";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { RecordingOut, SessionOut } from "@/lib/api-types";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invalidateLiveQueries, qk, useRepoQuery } from "@/lib/queries";
 import { patchTargetInCache, removeTargetsFromCache } from "@/lib/live-cache-patch";
+import { computeTotalPages } from "@/lib/pagination";
 import { recordingsRepository } from "@/lib/repositories/recordings";
 import { targetsRepository } from "@/lib/repositories/targets";
 import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
@@ -30,6 +31,7 @@ import { TargetAvatar } from "@/components/target-avatar";
 import { UploadProgressBar } from "@/components/upload-progress";
 import { formatRecordingTitle } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
+import { PaginationBar } from "@/components/ui/pagination-bar";
 import { useLang, useT } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/use-current-user";
 
@@ -37,7 +39,10 @@ type TargetDetailSearch = {
   inspectUser?: string;
   inspectEmail?: string;
   preview?: "user";
+  page?: number;
 };
+
+const TARGET_REC_PAGE_SIZE = 24;
 
 export const Route = createFileRoute("/targets/$id")({
   validateSearch: (search: Record<string, unknown>): TargetDetailSearch => {
@@ -50,6 +55,10 @@ export const Route = createFileRoute("/targets/$id")({
     }
     if (search.preview === "user") {
       out.preview = "user";
+    }
+    const p = Number(search.page);
+    if (Number.isInteger(p) && p > 1) {
+      out.page = p;
     }
     return out;
   },
@@ -88,6 +97,8 @@ function TargetDetailPage() {
   const inspectEmail = isAdmin ? (routeSearch.inspectEmail ?? null) : null;
   const isUserPreview = Boolean(inspectUserId && routeSearch.preview === "user");
   const showAdminUi = isAdmin && !isUserPreview;
+  const recPage = routeSearch.page ?? 1;
+  const recOffset = (recPage - 1) * TARGET_REC_PAGE_SIZE;
 
   const targetState = useRepoQuery(qk.target(id, inspectUserId ?? undefined), () =>
     targetsRepository.get(id, inspectUserId ? { userId: inspectUserId } : undefined),
@@ -107,19 +118,80 @@ function TargetDetailPage() {
     initialLoading: sessionsQuery.isPending && sessionsQuery.data === undefined,
     refetch: () => void sessionsQuery.refetch(),
   };
-  const recordingsState = useRepoQuery(
-    qk.recordings({ target_id: id, limit: 20, user_id: inspectUserId ?? undefined }),
-    () =>
-      recordingsRepository.list({
+  const recordingsQuery = useQuery<
+    { rows: RecordingOut[]; hasMore: boolean; total: number | null },
+    Error
+  >({
+    queryKey: qk.targetRecordingsPage(id, {
+      limit: TARGET_REC_PAGE_SIZE,
+      offset: recOffset,
+      user_id: inspectUserId ?? undefined,
+    }),
+    queryFn: () =>
+      recordingsRepository.listPage({
         target_id: id,
-        limit: 20,
+        limit: TARGET_REC_PAGE_SIZE,
+        offset: recOffset,
         user_id: inspectUserId ?? undefined,
       }),
-  );
+    placeholderData: keepPreviousData,
+    staleTime: 30000,
+    gcTime: 600000,
+    refetchOnWindowFocus: false,
+  });
+  const recordingsState = {
+    data: recordingsQuery.data?.rows ?? null,
+    error: recordingsQuery.error ?? null,
+    loading: recordingsQuery.isFetching,
+    isPlaceholderData: recordingsQuery.isPlaceholderData,
+    initialLoading: recordingsQuery.isPending && recordingsQuery.data === undefined,
+    refetch: () => void recordingsQuery.refetch(),
+  };
 
   const target = targetState.data;
   const sessions = sessionsState.data ?? [];
   const recordings = recordingsState.data ?? [];
+  const recordingsHasMore = Boolean(recordingsQuery.data?.hasMore);
+  const recordingsTotal = recordingsQuery.data?.total ?? null;
+
+  const handleRecPageChange = useCallback(
+    (nextPage: number) => {
+      const safe = Math.max(1, Math.floor(nextPage));
+      void routeNavigate({
+        search: {
+          ...(inspectUserId ? { inspectUser: inspectUserId } : {}),
+          ...(inspectEmail ? { inspectEmail } : {}),
+          ...(isUserPreview ? { preview: "user" as const } : {}),
+          ...(safe > 1 ? { page: safe } : {}),
+        },
+        replace: true,
+        resetScroll: false,
+      });
+    },
+    [routeNavigate, inspectUserId, inspectEmail, isUserPreview],
+  );
+
+  // Snap back to last valid page if URL requested a page past the end.
+  useEffect(() => {
+    if (
+      recordingsQuery.isPlaceholderData ||
+      recordingsTotal === null ||
+      recordings.length > 0 ||
+      recPage <= 1
+    ) {
+      return;
+    }
+    const maxPages = computeTotalPages(recordingsTotal, TARGET_REC_PAGE_SIZE) ?? 1;
+    if (maxPages < recPage) {
+      handleRecPageChange(maxPages);
+    }
+  }, [
+    recordingsQuery.isPlaceholderData,
+    recordingsTotal,
+    recordings.length,
+    recPage,
+    handleRecPageChange,
+  ]);
   const liveSession =
     sessions.find(
       (s) =>
@@ -534,7 +606,14 @@ function TargetDetailPage() {
 
             <section className="panel">
               <div className="border-b border-border px-5 py-3">
-                <PanelHeader kicker="recordings" title={tr("target.recordingsList")} />
+                <PanelHeader
+                  kicker="recordings"
+                  title={
+                    recordingsTotal !== null
+                      ? `${tr("target.recordingsList")} (${recordingsTotal.toLocaleString()})`
+                      : tr("target.recordingsList")
+                  }
+                />
               </div>
               {recordingsState.initialLoading ? (
                 <RowSkeleton rows={3} />
@@ -545,48 +624,67 @@ function TargetDetailPage() {
                   {tr("target.noRecordings")}
                 </div>
               ) : (
-                <div className="divide-y divide-border">
-                  {recordings.map((r) => (
-                    <Link
-                      key={r.id}
-                      to="/recordings/$id"
-                      params={{ id: r.id }}
-                      search={
-                        (inspectUserId
-                          ? {
-                              inspectUser: inspectUserId,
-                              ...(inspectEmail ? { inspectEmail } : {}),
-                              ...(isUserPreview ? { preview: "user" } : {}),
-                            }
-                          : undefined) as never
-                      }
-                      className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-surface-2/40"
-                    >
-                      <div className="h-10 w-16 shrink-0 overflow-hidden rounded bg-black">
-                        <RecordingThumb
-                          recordingId={r.id}
-                          thumbnailKey={r.thumbnail_key}
-                          thumbnailUrl={r.thumbnail_url}
-                          label=""
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium">
-                          {formatRecordingTitle({
-                            recording: r,
-                            target,
-                            lang,
-                            includeCreator: false,
-                          })}
+                <>
+                  <div className="divide-y divide-border">
+                    {recordings.map((r, idx) => (
+                      <Link
+                        key={r.id}
+                        to="/recordings/$id"
+                        params={{ id: r.id }}
+                        search={
+                          (inspectUserId
+                            ? {
+                                inspectUser: inspectUserId,
+                                ...(inspectEmail ? { inspectEmail } : {}),
+                                ...(isUserPreview ? { preview: "user" } : {}),
+                              }
+                            : undefined) as never
+                        }
+                        className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-surface-2/40"
+                      >
+                        <div className="h-10 w-16 shrink-0 overflow-hidden rounded bg-black">
+                          <RecordingThumb
+                            recordingId={r.id}
+                            thumbnailKey={r.thumbnail_key}
+                            thumbnailUrl={r.thumbnail_url}
+                            label=""
+                            eager={idx < 6}
+                          />
                         </div>
-                        <div className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                          {fmtDuration(r.duration_seconds)} · {fmtBytes(r.file_size_bytes)} ·{" "}
-                          {r.format}
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium">
+                            {formatRecordingTitle({
+                              recording: r,
+                              target,
+                              lang,
+                              includeCreator: false,
+                            })}
+                          </div>
+                          <div className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                            {fmtDuration(r.duration_seconds)} · {fmtBytes(r.file_size_bytes)} ·{" "}
+                            {r.format}
+                          </div>
                         </div>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
+                      </Link>
+                    ))}
+                  </div>
+                  {recPage > 1 ||
+                  recordingsHasMore ||
+                  (recordingsTotal !== null && recordingsTotal > TARGET_REC_PAGE_SIZE) ? (
+                    <div className="border-t border-border px-5 py-3">
+                      <PaginationBar
+                        compact
+                        page={recPage}
+                        pageSize={TARGET_REC_PAGE_SIZE}
+                        rowCount={recordings.length}
+                        total={recordingsTotal}
+                        hasNextPage={recordingsHasMore}
+                        loading={recordingsState.isPlaceholderData}
+                        onPageChange={handleRecPageChange}
+                      />
+                    </div>
+                  ) : null}
+                </>
               )}
             </section>
           </div>
@@ -596,7 +694,7 @@ function TargetDetailPage() {
               <div>
                 <h2 className="section-heading">{tr("target.recordingsList")}</h2>
                 <p className="text-xs text-muted-foreground">
-                  {tr("target.savedVideosCount", { n: recordings.length })}
+                  {tr("target.savedVideosCount", { n: recordingsTotal ?? recordings.length })}
                 </p>
               </div>
               {recordings.length > 0 && !inspectUserId ? (
@@ -627,56 +725,72 @@ function TargetDetailPage() {
                 {tr("target.noRecordings")}
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {recordings.map((r) => (
-                  <Link
-                    key={r.id}
-                    to="/recordings/$id"
-                    params={{ id: r.id }}
-                    search={
-                      (inspectUserId
-                        ? {
-                            inspectUser: inspectUserId,
-                            ...(inspectEmail ? { inspectEmail } : {}),
-                            ...(isUserPreview ? { preview: "user" } : {}),
-                          }
-                        : undefined) as never
-                    }
-                    className="panel group overflow-hidden transition-colors duration-150 hover:border-border-accent-coral"
-                  >
-                    <div className="relative aspect-video overflow-hidden bg-canvas">
-                      <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
-                        <RecordingThumb
-                          recordingId={r.id}
-                          thumbnailKey={r.thumbnail_key}
-                          thumbnailUrl={r.thumbnail_url}
-                        />
+              <>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {recordings.map((r, idx) => (
+                    <Link
+                      key={r.id}
+                      to="/recordings/$id"
+                      params={{ id: r.id }}
+                      search={
+                        (inspectUserId
+                          ? {
+                              inspectUser: inspectUserId,
+                              ...(inspectEmail ? { inspectEmail } : {}),
+                              ...(isUserPreview ? { preview: "user" } : {}),
+                            }
+                          : undefined) as never
+                      }
+                      className="panel group overflow-hidden transition-colors duration-150 hover:border-border-accent-coral"
+                    >
+                      <div className="relative aspect-video overflow-hidden bg-canvas">
+                        <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
+                          <RecordingThumb
+                            recordingId={r.id}
+                            thumbnailKey={r.thumbnail_key}
+                            thumbnailUrl={r.thumbnail_url}
+                            eager={idx < 6}
+                          />
+                        </div>
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/80 to-transparent" />
+                        <span
+                          dir="ltr"
+                          className="absolute bottom-2 end-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+                        >
+                          {fmtDuration(r.duration_seconds)}
+                        </span>
                       </div>
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/80 to-transparent" />
-                      <span
-                        dir="ltr"
-                        className="absolute bottom-2 end-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
-                      >
-                        {fmtDuration(r.duration_seconds)}
-                      </span>
-                    </div>
-                    <div className="space-y-1 p-4">
-                      <div className="truncate text-sm font-medium group-hover:text-primary">
-                        {formatRecordingTitle({
-                          recording: r,
-                          target,
-                          lang,
-                          includeCreator: false,
-                        })}
+                      <div className="space-y-1 p-4">
+                        <div className="truncate text-sm font-medium group-hover:text-primary">
+                          {formatRecordingTitle({
+                            recording: r,
+                            target,
+                            lang,
+                            includeCreator: false,
+                          })}
+                        </div>
+                        <div className="text-xs tabular-nums text-muted-foreground">
+                          {fmtAgo(r.created_at)} · {fmtBytes(r.file_size_bytes)}
+                          {r.resolution ? ` · ${r.resolution}` : ""}
+                        </div>
                       </div>
-                      <div className="text-xs tabular-nums text-muted-foreground">
-                        {fmtAgo(r.created_at)} · {fmtBytes(r.file_size_bytes)}
-                        {r.resolution ? ` · ${r.resolution}` : ""}
-                      </div>
-                    </div>
-                  </Link>
-                ))}
-              </div>
+                    </Link>
+                  ))}
+                </div>
+                {recPage > 1 ||
+                recordingsHasMore ||
+                (recordingsTotal !== null && recordingsTotal > TARGET_REC_PAGE_SIZE) ? (
+                  <PaginationBar
+                    page={recPage}
+                    pageSize={TARGET_REC_PAGE_SIZE}
+                    rowCount={recordings.length}
+                    total={recordingsTotal}
+                    hasNextPage={recordingsHasMore}
+                    loading={recordingsState.isPlaceholderData}
+                    onPageChange={handleRecPageChange}
+                  />
+                ) : null}
+              </>
             )}
           </section>
         )}

@@ -49,7 +49,12 @@ export function usePlayerUi({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
   const [pipSupported, setPipSupported] = useState(false);
-  const [controlsVisible, setControlsVisible] = useState(true);
+  const [controlsVisible, setControlsVisibleState] = useState(true);
+  const controlsVisibleRef = useRef(true);
+  const setControlsVisible = useCallback((next: boolean) => {
+    controlsVisibleRef.current = next;
+    setControlsVisibleState(next);
+  }, []);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [isSpeedBoosted, setIsSpeedBoosted] = useState(false);
   const [seekFeedback, setSeekFeedback] = useState<string | null>(null);
@@ -103,17 +108,17 @@ export function usePlayerUi({
         setControlsVisible(false);
       }
     }, 2500);
-  }, []);
+  }, [setControlsVisible]);
 
   const revealControls = useCallback(() => {
     const now = performance.now();
-    if (controlsVisible && now - lastRevealAtRef.current < 250) {
+    if (controlsVisibleRef.current && now - lastRevealAtRef.current < 250) {
       return;
     }
     lastRevealAtRef.current = now;
-    if (!controlsVisible) setControlsVisible(true);
+    if (!controlsVisibleRef.current) setControlsVisible(true);
     scheduleControlsHide();
-  }, [controlsVisible, scheduleControlsHide]);
+  }, [scheduleControlsHide, setControlsVisible]);
 
   const showSeekFeedback = useCallback((text: string) => {
     if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
@@ -134,7 +139,15 @@ export function usePlayerUi({
       window.clearTimeout(hideTimerRef.current);
       hideTimerRef.current = null;
     }
-  }, [isPlaying, isScrubbing, isBuffering, hasError, isEnded, scheduleControlsHide]);
+  }, [
+    isPlaying,
+    isScrubbing,
+    isBuffering,
+    hasError,
+    isEnded,
+    scheduleControlsHide,
+    setControlsVisible,
+  ]);
 
   const toggleFullscreenAsync = useCallback(async () => {
     revealControls();
@@ -331,7 +344,7 @@ export function usePlayerUi({
         onTogglePlay();
       }, 180);
     },
-    [endSpeedBoost, isPlaying, onSeekBy, onTogglePlay, revealControls],
+    [endSpeedBoost, isPlaying, onSeekBy, onTogglePlay, revealControls, setControlsVisible],
   );
 
   const handleVideoDoubleClick = useCallback(() => {

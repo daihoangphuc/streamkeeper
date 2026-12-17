@@ -451,7 +451,7 @@ export function useHlsPlayer({
       const pos = video.ended ? dur : video.currentTime;
       if (!Number.isFinite(dur) || dur <= 0 || !Number.isFinite(pos) || pos < 3) return;
       const nowMs = performance.now();
-      if (!force && nowMs - lastWatchSaveAt < 5000) return;
+      if (!force && nowMs - lastWatchSaveAt < 15_000) return;
       lastWatchSaveAt = nowMs;
       saveWatchProgress(recordingId, pos, dur);
     };
@@ -828,20 +828,33 @@ export function useHlsPlayer({
     const onPause = () => {
       if (isSwitchingTrackMode || pendingResumeAfterSwitch) return;
       persistWatchProgress(true);
+      updateBufferBar(true);
       resumeAfterRecoveryRef.current = false;
       setIsBuffering(false);
       setIsPlaying(false);
     };
     let lastBufferedKey = "";
+    let lastBufferBarAt = 0;
     const updateBufferBar = (force = false) => {
       try {
         const isControlsShown =
           externalControlsShownRefHolder.current?.current ?? controlsShownRef.current;
         if (!force && !isControlsShown && !isScrubbingRef.current) return;
+        const nowMs = performance.now();
+        if (!force && nowMs - lastBufferBarAt < 250) return;
+        lastBufferBarAt = nowMs;
         const dur = video.duration;
         if (!dur || !Number.isFinite(dur) || dur <= 0) return;
         const played = Math.min(100, (video.currentTime / dur) * 100);
-        if (Math.abs(played - playedRef.current) >= 0.25 || played === 0 || played === 100) {
+        // While actively playing with controls visible, PlayerTimeline's 60 FPS rAF
+        // owns the visual playhead transform; throttle React playedPct updates to 1%
+        // steps so React only updates aria-valuenow instead of re-rendering every ~1s.
+        const playedThreshold = !force && !video.paused && !isScrubbingRef.current ? 1.0 : 0.25;
+        if (
+          Math.abs(played - playedRef.current) >= playedThreshold ||
+          played === 0 ||
+          played === 100
+        ) {
           playedRef.current = played;
           setPlayedPct(played);
         }
@@ -880,9 +893,9 @@ export function useHlsPlayer({
         /* metadata unavailable */
       }
     };
-    const onProgress = () => updateBufferBar();
+    const onProgress = () => updateBufferBar(false);
     const onTimeUpdate = () => {
-      updateBufferBar();
+      updateBufferBar(false);
       persistWatchProgress(false);
       if (
         !video.paused &&
@@ -901,7 +914,7 @@ export function useHlsPlayer({
           const ranges = readBufferedRanges();
           for (const r of ranges) {
             if (r.start - 0.5 <= now && now <= r.end + 0.5) {
-              if (r.end - now < 55) {
+              if (r.end - now < 35) {
                 dispatchAheadWarm(r.end + 1.0);
               }
               break;
@@ -1001,6 +1014,9 @@ export function useHlsPlayer({
     const onEnterPip = () => setIsPip(true);
     const onLeavePip = () => setIsPip(false);
     const onPageHide = () => persistWatchProgress(true);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") persistWatchProgress(true);
+    };
 
     video.addEventListener("waiting", onWaiting);
     video.addEventListener("seeking", onSeeking);
@@ -1019,6 +1035,7 @@ export function useHlsPlayer({
     video.addEventListener("enterpictureinpicture", onEnterPip);
     video.addEventListener("leavepictureinpicture", onLeavePip);
     window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     if (!isHls) {
       video.src = source.url;
@@ -1088,13 +1105,13 @@ export function useHlsPlayer({
               lowLatencyMode: false,
               progressive: true,
               // Cold segments come from a remote origin fetch (20s chunks). Keep
-              // at least 2.5-3 segments (50-90s) buffered ahead to prevent mid-play
-              // stalls while bounding back-buffer to 45s / 64 MB for smooth multi-video
-              // switching without MSE RAM bloat.
-              backBufferLength: 45,
+              // 2.5 segments (50s) buffered ahead to prevent mid-play stalls while
+              // bounding back-buffer to 30s and total MSE size to 48 MB so long
+              // viewing sessions stay crisp without memory pressure.
+              backBufferLength: 30,
               maxBufferLength: 50,
-              maxMaxBufferLength: 90,
-              maxBufferSize: 64 * 1000 * 1000,
+              maxMaxBufferLength: 70,
+              maxBufferSize: 48 * 1000 * 1000,
               highBufferWatchdogPeriod: 2,
               maxStarvationDelay: 2,
               maxLoadingDelay: 2,
@@ -1734,6 +1751,7 @@ export function useHlsPlayer({
       video.removeEventListener("enterpictureinpicture", onEnterPip);
       video.removeEventListener("leavepictureinpicture", onLeavePip);
       window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       if (hls) {
         teardownHlsInstance(hls);
         hls = null;

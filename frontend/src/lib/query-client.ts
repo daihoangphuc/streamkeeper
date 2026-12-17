@@ -60,11 +60,30 @@ export function shouldInvalidateQuery(
   const k1 = queryKey.length > 1 ? String(queryKey[1] ?? "") : "";
   if (wanted.has(k0)) return true;
   if (k1 && wanted.has(`${k0}:${k1}`)) return true;
-  if (k0 === "target-sessions" && k1 && wanted.has(`target:${k1}`)) return true;
-  if (wanted.has("targets") && (k0 === "target" || k0 === "target-sessions")) return true;
+  if (
+    (k0 === "target-sessions" ||
+      k0 === "target-recordings-page" ||
+      k0 === "target-recordings-sidebar") &&
+    k1 &&
+    wanted.has(`target:${k1}`)
+  ) {
+    return true;
+  }
+  if (
+    wanted.has("targets") &&
+    (k0 === "target" || k0 === "target-sessions" || k0 === "target-recordings-sidebar")
+  ) {
+    return true;
+  }
+  // Note: "target-recordings-sidebar" intentionally excludes global
+  // "recordings-list" so unrelated channels finishing recordings never refetch
+  // the sidebar while a user is watching a video on /recordings/$id.
   if (
     wanted.has("recordings-list") &&
-    (k0 === "recordings" || k0 === "recordings-page" || k0 === "admin-user-recordings-page")
+    (k0 === "recordings" ||
+      k0 === "recordings-page" ||
+      k0 === "admin-user-recordings-page" ||
+      k0 === "target-recordings-page")
   ) {
     return true;
   }
@@ -72,7 +91,11 @@ export function shouldInvalidateQuery(
   // SSE recording events never re-mint a signed URL and reset an active player.
   if (
     wanted.has("recordings") &&
-    (k0 === "recordings-page" || k0 === "recording" || k0 === "admin-user-recordings-page")
+    (k0 === "recordings-page" ||
+      k0 === "recording" ||
+      k0 === "admin-user-recordings-page" ||
+      k0 === "target-recordings-page" ||
+      k0 === "target-recordings-sidebar")
   ) {
     return true;
   }

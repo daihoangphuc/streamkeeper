@@ -100,18 +100,26 @@ export function RecordingPlayer({
     labels,
   });
 
+  const { retryPlayback } = player;
+  const handleRetry = useCallback(() => retryPlayback(), [retryPlayback]);
+  const { handleVideoPointerEnd, isScrubbing, setControlsVisible } = ui;
+  const isPlaying = player.isPlaying;
+  const isEnded = player.isEnded;
+  const hasError = Boolean(player.error);
+  const handleMouseLeave = useCallback(() => {
+    handleVideoPointerEnd();
+    if (isPlaying && !isScrubbing && !isEnded && !hasError) {
+      setControlsVisible(false);
+    }
+  }, [handleVideoPointerEnd, hasError, isEnded, isPlaying, isScrubbing, setControlsVisible]);
+
   return (
     <div
       ref={playerRef}
       dir="ltr"
       onPointerMove={ui.revealControls}
       onPointerDown={ui.revealControls}
-      onMouseLeave={() => {
-        ui.handleVideoPointerEnd();
-        if (player.isPlaying && !ui.isScrubbing && !player.isEnded && !player.error) {
-          ui.setControlsVisible(false);
-        }
-      }}
+      onMouseLeave={handleMouseLeave}
       className={cn(
         "relative flex w-full flex-col overflow-hidden bg-brand-obsidian",
         ui.isFullscreen && "fixed inset-0 z-50 h-dvh w-screen",
@@ -176,7 +184,7 @@ export function RecordingPlayer({
           onTogglePlay={player.togglePlay}
           onRestartFromZero={player.restartFromZero}
           onDismissResume={player.dismissResumePrompt}
-          onRetry={() => player.retryPlayback()}
+          onRetry={handleRetry}
           onSkipFailedSegment={player.skipFailedSegment}
           labels={labels}
         />

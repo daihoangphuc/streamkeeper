@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { memo, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
 import type { HoverPreview, PlayerLabels } from "@/components/player/player-types";
 import { formatPlayerTime, storyCueForTime, type StoryData } from "@/components/video-storyboard";
@@ -6,69 +6,7 @@ import { type TimeRange, trackModeAtTime } from "@/lib/hls-track-mode";
 import { clampTooltipPct } from "@/lib/player-prefs";
 import { cn } from "@/lib/utils";
 
-function StoryboardTooltip({
-  hoverPreview,
-  story,
-  posterUrl,
-  audioOnlyRanges,
-  audioOnlyBadge,
-}: {
-  hoverPreview: HoverPreview;
-  story: StoryData | null;
-  posterUrl: string | null;
-  audioOnlyRanges: TimeRange[];
-  audioOnlyBadge: string;
-}) {
-  const hoverCue = story ? storyCueForTime(story.cues, hoverPreview.time) : null;
-  const hoverImg = hoverCue?.baseUrl || posterUrl || null;
-  const spriteCue = hoverCue && hoverCue.x !== null && hoverCue.y !== null ? hoverCue : null;
-  const canCrop = spriteCue && story?.sheet && spriteCue.w > 0 && spriteCue.h > 0;
-  const scale = canCrop ? 112 / (spriteCue?.w ?? 160) : 1;
-  const clampedLeftPct = clampTooltipPct(hoverPreview.xPct);
-  const hoverIsAudio =
-    audioOnlyRanges.length > 0 && trackModeAtTime(audioOnlyRanges, hoverPreview.time) === "audio";
-
-  return (
-    <div
-      className="pointer-events-none absolute bottom-6 z-10 w-28 -translate-x-1/2 overflow-hidden rounded-md border border-white/15 bg-black shadow-xl"
-      style={{ left: `${clampedLeftPct.toFixed(1)}%` }}
-    >
-      {canCrop && spriteCue && story?.sheet ? (
-        <div
-          aria-hidden="true"
-          style={{
-            width: 112,
-            height: spriteCue.h * scale,
-            backgroundImage: `url("${encodeURI(spriteCue.baseUrl).replace(/"/g, "%22")}")`,
-            backgroundSize: `${story.sheet.width * scale}px ${story.sheet.height * scale}px`,
-            backgroundPosition: `-${(spriteCue.x ?? 0) * scale}px -${(spriteCue.y ?? 0) * scale}px`,
-            backgroundRepeat: "no-repeat",
-          }}
-        />
-      ) : hoverImg ? (
-        <img
-          src={hoverImg}
-          alt=""
-          width={112}
-          height={63}
-          loading="lazy"
-          decoding="async"
-          className="aspect-video w-full object-cover"
-        />
-      ) : null}
-      {hoverIsAudio ? (
-        <div className="bg-record px-1.5 py-0.5 text-center text-[9px] font-semibold text-record-foreground">
-          {audioOnlyBadge}
-        </div>
-      ) : null}
-      <div className="bg-black/85 px-1.5 py-0.5 text-center font-mono text-[10px] tabular-nums text-white">
-        {formatPlayerTime(hoverPreview.time)}
-      </div>
-    </div>
-  );
-}
-
-export function PlayerTimeline({
+export const PlayerTimeline = memo(function PlayerTimeline({
   videoRef,
   timeDisplayRef,
   currentTimeRef,
@@ -166,12 +104,13 @@ export function PlayerTimeline({
     };
   }, []);
 
-  // Sync playhead position from React state when paused/seeking/idle.
+  // Sync playhead position from React state when paused/seeking/idle; when
+  // actively playing with controls shown, the 60 FPS rAF loop owns the transform.
   useEffect(() => {
-    if (!isScrubbingRef.current) {
+    if (!isScrubbingRef.current && !(isPlaying && controlsShown && duration > 0)) {
       paintPlayheadRatio(effectivePlayedPct / 100);
     }
-  }, [effectivePlayedPct, isScrubbingRef, paintPlayheadRatio]);
+  }, [controlsShown, duration, effectivePlayedPct, isPlaying, isScrubbingRef, paintPlayheadRatio]);
 
   // 60 FPS GPU-composited playhead animation while playing with controls visible (0 React re-renders).
   useEffect(() => {
@@ -210,8 +149,6 @@ export function PlayerTimeline({
     if (rect.width <= 0) return 0;
     return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
   };
-
-  const clampedPlayedRatio = Math.min(1, Math.max(0, effectivePlayedPct / 100));
 
   return (
     <div
@@ -332,72 +269,16 @@ export function PlayerTimeline({
         }
       }}
     >
-      <div
-        className={cn(
-          "relative w-full rounded-full bg-white/25 transition-[height] duration-150",
-          isScrubbing ? "h-1.5" : "h-1 group-hover/scrub:h-1.5",
-        )}
-      >
-        {duration > 0 && audioOnlyRanges.length > 0
-          ? audioOnlyRanges.map((range) => {
-              const leftPct = Math.max(0, Math.min(100, (range.start / duration) * 100));
-              const rightPct = Math.max(leftPct, Math.min(100, (range.end / duration) * 100));
-              const widthPct = rightPct - leftPct;
-              if (widthPct <= 0) return null;
-              return (
-                <div
-                  key={`${range.start}-${range.end}`}
-                  title={labels.audioOnlyTitle}
-                  className="pointer-events-none absolute inset-y-0 rounded-full bg-record/60"
-                  style={{
-                    left: `${leftPct.toFixed(2)}%`,
-                    width: `${widthPct.toFixed(2)}%`,
-                  }}
-                />
-              );
-            })
-          : null}
-        {duration > 0 && bufferedRanges.length > 0 ? (
-          bufferedRanges.map((range, idx) => {
-            const startPct = Math.max(0, Math.min(100, (range.start / duration) * 100));
-            const widthRatio = Math.max(0, Math.min(1, (range.end - range.start) / duration));
-            if (widthRatio <= 0.0005) return null;
-            return (
-              <div
-                key={`${idx}-${Math.round(range.start)}`}
-                className="pointer-events-none absolute inset-0 origin-left rounded-full bg-white/35"
-                style={{
-                  transform: `translate3d(${startPct.toFixed(2)}%, 0, 0) scaleX(${widthRatio.toFixed(4)})`,
-                }}
-              />
-            );
-          })
-        ) : bufferedPct > 0 ? (
-          <div
-            className="pointer-events-none absolute inset-0 origin-left rounded-full bg-white/35"
-            style={{ transform: `scaleX(${(bufferedPct / 100).toFixed(4)})` }}
-          />
-        ) : null}
-        <div
-          ref={playedBarRef}
-          className="pointer-events-none absolute inset-0 origin-left rounded-full bg-primary-fill"
-          style={{ transform: `scaleX(${clampedPlayedRatio.toFixed(5)})` }}
-        />
-        <div
-          ref={thumbWrapRef}
-          className="pointer-events-none absolute inset-0"
-          style={{ transform: `translate3d(${(clampedPlayedRatio * 100).toFixed(3)}%, 0, 0)` }}
-        >
-          <div
-            className={cn(
-              "absolute left-0 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary-fill shadow ring-2 ring-white/90 transition-transform duration-150 sm:h-3 sm:w-3",
-              isScrubbing
-                ? "scale-125 opacity-100"
-                : "scale-75 opacity-0 group-hover/scrub:scale-100 group-hover/scrub:opacity-100",
-            )}
-          />
-        </div>
-      </div>
+      <TimelineTrack
+        duration={duration}
+        bufferedPct={bufferedPct}
+        bufferedRanges={bufferedRanges}
+        audioOnlyRanges={audioOnlyRanges}
+        isScrubbing={isScrubbing}
+        audioOnlyTitle={labels.audioOnlyTitle}
+        playedBarRef={playedBarRef}
+        thumbWrapRef={thumbWrapRef}
+      />
 
       {hoverPreview ? (
         <StoryboardTooltip
@@ -410,4 +291,155 @@ export function PlayerTimeline({
       ) : null}
     </div>
   );
-}
+});
+
+/**
+ * Memoized timeline bar layers so 60 FPS hover-preview updates only re-render
+ * StoryboardTooltip and never re-diff buffered/audio ranges or reset the
+ * GPU-composited playhead transform owned by the rAF loop.
+ */
+const TimelineTrack = memo(function TimelineTrack({
+  duration,
+  bufferedPct,
+  bufferedRanges,
+  audioOnlyRanges,
+  isScrubbing,
+  audioOnlyTitle,
+  playedBarRef,
+  thumbWrapRef,
+}: {
+  duration: number;
+  bufferedPct: number;
+  bufferedRanges: Array<{ start: number; end: number }>;
+  audioOnlyRanges: TimeRange[];
+  isScrubbing: boolean;
+  audioOnlyTitle: string;
+  playedBarRef: RefObject<HTMLDivElement | null>;
+  thumbWrapRef: RefObject<HTMLDivElement | null>;
+}) {
+  return (
+    <div
+      className={cn(
+        "relative w-full rounded-full bg-white/25 transition-[height] duration-150",
+        isScrubbing ? "h-1.5" : "h-1 group-hover/scrub:h-1.5",
+      )}
+    >
+      {duration > 0 && audioOnlyRanges.length > 0
+        ? audioOnlyRanges.map((range) => {
+            const leftPct = Math.max(0, Math.min(100, (range.start / duration) * 100));
+            const rightPct = Math.max(leftPct, Math.min(100, (range.end / duration) * 100));
+            const widthPct = rightPct - leftPct;
+            if (widthPct <= 0) return null;
+            return (
+              <div
+                key={`${range.start}-${range.end}`}
+                title={audioOnlyTitle}
+                className="pointer-events-none absolute inset-y-0 rounded-full bg-record/60"
+                style={{
+                  left: `${leftPct.toFixed(2)}%`,
+                  width: `${widthPct.toFixed(2)}%`,
+                }}
+              />
+            );
+          })
+        : null}
+      {duration > 0 && bufferedRanges.length > 0 ? (
+        bufferedRanges.map((range, idx) => {
+          const startPct = Math.max(0, Math.min(100, (range.start / duration) * 100));
+          const widthRatio = Math.max(0, Math.min(1, (range.end - range.start) / duration));
+          if (widthRatio <= 0.0005) return null;
+          return (
+            <div
+              key={`${idx}-${Math.round(range.start)}`}
+              className="pointer-events-none absolute inset-0 origin-left rounded-full bg-white/35"
+              style={{
+                transform: `translate3d(${startPct.toFixed(2)}%, 0, 0) scaleX(${widthRatio.toFixed(4)})`,
+              }}
+            />
+          );
+        })
+      ) : bufferedPct > 0 ? (
+        <div
+          className="pointer-events-none absolute inset-0 origin-left rounded-full bg-white/35"
+          style={{ transform: `scaleX(${(bufferedPct / 100).toFixed(4)})` }}
+        />
+      ) : null}
+      <div
+        ref={playedBarRef}
+        className="pointer-events-none absolute inset-0 origin-left rounded-full bg-primary-fill"
+      />
+      <div ref={thumbWrapRef} className="pointer-events-none absolute inset-0">
+        <div
+          className={cn(
+            "absolute left-0 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary-fill shadow ring-2 ring-white/90 transition-transform duration-150 sm:h-3 sm:w-3",
+            isScrubbing
+              ? "scale-125 opacity-100"
+              : "scale-75 opacity-0 group-hover/scrub:scale-100 group-hover/scrub:opacity-100",
+          )}
+        />
+      </div>
+    </div>
+  );
+});
+
+const StoryboardTooltip = memo(function StoryboardTooltip({
+  hoverPreview,
+  story,
+  posterUrl,
+  audioOnlyRanges,
+  audioOnlyBadge,
+}: {
+  hoverPreview: HoverPreview;
+  story: StoryData | null;
+  posterUrl: string | null;
+  audioOnlyRanges: TimeRange[];
+  audioOnlyBadge: string;
+}) {
+  const hoverCue = story ? storyCueForTime(story.cues, hoverPreview.time) : null;
+  const hoverImg = hoverCue?.baseUrl || posterUrl || null;
+  const spriteCue = hoverCue && hoverCue.x !== null && hoverCue.y !== null ? hoverCue : null;
+  const canCrop = spriteCue && story?.sheet && spriteCue.w > 0 && spriteCue.h > 0;
+  const scale = canCrop ? 112 / (spriteCue?.w ?? 160) : 1;
+  const clampedLeftPct = clampTooltipPct(hoverPreview.xPct);
+  const hoverIsAudio =
+    audioOnlyRanges.length > 0 && trackModeAtTime(audioOnlyRanges, hoverPreview.time) === "audio";
+
+  return (
+    <div
+      className="pointer-events-none absolute bottom-6 z-10 w-28 -translate-x-1/2 overflow-hidden rounded-md border border-white/15 bg-black shadow-xl"
+      style={{ left: `${clampedLeftPct.toFixed(1)}%` }}
+    >
+      {canCrop && spriteCue && story?.sheet ? (
+        <div
+          aria-hidden="true"
+          style={{
+            width: 112,
+            height: spriteCue.h * scale,
+            backgroundImage: `url("${encodeURI(spriteCue.baseUrl).replace(/"/g, "%22")}")`,
+            backgroundSize: `${story.sheet.width * scale}px ${story.sheet.height * scale}px`,
+            backgroundPosition: `-${(spriteCue.x ?? 0) * scale}px -${(spriteCue.y ?? 0) * scale}px`,
+            backgroundRepeat: "no-repeat",
+          }}
+        />
+      ) : hoverImg ? (
+        <img
+          src={hoverImg}
+          alt=""
+          width={112}
+          height={63}
+          loading="lazy"
+          decoding="async"
+          className="aspect-video w-full object-cover"
+        />
+      ) : null}
+      {hoverIsAudio ? (
+        <div className="bg-record px-1.5 py-0.5 text-center text-[9px] font-semibold text-record-foreground">
+          {audioOnlyBadge}
+        </div>
+      ) : null}
+      <div className="bg-black/85 px-1.5 py-0.5 text-center font-mono text-[10px] tabular-nums text-white">
+        {formatPlayerTime(hoverPreview.time)}
+      </div>
+    </div>
+  );
+});

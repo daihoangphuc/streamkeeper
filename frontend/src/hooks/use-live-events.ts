@@ -396,6 +396,7 @@ function handleIncomingFrame(frame: Record<string, unknown>): void {
       "overview-recordings",
       "overview-storage",
       ...(fRecordingId ? [`recording:${fRecordingId}`] : []),
+      ...(fTargetId ? [`target:${fTargetId}`] : []),
     ]);
   } else if (fType === "recording.deleted") {
     if (fRecordingId) {

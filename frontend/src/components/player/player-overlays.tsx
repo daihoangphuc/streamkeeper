@@ -1,10 +1,11 @@
+import { memo } from "react";
 import { AlertTriangle, Play, RotateCcw, Volume2 } from "lucide-react";
 
 import type { PlayerLabels } from "@/components/player/player-types";
 import { formatPlayerTime } from "@/components/video-storyboard";
 import { cn } from "@/lib/utils";
 
-export function PlayerOverlays({
+export const PlayerOverlays = memo(function PlayerOverlays({
   recordingId,
   isAdmin = false,
   hasStarted,
@@ -229,9 +230,9 @@ export function PlayerOverlays({
       ) : null}
     </>
   );
-}
+});
 
-export function PlayerFooterBar({
+export const PlayerFooterBar = memo(function PlayerFooterBar({
   pipSupported,
   bufferedPct,
   ttffMs,
@@ -310,4 +311,4 @@ export function PlayerFooterBar({
       ) : null}
     </div>
   );
-}
+});

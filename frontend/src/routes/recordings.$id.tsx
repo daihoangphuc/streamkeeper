@@ -11,7 +11,7 @@ import {
   Trash2,
   User as UserIcon,
 } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { Topbar } from "@/components/app-shell";
@@ -85,14 +85,35 @@ export const Route = createFileRoute("/recordings/$id")({
   component: RecordingDetail,
 });
 
+const EMPTY_RECORDINGS: RecordingOut[] = [];
+
 function findCachedRecording(recordingId: string): RecordingOut | undefined {
   const qc = getGlobalQueryClient();
   if (!qc) return undefined;
-  for (const [, data] of qc.getQueriesData<{ rows?: Array<{ recording?: RecordingOut }> }>({
+  for (const [, data] of qc.getQueriesData<{
+    recordings?: RecordingOut[];
+    rows?: Array<{ recording?: RecordingOut }>;
+  }>({
     queryKey: ["recordings-page"],
   })) {
+    const rawHit = data?.recordings?.find((item) => item?.id === recordingId);
+    if (rawHit) return rawHit;
     const hit = data?.rows?.find((item) => item?.recording?.id === recordingId)?.recording;
     if (hit) return hit;
+  }
+  for (const [, data] of qc.getQueriesData<{ rows?: RecordingOut[] }>({
+    queryKey: ["target-recordings-page"],
+  })) {
+    const hit = data?.rows?.find((item) => item?.id === recordingId);
+    if (hit) return hit;
+  }
+  for (const [, data] of qc.getQueriesData<RecordingOut[]>({
+    queryKey: ["target-recordings-sidebar"],
+  })) {
+    if (Array.isArray(data)) {
+      const hit = data.find((item) => item?.id === recordingId);
+      if (hit) return hit;
+    }
   }
   for (const [, data] of qc.getQueriesData<RecordingOut[]>({ queryKey: ["recordings"] })) {
     if (Array.isArray(data)) {
@@ -166,6 +187,16 @@ function RecordingDetail() {
     value: number;
   } | null>(null);
   const resolvedDuration = resolvedDurationById?.id === id ? resolvedDurationById.value : null;
+  const handleDurationResolved = useCallback(
+    (dur: number) => {
+      if (!Number.isFinite(dur) || dur <= 0) return;
+      const rounded = Math.round(dur);
+      setResolvedDurationById((prev) =>
+        prev?.id === id && prev.value === rounded ? prev : { id, value: rounded },
+      );
+    },
+    [id],
+  );
 
   const initialLoading = recordingQuery.isPending && recordingQuery.data === undefined;
 
@@ -246,11 +277,7 @@ function RecordingDetail() {
   const target = targetQuery.data ?? null;
 
   const targetRecordingsQuery = useQuery<RecordingOut[], Error>({
-    queryKey: qk.recordings({
-      target_id: targetId ?? "",
-      limit: 31,
-      user_id: inspectUserId ?? undefined,
-    }),
+    queryKey: qk.targetRecordingsSidebar(targetId ?? "", inspectUserId ?? undefined),
     queryFn: () =>
       targetId
         ? recordingsRepository.list({
@@ -260,16 +287,17 @@ function RecordingDetail() {
           })
         : Promise.resolve([]),
     enabled: Boolean(targetId),
-    staleTime: 30_000,
+    staleTime: 60_000,
     gcTime: 600_000,
     placeholderData: (prev) => prev,
     refetchOnWindowFocus: false,
   });
-  const targetRecordingsRaw = targetRecordingsQuery.data ?? [];
+  const targetRecordingsRaw = targetRecordingsQuery.data ?? EMPTY_RECORDINGS;
   const hasMoreTargetRecordings = targetRecordingsRaw.length > 30;
-  const targetRecordings = hasMoreTargetRecordings
-    ? targetRecordingsRaw.slice(0, 30)
-    : targetRecordingsRaw;
+  const targetRecordings = useMemo(
+    () => (hasMoreTargetRecordings ? targetRecordingsRaw.slice(0, 30) : targetRecordingsRaw),
+    [hasMoreTargetRecordings, targetRecordingsRaw],
+  );
 
   const deleteProgress = useDeleteProgress(id);
 
@@ -997,11 +1025,7 @@ function RecordingDetail() {
               title={displayTitle}
               artist={target ? target.display_name || `@${target.username}` : undefined}
               isAdmin={showAdminUi}
-              onDurationResolved={(dur) => {
-                if (Number.isFinite(dur) && dur > 0) {
-                  setResolvedDurationById({ id, value: Math.round(dur) });
-                }
-              }}
+              onDurationResolved={handleDurationResolved}
             />
             <div className="space-y-4 border-t border-border-subtle p-4 sm:p-5">
               <div className="min-w-0">

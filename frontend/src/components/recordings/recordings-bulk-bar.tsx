@@ -1,8 +1,9 @@
-import { memo } from "react";
-import { ChevronLeft, ChevronRight, Loader2, Trash2 } from "lucide-react";
+import { memo, useCallback } from "react";
+import { Loader2, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { PaginationBar } from "@/components/ui/pagination-bar";
 import { useT } from "@/lib/i18n";
 
 export const RecordingsBulkBar = memo(function RecordingsBulkBar({
@@ -70,48 +71,47 @@ export const RecordingsPagination = memo(function RecordingsPagination({
   offset,
   limit,
   rowCount,
+  total = null,
   loading,
   hasNextPage,
   onPrev,
   onNext,
+  onPageChange,
 }: {
   offset: number;
   limit: number;
   rowCount: number;
+  total?: number | null;
   loading: boolean;
   hasNextPage: boolean;
   onPrev: () => void;
   onNext: () => void;
+  onPageChange?: (page: number) => void;
 }) {
-  const tr = useT();
+  const safeLimit = Math.max(1, limit);
+  const currentPage = Math.floor(offset / safeLimit) + 1;
+
+  const handlePageChange = useCallback(
+    (nextPage: number) => {
+      if (onPageChange) {
+        onPageChange(nextPage);
+        return;
+      }
+      if (nextPage < currentPage) onPrev();
+      else if (nextPage > currentPage) onNext();
+    },
+    [onPageChange, currentPage, onPrev, onNext],
+  );
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-        {tr("recordings.paginationPage", { page: Math.floor(offset / limit) + 1 })} ·{" "}
-        {rowCount > 0 ? `${offset + 1}–${offset + rowCount}` : tr("recordings.zeroRecordings")}
-      </span>
-      <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={offset === 0 || loading}
-          onClick={onPrev}
-        >
-          <ChevronLeft className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />{" "}
-          {tr("common.previous")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={!hasNextPage || loading}
-          onClick={onNext}
-        >
-          {tr("common.next")} <ChevronRight className="rtl-flip h-3.5 w-3.5" aria-hidden="true" />
-        </Button>
-      </div>
-    </div>
+    <PaginationBar
+      page={currentPage}
+      pageSize={safeLimit}
+      rowCount={rowCount}
+      total={total}
+      hasNextPage={hasNextPage}
+      loading={loading}
+      onPageChange={handlePageChange}
+    />
   );
 });

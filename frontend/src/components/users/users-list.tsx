@@ -31,6 +31,7 @@ function fmtShortDate(iso: string | null | undefined): string {
 import { LoadError } from "@/components/load-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PaginationBar } from "@/components/ui/pagination-bar";
 import type { Lang } from "@/lib/i18n";
 import type { UserAdminItem } from "@/lib/repositories/users";
 
@@ -742,34 +743,16 @@ export const UsersList = memo(function UsersList({
       )}
 
       {totalPages > 1 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface-2/40 px-4 py-3 text-xs text-muted-foreground">
-          <span className="tabular-nums">
-            {`Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total} users`}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={page <= 1}
-              onClick={() => onPageChange(Math.max(1, page - 1))}
-            >
-              Prev
-            </Button>
-            <span className="px-2 font-medium tabular-nums">
-              {page} / {totalPages}
-            </span>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={page >= totalPages}
-              onClick={() => onPageChange(Math.min(totalPages, page + 1))}
-            >
-              Next
-            </Button>
-          </div>
-        </div>
+        <PaginationBar
+          compact
+          page={page}
+          pageSize={pageSize}
+          rowCount={users.length}
+          total={total}
+          itemLabel="users"
+          onPageChange={onPageChange}
+          className="border-t border-border-subtle bg-surface-2/40 px-4 py-3"
+        />
       ) : null}
     </div>
   );
