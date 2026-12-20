@@ -37,6 +37,7 @@ import { fmtBytes, fmtDuration } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
 import { patchBillingOrderRefundedInCache, type OverviewLiveData } from "@/lib/live-cache-patch";
 import { qk, useRepoQuery, useTargets } from "@/lib/queries";
+import { useCurrentUser } from "@/lib/use-current-user";
 import { indexBy } from "@/lib/recording-display";
 import {
   getAdminBillingSummary,
@@ -401,6 +402,12 @@ function DashboardPage() {
   const queryClient = useQueryClient();
   const [refundOrder, setRefundOrder] = useState<AdminBillingOrderDto | null>(null);
 
+  // Owner/admin thấy toàn hệ thống; thành viên thường chỉ thấy target của mình.
+  // Dashboard nằm sau AdminGuard nên `role` luôn đã loaded khi đến đây (cùng
+  // query key với AdminGuard, không gọi lại mạng).
+  const { role } = useCurrentUser();
+  const overviewScope = role === "owner" || role === "admin" ? ("all" as const) : ("mine" as const);
+
   // Split overview into independent granular queries so live SSE updates,
   // recording deletions, storage aggregates, and billing mutations only
   // update their own panel instead of re-fetching and re-rendering the page.
@@ -413,7 +420,9 @@ function DashboardPage() {
         .then((res) => res.data)
         .catch(() => [] as SessionOut[]),
       api
-        .get<{ live_count: number; recording_count: number }>("/api/v1/overview/snapshot")
+        .get<{ live_count: number; recording_count: number }>("/api/v1/overview/snapshot", {
+          query: { scope: overviewScope },
+        })
         .then((res) => res.data),
     ]);
     return {
