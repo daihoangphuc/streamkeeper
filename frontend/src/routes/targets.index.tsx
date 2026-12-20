@@ -91,13 +91,14 @@ export const Route = createFileRoute("/targets/")({
   component: TargetsPage,
 });
 
-// Mobile/tablet (<lg): mỗi hàng là card xếp dọc; desktop (lg:) Admin giữ đủ 6 cột kỹ thuật,
-// còn User thường gọn 4 cột (Kênh / Trạng thái / Lên sóng gần nhất / Thao tác).
+// Mobile/tablet (<lg): mỗi hàng là card 1 cột (kênh -> thông tin -> thao tác) để 3 nút
+// không ép hẹp tên kênh; desktop (lg:) Admin giữ đủ 6 cột kỹ thuật, còn User thường gọn
+// 4 cột (Kênh / Trạng thái / Lên sóng gần nhất / Thao tác).
 const ADMIN_GRID =
-  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,3fr)_100px_120px_120px_140px_80px] lg:items-center lg:gap-4";
+  "grid grid-cols-[minmax(0,1fr)] items-center gap-y-2 lg:grid-cols-[minmax(0,3fr)_100px_120px_120px_120px_104px] lg:items-center lg:gap-4";
 const USER_GRID =
-  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,3fr)_140px_180px_100px] lg:items-center lg:gap-4";
-const CELL = "col-span-2 flex items-center justify-between gap-3 lg:col-span-1 lg:block";
+  "grid grid-cols-[minmax(0,1fr)] items-center gap-y-2 lg:grid-cols-[minmax(0,3fr)_140px_180px_104px] lg:items-center lg:gap-4";
+const CELL = "flex items-center justify-between gap-3 lg:block";
 const LABEL = "data-label lg:hidden";
 const PAGE_SIZES = [5, 10, 15, 20, 50, 100] as const;
 
@@ -764,7 +765,7 @@ const TargetRow = memo(function TargetRow({
             live={live}
             size={36}
           />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <Link
               to="/targets/$id"
               params={{ id: target.id }}
@@ -781,7 +782,7 @@ const TargetRow = memo(function TargetRow({
                 <span dir="ltr">@{target.username}</span>
               )}
             </Link>
-            <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] text-muted-foreground">
               <PlatformDot platform={target.platform} />
               <LiveBadge live={live} friendly={!isAdmin} />
             </div>
@@ -825,7 +826,7 @@ const TargetRow = memo(function TargetRow({
           </div>
         )}
 
-        <div className="mt-1 flex items-center justify-end gap-1.5 max-lg:col-start-2 max-lg:row-start-1 lg:mt-0">
+        <div className="flex items-center justify-end gap-1.5 border-t border-border-subtle pt-2 lg:border-t-0 lg:pt-0">
           <Button
             type="button"
             variant="outline"
@@ -843,9 +844,7 @@ const TargetRow = memo(function TargetRow({
                 ? tr("targets.favoriteRemoveAria", { username: target.username })
                 : tr("targets.favoriteAddAria", { username: target.username })
             }
-            className={`touch-expand ${
-              favorite ? "border-warn/40 bg-warn/12 text-warn" : "text-muted-foreground"
-            }`}
+            className={favorite ? "border-warn/40 bg-warn/12 text-warn" : "text-muted-foreground"}
           >
             {busy === "favorite" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -881,7 +880,7 @@ const TargetRow = memo(function TargetRow({
                     : tr("targets.retryMonitoring")
                   : tr("common.pause")
             }
-            className="touch-expand text-muted-foreground"
+            className="text-muted-foreground"
           >
             {busy === "toggle" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -900,7 +899,7 @@ const TargetRow = memo(function TargetRow({
             onClick={() => setConfirmOpen(true)}
             disabled={busy !== null}
             aria-label={tr("targets.deleteAria", { username: target.username })}
-            className="touch-expand text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+            className="text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
           >
             {busy === "delete" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
