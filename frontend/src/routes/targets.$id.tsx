@@ -8,6 +8,7 @@ import {
   Play,
   ShieldCheck,
   Square,
+  Star,
   Trash2,
   User as UserIcon,
 } from "lucide-react";
@@ -206,10 +207,30 @@ function TargetDetailPage() {
   const liveOverride = useIsLive({ id, is_live: target?.is_live ?? false });
   // Cloud Archive upload progress after clicking Stop (SSE session.upload_progress).
   const upload = useUploadProgress(id);
-  const [busy, setBusy] = useState<"toggle" | "stop" | "delete" | null>(null);
+  const [busy, setBusy] = useState<"toggle" | "stop" | "delete" | "favorite" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
+
+  async function toggleFavorite() {
+    if (!target) return;
+    const prevFavorite = Boolean(target.is_favorite);
+    const nextFavorite = !prevFavorite;
+    setBusy("favorite");
+    setActionError(null);
+    patchTargetInCache(queryClient, target.id, { is_favorite: nextFavorite });
+    try {
+      const updated = await targetsRepository.update(target.id, { is_favorite: nextFavorite });
+      patchTargetInCache(queryClient, target.id, updated);
+    } catch (err) {
+      patchTargetInCache(queryClient, target.id, { is_favorite: prevFavorite });
+      setActionError(err);
+      const info = describeApiError(err);
+      toast.error(info.title, { description: info.message });
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function run(kind: "toggle" | "stop" | "delete") {
     if (!target) return;
@@ -340,6 +361,39 @@ function TargetDetailPage() {
             // On mobile show icon only (with aria-label/title); from sm show labels
             // to keep the topbar compact without wrapping.
             <div className="flex items-center gap-1.5 sm:gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void toggleFavorite()}
+                disabled={busy !== null}
+                aria-label={
+                  target.is_favorite
+                    ? tr("targets.favoriteRemoveAria", { username: target.username })
+                    : tr("targets.favoriteAddAria", { username: target.username })
+                }
+                aria-pressed={Boolean(target.is_favorite)}
+                title={
+                  target.is_favorite
+                    ? tr("targets.favoriteRemoveAria", { username: target.username })
+                    : tr("targets.favoriteAddAria", { username: target.username })
+                }
+                className={`touch-44 ${
+                  target.is_favorite
+                    ? "border-warn/40 bg-warn/12 text-warn"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {busy === "favorite" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Star
+                    className="h-3.5 w-3.5"
+                    fill={target.is_favorite ? "currentColor" : "none"}
+                    aria-hidden="true"
+                  />
+                )}
+              </Button>
               <Button
                 type="button"
                 size="sm"

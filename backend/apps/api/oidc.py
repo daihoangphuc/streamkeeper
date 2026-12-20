@@ -445,6 +445,7 @@ async def get_or_sync_oidc_user(
                                 status=ut.status,
                                 quality_pref=ut.quality_pref,
                                 check_interval_seconds=ut.check_interval_seconds,
+                                is_favorite=ut.is_favorite,
                             )
                         )
                 existing_rec_ids = set(

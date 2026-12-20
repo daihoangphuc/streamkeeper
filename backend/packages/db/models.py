@@ -196,6 +196,7 @@ class UserTarget(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, default="active", server_default="active")
     quality_pref: Mapped[str] = mapped_column(Text, nullable=False, default="source", server_default="source")
     check_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60, server_default="60")
+    is_favorite: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (

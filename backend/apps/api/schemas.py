@@ -100,6 +100,7 @@ class TargetUpdate(BaseModel):
     enabled: bool | None = None
     quality_pref: QualityPref | None = None
     check_interval_seconds: int | None = Field(default=None, ge=5, le=3600)
+    is_favorite: bool | None = None
 
 
 class TargetOut(BaseModel):
@@ -112,6 +113,7 @@ class TargetOut(BaseModel):
     last_checked_at: UtcDatetime | None = None
     last_live_at: UtcDatetime | None = None
     is_live: bool = False
+    is_favorite: bool = False
     # Ho so hien thi. Cot da co san trong bang targets tu lau nhung API chua
     # bao gio tra ve, nen UI buoc phai ve avatar chu cai. Gio expose ra de
     # /targets dung dung avatar that giong trang /discovery.
@@ -130,6 +132,7 @@ class TargetOut(BaseModel):
         status = user_target.status if user_target and getattr(user_target, "status", None) else target.status
         quality_pref = user_target.quality_pref if user_target and getattr(user_target, "quality_pref", None) else target.quality_pref
         check_interval_seconds = user_target.check_interval_seconds if user_target and getattr(user_target, "check_interval_seconds", None) else target.check_interval_seconds
+        is_favorite = bool(getattr(user_target, "is_favorite", False)) if user_target is not None else False
         return cls(
             id=target.id,
             platform=platform_code,
@@ -140,6 +143,7 @@ class TargetOut(BaseModel):
             last_checked_at=target.last_checked_at,
             last_live_at=target.last_live_at,
             is_live=live_flag,
+            is_favorite=is_favorite,
             display_name=getattr(target, "display_name", None),
             avatar_url=getattr(target, "avatar_url", None),
         )

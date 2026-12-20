@@ -344,6 +344,7 @@ export const enCore = {
   // Targets / Channels & Dialogs (all 12 languages)
   "page.targets.filterPlaceholder": "Filter by username or name…",
   "page.targets.filterAll": "All statuses",
+  "page.targets.filterFavorite": "Favorites",
   "page.targets.filterActive": "Active",
   "page.targets.filterPaused": "Paused",
   "page.targets.filterLive": "Live",
@@ -379,6 +380,8 @@ export const enCore = {
   "targets.bulkDeleteConfirm": "Delete {n} channels",
   "targets.bulkDeletedToast": "Deleted {n} channels",
   "targets.selectItemAria": "Select @{username}",
+  "targets.favoriteAddAria": "Add @{username} to favorites",
+  "targets.favoriteRemoveAria": "Remove @{username} from favorites",
   "target.channelTitle": "Channel",
   "target.allChannels": "All channels",
   "target.stopTitle": "Stop recording @{username}?",

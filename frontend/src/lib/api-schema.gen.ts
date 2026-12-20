@@ -3256,6 +3256,11 @@ export interface components {
              * @default false
              */
             is_live: boolean;
+            /**
+             * Is Favorite
+             * @default false
+             */
+            is_favorite: boolean;
             /** Display Name */
             display_name?: string | null;
             /** Avatar Url */
@@ -3301,6 +3306,8 @@ export interface components {
             quality_pref?: components["schemas"]["QualityPref"] | null;
             /** Check Interval Seconds */
             check_interval_seconds?: number | null;
+            /** Is Favorite */
+            is_favorite?: boolean | null;
         };
         /** UserAdminOut */
         UserAdminOut: {

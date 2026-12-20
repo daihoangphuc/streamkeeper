@@ -11,5 +11,6 @@
   "target.stop_requested": "Kayıt durduruldu. Şimdiye kadarki görüntüler kaydedildi ve kanal duraklatıldı.",
   "status.recordings": "Kayıtlar",
   "error.target_username_required": "Kullanıcı adı gereklidir.",
-  "error.unsafe_webhook_url": "Geçersiz veya güvenli olmayan webhook URL'si."
+  "error.unsafe_webhook_url": "Geçersiz veya güvenli olmayan webhook URL'si.",
+  "error.target_not_in_watchlist": "Kanal izleme listenizde değil."
 }

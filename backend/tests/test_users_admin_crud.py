@@ -375,6 +375,7 @@ async def test_merge_user_transfers_all_assets_and_revokes_api_key(monkeypatch):
                         status="active",
                         quality_pref="source",
                         check_interval_seconds=90,
+                        is_favorite=True,
                     ),
                 ]
             )
@@ -514,6 +515,7 @@ async def test_merge_user_transfers_all_assets_and_revokes_api_key(monkeypatch):
                 await session.execute(select(UserTarget).where(UserTarget.user_id == dest_admin.id))
             ).scalars().all()
             assert {ut.target_id for ut in dest_targets} == {t_shared.id, t_unique.id}
+            assert {ut.target_id: ut.is_favorite for ut in dest_targets}[t_unique.id] is True
 
             dest_recs = (
                 await session.execute(select(UserRecording).where(UserRecording.user_id == dest_admin.id))

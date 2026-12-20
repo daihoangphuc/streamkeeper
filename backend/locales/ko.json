@@ -11,5 +11,6 @@
   "target.stop_requested": "녹화가 중지되었습니다. 지금까지 녹화된 영상은 저장되었으며 채널이 일시 중지되었습니다.",
   "status.recordings": "녹화",
   "error.target_username_required": "사용자 이름을 입력해야 합니다.",
-  "error.unsafe_webhook_url": "유효하지 않거나 안전하지 않은 웹훅 URL입니다."
+  "error.unsafe_webhook_url": "유효하지 않거나 안전하지 않은 웹훅 URL입니다.",
+  "error.target_not_in_watchlist": "이 채널이 모니터링 목록에 없습니다."
 }

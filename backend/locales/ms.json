@@ -11,5 +11,6 @@
   "target.stop_requested": "Rakaman dihentikan. Rakaman setakat ini telah disimpan dan saluran dijeda.",
   "status.recordings": "Rakaman",
   "error.target_username_required": "Nama pengguna diperlukan.",
-  "error.unsafe_webhook_url": "URL webhook tidak sah atau tidak selamat."
+  "error.unsafe_webhook_url": "URL webhook tidak sah atau tidak selamat.",
+  "error.target_not_in_watchlist": "Saluran tiada dalam senarai pantauan anda."
 }

@@ -11,5 +11,6 @@
   "target.stop_requested": "錄製已停止。目前已錄製的片段已儲存，該頻道已暫停監控。",
   "status.recordings": "錄製檔案",
   "error.target_username_required": "請輸入使用者名稱。",
-  "error.unsafe_webhook_url": "Webhook URL 無效或不安全。"
+  "error.unsafe_webhook_url": "Webhook URL 無效或不安全。",
+  "error.target_not_in_watchlist": "此頻道不在你的追蹤清單中。"
 }

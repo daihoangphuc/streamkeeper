@@ -11,5 +11,6 @@
   "target.stop_requested": "Запись остановлена. Записанный фрагмент сохранён, отслеживание канала приостановлено.",
   "status.recordings": "Записи",
   "error.target_username_required": "Требуется указать имя пользователя.",
-  "error.unsafe_webhook_url": "Недопустимый или небезопасный URL вебхука."
+  "error.unsafe_webhook_url": "Недопустимый или небезопасный URL вебхука.",
+  "error.target_not_in_watchlist": "Канал отсутствует в вашем списке отслеживания."
 }

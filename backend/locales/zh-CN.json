@@ -11,5 +11,6 @@
   "target.stop_requested": "录制已停止。已录制的片段已保存，该频道已暂停监控。",
   "status.recordings": "录制文件",
   "error.target_username_required": "请输入用户名。",
-  "error.unsafe_webhook_url": "Webhook URL 无效或不安全。"
+  "error.unsafe_webhook_url": "Webhook URL 无效或不安全。",
+  "error.target_not_in_watchlist": "该频道不在你的关注列表中。"
 }

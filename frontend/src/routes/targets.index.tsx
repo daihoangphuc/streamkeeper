@@ -9,6 +9,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Star,
   Trash2,
 } from "lucide-react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
@@ -70,7 +71,7 @@ export const Route = createFileRoute("/targets/")({
     if (typeof search.q === "string" && search.q) out.q = search.q;
     if (
       typeof search.status === "string" &&
-      ["all", "active", "paused", "live", "offline"].includes(search.status) &&
+      ["all", "active", "paused", "live", "offline", "favorite"].includes(search.status) &&
       search.status !== "all"
     ) {
       out.status = search.status;
@@ -186,9 +187,9 @@ function TargetsPage() {
 
   const targets = useMemo(() => targetsState.data ?? [], [targetsState.data]);
   const needle = query.trim().toLowerCase();
-  // Loc theo ca username, display_name va trang thai (active/paused/live/offline).
+  // Loc theo ca username, display_name va trang thai (active/paused/live/offline/favorite).
   const filtered = useMemo(() => {
-    return targets.filter((t) => {
+    const rows = targets.filter((t) => {
       const matchText =
         !needle ||
         t.username.toLowerCase().includes(needle) ||
@@ -199,8 +200,11 @@ function TargetsPage() {
       if (statusFilter === "paused") return t.status === "paused";
       if (statusFilter === "live") return Boolean(t.is_live);
       if (statusFilter === "offline") return !t.is_live;
+      if (statusFilter === "favorite") return Boolean(t.is_favorite);
       return true;
     });
+    // Favorites float to the top while preserving the existing relative order.
+    return rows.sort((a, b) => Number(Boolean(b.is_favorite)) - Number(Boolean(a.is_favorite)));
   }, [needle, statusFilter, targets]);
 
   // GET /api/v1/targets tra ve TOAN BO watchlist (khong co limit/offset nhu
@@ -418,6 +422,7 @@ function TargetsPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">{tr("page.targets.filterAll")}</SelectItem>
+                    <SelectItem value="favorite">{tr("page.targets.filterFavorite")}</SelectItem>
                     <SelectItem value="active">{tr("page.targets.filterActive")}</SelectItem>
                     <SelectItem value="paused">{tr("page.targets.filterPaused")}</SelectItem>
                     <SelectItem value="live">{tr("page.targets.filterLive")}</SelectItem>
@@ -651,11 +656,30 @@ const TargetRow = memo(function TargetRow({
   const queryClient = useQueryClient();
   const live = useIsLive(target);
   const upload = useUploadProgress(target.id);
-  const [busy, setBusy] = useState<"toggle" | "delete" | null>(null);
+  const [busy, setBusy] = useState<"toggle" | "delete" | "favorite" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const paused = target.status === "paused";
   const isError = target.status === "error";
+  const favorite = Boolean(target.is_favorite);
+
+  async function toggleFavorite() {
+    const nextFavorite = !favorite;
+    setBusy("favorite");
+    setError(null);
+    patchTargetInCache(queryClient, target.id, { is_favorite: nextFavorite });
+    try {
+      const updated = await targetsRepository.update(target.id, { is_favorite: nextFavorite });
+      onUpdated(updated);
+    } catch (err) {
+      patchTargetInCache(queryClient, target.id, { is_favorite: favorite });
+      setError(err);
+      const info = describeApiError(err);
+      toast.error(info.title, { description: info.message });
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function toggleEnabled() {
     const nextEnabled = paused || isError;
@@ -802,6 +826,37 @@ const TargetRow = memo(function TargetRow({
         )}
 
         <div className="mt-1 flex items-center justify-end gap-1.5 max-lg:col-start-2 max-lg:row-start-1 lg:mt-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="iconSm"
+            onClick={() => void toggleFavorite()}
+            disabled={busy !== null}
+            aria-label={
+              favorite
+                ? tr("targets.favoriteRemoveAria", { username: target.username })
+                : tr("targets.favoriteAddAria", { username: target.username })
+            }
+            aria-pressed={favorite}
+            title={
+              favorite
+                ? tr("targets.favoriteRemoveAria", { username: target.username })
+                : tr("targets.favoriteAddAria", { username: target.username })
+            }
+            className={`touch-expand ${
+              favorite ? "border-warn/40 bg-warn/12 text-warn" : "text-muted-foreground"
+            }`}
+          >
+            {busy === "favorite" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Star
+                className="h-3.5 w-3.5"
+                fill={favorite ? "currentColor" : "none"}
+                aria-hidden="true"
+              />
+            )}
+          </Button>
           {/* PATCH /targets/{id} with {enabled} is the only documented pause/resume.
             The old "Force check" button had no endpoint behind it and is gone. */}
           <Button

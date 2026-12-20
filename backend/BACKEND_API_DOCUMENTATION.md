@@ -493,7 +493,8 @@ Code không khai báo hostname/base URL theo môi trường. Backend nghe cổng
 {
   "enabled": true,
   "quality_pref": "source",
-  "check_interval_seconds": 60
+  "check_interval_seconds": 60,
+  "is_favorite": true
 }
 ```
 
@@ -508,7 +509,8 @@ Code không khai báo hostname/base URL theo môi trường. Backend nghe cổng
   "check_interval_seconds": 60,
   "last_checked_at": "2026-07-28T10:00:00Z",
   "last_live_at": null,
-  "is_live": false
+  "is_live": false,
+  "is_favorite": true
 }
 ```
 
@@ -517,6 +519,7 @@ Code không khai báo hostname/base URL theo môi trường. Backend nghe cổng
 | HTTP | Điều kiện/detail trong code | Ví dụ body |
 |---|---|---|
 | `401` | `API key thiếu/sai; detail i18n `unauthorized`` | `{"detail":"..."}` |
+| `400` | `is_favorite` được gửi nhưng user hiện tại không có `UserTarget` cho target (vd. admin xem target của member khác); detail i18n `error.target_not_in_watchlist` | `{"detail":"..."}` |
 | 422 | Validation request thất bại | `{"detail":[{"loc":["..."],"msg":"...","type":"..."}]}` |
 
 **Side effects / business rules nhìn thấy trực tiếp**
@@ -1337,6 +1340,7 @@ Code không khai báo hostname/base URL theo môi trường. Backend nghe cổng
 | `enabled` | `bool | None` | `None` |
 | `quality_pref` | `QualityPref | None` | `None` |
 | `check_interval_seconds` | `int | None` | `Field(default=None, ge=5, le=3600)` |
+| `is_favorite` | `bool | None` | `None` (per-user favorite flag on `user_targets`) |
 
 #### `TargetOut`
 
@@ -1351,6 +1355,7 @@ Code không khai báo hostname/base URL theo môi trường. Backend nghe cổng
 | `last_checked_at` | `UtcDatetime | None` | `None` |
 | `last_live_at` | `UtcDatetime | None` | `None` |
 | `is_live` | `bool` | `False` |
+| `is_favorite` | `bool` | `False` |
 
 #### `SessionOut`
 

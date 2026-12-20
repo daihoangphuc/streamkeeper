@@ -1765,6 +1765,7 @@ async def merge_user_into(
                     status=ut.status,
                     quality_pref=ut.quality_pref,
                     check_interval_seconds=ut.check_interval_seconds,
+                    is_favorite=ut.is_favorite,
                     added_at=ut.added_at,
                 )
             )

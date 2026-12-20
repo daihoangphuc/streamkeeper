@@ -286,6 +286,8 @@ async def ensure_schema_compatibility() -> None:
                     sync_conn.execute(sqlalchemy.text("ALTER TABLE user_targets ADD COLUMN quality_pref TEXT NOT NULL DEFAULT 'source'"))
                 if "check_interval_seconds" not in cols:
                     sync_conn.execute(sqlalchemy.text("ALTER TABLE user_targets ADD COLUMN check_interval_seconds INTEGER NOT NULL DEFAULT 60"))
+                if "is_favorite" not in cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE user_targets ADD COLUMN is_favorite BOOLEAN NOT NULL DEFAULT FALSE"))
             if "user_recordings" not in tables:
                 from packages.db.models import UserRecording
                 UserRecording.__table__.create(sync_conn, checkfirst=True)

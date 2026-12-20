@@ -11,5 +11,6 @@
   "target.stop_requested": "Gravação interrompida. O trecho capturado até agora foi salvo e o canal foi pausado.",
   "status.recordings": "Gravações",
   "error.target_username_required": "É obrigatório informar um nome de usuário.",
-  "error.unsafe_webhook_url": "URL de webhook inválida ou insegura."
+  "error.unsafe_webhook_url": "URL de webhook inválida ou insegura.",
+  "error.target_not_in_watchlist": "O canal não está na sua lista de monitoramento."
 }

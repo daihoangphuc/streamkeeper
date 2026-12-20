@@ -11,5 +11,6 @@
   "target.stop_requested": "録画を停止しました。ここまでの映像は保存され、チャンネルは一時停止されました。",
   "status.recordings": "録画",
   "error.target_username_required": "ユーザー名を入力してください。",
-  "error.unsafe_webhook_url": "無効または安全でないWebhook URLです。"
+  "error.unsafe_webhook_url": "無効または安全でないWebhook URLです。",
+  "error.target_not_in_watchlist": "このチャンネルは監視リストにありません。"
 }

@@ -11,5 +11,6 @@
   "target.stop_requested": "تم إيقاف التسجيل. تم حفظ المقطع المسجّل حتى الآن وتم إيقاف متابعة القناة مؤقتاً.",
   "status.recordings": "التسجيلات",
   "error.target_username_required": "اسم المستخدم مطلوب.",
-  "error.unsafe_webhook_url": "رابط الويب هوك غير صالح أو غير آمن."
+  "error.unsafe_webhook_url": "رابط الويب هوك غير صالح أو غير آمن.",
+  "error.target_not_in_watchlist": "القناة ليست في قائمة المتابعة الخاصة بك."
 }

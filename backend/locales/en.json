@@ -11,5 +11,6 @@
   "target.stop_requested": "Recording stopped. Footage up to now was saved; the target is paused.",
   "status.recordings": "Recordings",
   "error.target_username_required": "A username is required.",
-  "error.unsafe_webhook_url": "Invalid or unsafe webhook URL."
+  "error.unsafe_webhook_url": "Invalid or unsafe webhook URL.",
+  "error.target_not_in_watchlist": "Target is not in your watchlist."
 }

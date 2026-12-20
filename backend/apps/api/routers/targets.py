@@ -686,6 +686,10 @@ async def update_target(
             )
             session.add(user_target)
             await session.flush()
+    if user_target is None and body.is_favorite is not None:
+        # Admins inspecting another member's target have no personal watchlist row;
+        # favorite is a per-user preference, so refuse instead of silently enrolling them.
+        raise HTTPException(status_code=400, detail=t("error.target_not_in_watchlist", lang))
 
     if body.enabled is not None:
         if user_target is not None:
@@ -776,6 +780,8 @@ async def update_target(
             user_target.quality_pref = body.quality_pref.value
         if body.check_interval_seconds is not None:
             user_target.check_interval_seconds = body.check_interval_seconds
+        if body.is_favorite is not None:
+            user_target.is_favorite = bool(body.is_favorite)
     await session.commit()
     is_live = await is_target_live(session, target)
     return TargetOut.from_model(target, target.platform.code, is_live, user_target=user_target)

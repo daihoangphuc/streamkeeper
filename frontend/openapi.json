@@ -10332,6 +10332,11 @@
             "title": "Is Live",
             "default": false
           },
+          "is_favorite": {
+            "type": "boolean",
+            "title": "Is Favorite",
+            "default": false
+          },
           "display_name": {
             "anyOf": [
               {
@@ -10484,6 +10489,17 @@
               }
             ],
             "title": "Check Interval Seconds"
+          },
+          "is_favorite": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Favorite"
           }
         },
         "type": "object",
