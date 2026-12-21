@@ -11,7 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import delete, func, literal, or_, select, update
+from sqlalchemy import and_, delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import (
@@ -291,6 +291,53 @@ def _owned_stmt(user: User, *, scope: str = "mine"):
     )
 
 
+def _owner_exclusive_recording_clause(user: User):
+    """SQL predicate matching recordings held exclusively by another owner account.
+
+    Mirrors the RBAC guard in ``_owned_recording`` so regular admins cannot
+    bypass it through ``GET /recordings?scope=all`` (which would otherwise leak
+    metadata, storage keys, and presigned thumbnail URLs for owner-only rows).
+    Overview aggregate counters/storage intentionally stay platform-wide.
+    """
+    admin_emails = sorted(get_settings().admin_emails_set)
+    owner_holder = func.lower(User.role) == "owner"
+    if admin_emails:
+        owner_holder = or_(owner_holder, func.lower(User.email).in_(admin_emails))
+    holder_exists = (
+        select(literal(1))
+        .select_from(UserRecording)
+        .where(UserRecording.recording_file_id == RecordingFile.id)
+        .correlate(RecordingFile)
+        .exists()
+    )
+    allowed_holder_exists = (
+        select(literal(1))
+        .select_from(UserRecording)
+        .join(User, User.id == UserRecording.user_id)
+        .where(
+            UserRecording.recording_file_id == RecordingFile.id,
+            or_(User.id == user.id, ~owner_holder),
+        )
+        .correlate(RecordingFile)
+        .exists()
+    )
+    other_owner_owns = (
+        select(literal(1))
+        .select_from(User)
+        .where(
+            User.id == RecordingFile.owner_user_id,
+            User.id != user.id,
+            owner_holder,
+        )
+        .correlate(RecordingFile)
+        .exists()
+    )
+    return or_(
+        and_(holder_exists, ~allowed_holder_exists),
+        and_(~holder_exists, other_owner_owns),
+    )
+
+
 def _inspected_user_recordings_stmt(target_user_id: UUID):
     """Exact read-only recording scope visible to a specific inspected user."""
     has_user_rec = (
@@ -430,6 +477,10 @@ async def list_recordings(
         )
     else:
         stmt = _owned_stmt(user, scope=scope_val).where(RecordingFile.file_size_bytes > 0)
+        if scope_val == "all" and is_admin_user(user) and not is_owner_privileged(user):
+            # scope=all is platform-wide for regular admins, but owner-exclusive
+            # recordings remain hidden at list level just like detail/playback.
+            stmt = stmt.where(~_owner_exclusive_recording_clause(user))
     if target_id is not None:
         stmt = stmt.where(Target.id == target_id)
     if q_str:

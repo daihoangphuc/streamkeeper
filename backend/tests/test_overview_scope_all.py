@@ -109,11 +109,16 @@ def _seed_overview_scope_fixture():
             db.add_all([member_session, owner_session])
             await db.flush()
 
-            def add_recording(session: RecordingSession, user: User, size: int):
+            def add_recording(
+                session: RecordingSession,
+                user: User,
+                size: int,
+                key_suffix: str = "index.m3u8",
+            ):
                 rec = RecordingFile(
                     session_id=session.id,
                     owner_user_id=user.id,
-                    storage_key=f"recordings/{tag}/{session.id}/index.m3u8",
+                    storage_key=f"recordings/{tag}/{session.id}/{key_suffix}",
                     file_size_bytes=size,
                     duration_seconds=60,
                     created_at=datetime.now(timezone.utc),
@@ -125,6 +130,10 @@ def _seed_overview_scope_fixture():
 
             member_rec = add_recording(member_session, member, 4096)
             owner_rec = add_recording(owner_session, owner, 8192)
+            # Legacy owner-owned row without any UserRecording link (second guard branch).
+            owner_legacy_rec = add_recording(
+                owner_session, owner, 2048, key_suffix="legacy-index.m3u8"
+            )
             await db.flush()
             db.add_all(
                 [
@@ -143,6 +152,7 @@ def _seed_overview_scope_fixture():
                 "owner_session_id": str(owner_session.id),
                 "member_recording_id": str(member_rec.id),
                 "owner_recording_id": str(owner_rec.id),
+                "owner_legacy_recording_id": str(owner_legacy_rec.id),
             }
 
     ids = asyncio.run(seed())
@@ -208,6 +218,19 @@ def test_owner_and_admin_overview_scope_all_is_platform_wide_but_mine_stays_isol
         assert ids["member_recording_id"] not in [r["id"] for r in mine_recs.json()]
         assert ids["member_recording_id"] in [r["id"] for r in all_recs.json()]
 
+        # Platform-wide recordings list: owner sees all rows; regular admin
+        # never receives owner-exclusive metadata (mirrors detail/playback 404).
+        all_list_ids = {
+            r["id"] for r in client.get("/api/v1/recordings?scope=all", headers=headers).json()
+        }
+        assert ids["member_recording_id"] in all_list_ids
+        if role == "owner":
+            assert ids["owner_recording_id"] in all_list_ids
+            assert ids["owner_legacy_recording_id"] in all_list_ids
+        else:
+            assert ids["owner_recording_id"] not in all_list_ids
+            assert ids["owner_legacy_recording_id"] not in all_list_ids
+
         # Storage totals: scope=all aggregates every tenant's real archive bytes.
         mine_storage = client.get("/api/v1/overview/storage", headers=headers)
         all_storage = client.get("/api/v1/overview/storage?scope=all", headers=headers)
@@ -259,6 +282,20 @@ def test_owner_and_admin_overview_scope_all_is_platform_wide_but_mine_stays_isol
     assert (
         client.get(
             f"/api/v1/recordings/{ids['owner_recording_id']}/playback",
+            headers=admin_headers,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/recordings/{ids['owner_recording_id']}",
+            headers=admin_headers,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/recordings/{ids['owner_legacy_recording_id']}",
             headers=admin_headers,
         ).status_code
         == 404
