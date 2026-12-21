@@ -116,12 +116,12 @@ async def list_sessions_batch(
     Eliminates client-side N+1 roundtrips on Overview/Recordings pages.
     """
     scope_val = scope if isinstance(scope, str) else "mine"
-    if scope_val == "all" and is_owner_privileged(user):
+    if scope_val == "all" and is_admin_user(user):
         stmt = (
             select(RecordingSession, literal(None).label("ut"))
             .join(Target, Target.id == RecordingSession.target_id)
         )
-    elif is_owner_privileged(user):
+    elif is_admin_user(user):
         has_any_watcher = exists(
             select(literal(1))
             .select_from(UserTarget)
@@ -163,7 +163,7 @@ async def list_sessions_batch(
     # limit=-1 truoc day tra toan bo session cua user thay vi bao loi.
     stmt = stmt.order_by(RecordingSession.created_at.desc()).limit(max(1, min(limit, 200)))
     raw_rows = (await session.execute(stmt)).all()
-    if scope_val == "all" and is_owner_privileged(user):
+    if scope_val == "all" and is_admin_user(user):
         sessions_list = [r[0] for r in raw_rows]
     else:
         sessions_list = await _filter_shared_history(

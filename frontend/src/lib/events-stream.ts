@@ -33,6 +33,11 @@ export type EventStreamHandlers = {
   onFrame?: (frame: StreamFrame) => void;
   onOpen?: () => void;
   onError?: (info: { message: string; hint?: string }) => void;
+  /**
+   * Request the platform-wide stream. Backend only grants scope=all to
+   * owner/admin accounts and safely falls back to scope=mine for members.
+   */
+  scope?: "mine" | "all";
 };
 
 export type EventStreamStatus = "disabled" | "connecting" | "open" | "error";
@@ -142,7 +147,10 @@ export function openEventStream(handlers: EventStreamHandlers): (() => void) | n
     try {
       // 401 ở đây (key sai/bị thu hồi) do api client xử lý: xóa key + chuyển
       // trang login, nên không cần logic riêng nào thêm.
-      const res = await api.get<{ url: string }>("/api/v1/events/ticket");
+      const res = await api.get<{ url: string }>(
+        "/api/v1/events/ticket",
+        handlers.scope === "all" ? { query: { scope: "all" } } : undefined,
+      );
       if (closed) return;
       consecutiveTicketFailures = 0;
       source = new EventSource(apiUrl(res.data.url));

@@ -82,7 +82,7 @@ export function patchTargetLiveInCache(
   if (!qc || !targetId) return;
   let liveDelta = 0;
 
-  qc.setQueryData<TargetOut[]>(qk.targets(), (prev) => {
+  qc.setQueriesData<TargetOut[]>({ queryKey: ["targets"] }, (prev) => {
     if (!Array.isArray(prev)) return prev;
     let changed = false;
     const next = prev.map((t) => {
@@ -125,7 +125,7 @@ export function patchTargetInCache(
   patch: Partial<TargetOut>,
 ): void {
   if (!qc || !targetId) return;
-  qc.setQueryData<TargetOut[]>(qk.targets(), (prev) =>
+  qc.setQueriesData<TargetOut[]>({ queryKey: ["targets"] }, (prev) =>
     updateItemById(prev, targetId, (t) => ({ ...t, ...patch })),
   );
   qc.setQueriesData<TargetOut>({ queryKey: ["target", targetId] }, (prev) =>
@@ -139,11 +139,8 @@ export function patchTargetInCache(
 export function prependTargetInCache(qc: QueryClient | null, created: TargetOut): void {
   if (!qc) return;
   let inserted = false;
-  qc.setQueryData<TargetOut[]>(qk.targets(), (prev) => {
-    if (!Array.isArray(prev)) {
-      inserted = true;
-      return [created];
-    }
+  const applyPrepend = (prev: TargetOut[] | undefined): TargetOut[] | undefined => {
+    if (!Array.isArray(prev)) return prev;
     const existingIdx = prev.findIndex((t) => t.id === created.id);
     if (existingIdx >= 0) {
       const next = prev.slice();
@@ -152,7 +149,13 @@ export function prependTargetInCache(qc: QueryClient | null, created: TargetOut)
     }
     inserted = true;
     return [created, ...prev];
-  });
+  };
+  // Patch both the default (mine) list and the Overview platform-wide list.
+  qc.setQueriesData<TargetOut[]>({ queryKey: ["targets"] }, applyPrepend);
+  if (qc.getQueryData<TargetOut[]>(qk.targets()) === undefined) {
+    qc.setQueryData<TargetOut[]>(qk.targets(), [created]);
+    inserted = true;
+  }
   qc.setQueryData<TargetOut>(qk.target(created.id), created);
   if (inserted) {
     qc.setQueryData<UserProfile>(qk.currentUser(), (prev) =>
@@ -169,14 +172,18 @@ export function removeTargetsFromCache(
 ): void {
   if (!qc || targetIds.length === 0) return;
   const idSet = new Set(targetIds);
-  let removedCount = 0;
+  const removedIds = new Set<string>();
 
-  qc.setQueryData<TargetOut[]>(qk.targets(), (prev) => {
+  qc.setQueriesData<TargetOut[]>({ queryKey: ["targets"] }, (prev) => {
     if (!Array.isArray(prev)) return prev;
     const next = prev.filter((t) => !idSet.has(t.id));
-    removedCount = prev.length - next.length;
-    return removedCount > 0 ? next : prev;
+    if (next.length === prev.length) return prev;
+    for (const t of prev) {
+      if (idSet.has(t.id)) removedIds.add(t.id);
+    }
+    return next;
   });
+  const removedCount = removedIds.size;
 
   for (const id of idSet) {
     qc.removeQueries({ queryKey: ["target", id] });

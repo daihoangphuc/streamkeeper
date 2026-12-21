@@ -55,6 +55,7 @@ class SharedPollSnapshot:
     """Single-transaction global snapshot shared across all connected SSE users."""
 
     admin_user_ids: set[UUID]
+    # Legacy field kept for snapshot compatibility; scope=all is authorized via admin_user_ids.
     privileged_user_ids: set[UUID]
     found_user_ids: set[UUID]
     suspended_user_ids: set[UUID]
@@ -189,9 +190,11 @@ def slice_snapshot_for_user(
     scope: str = "all",
 ) -> tuple[list[tuple[Any, ...]], set[UUID], list[tuple[Any, ...]]]:
     """Project a SharedPollSnapshot onto a single user's tenant scope in memory."""
+    # scope="all" is honored for owner/admin accounts (is_admin_user); regular
+    # members are always sliced to their own targets even if they ask for all.
     if user_id not in shared.found_user_ids or user_id in shared.suspended_user_ids:
         return [], set(), []
-    if scope == "all" and user_id in shared.privileged_user_ids:
+    if scope == "all" and user_id in shared.admin_user_ids:
         deleting_rows = [row[:5] for row in shared.deleting_files]
         has_deleting = bool(deleting_rows)
         rows = [(*row, has_deleting) for row in shared.all_sessions[:RECENT_SESSION_LIMIT]]
@@ -794,7 +797,7 @@ class SSEBroadcaster:
                             self._disconnect_revoked_subscriber(q, uid)
                             continue
                         sc = self._subscriber_scopes.get(q, "mine")
-                        if sc == "all" and uid not in shared.privileged_user_ids:
+                        if sc == "all" and uid not in shared.admin_user_ids:
                             sc = "mine"
                         queues_by_user_scope.setdefault((uid, sc), []).append(q)
 

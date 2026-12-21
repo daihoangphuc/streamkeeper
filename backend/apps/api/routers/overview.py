@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, desc, distinct, func, literal, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, is_owner_privileged
+from apps.api.auth import get_current_user, is_admin_user
 from apps.api.routers.recordings import _owned_stmt
 from packages.core.logging import get_logger
 from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
@@ -50,9 +50,9 @@ class ArchiveStorageOut(BaseModel):
 
 def _visible_target_scope(user: User, *, scope: str = "mine", active_only: bool = False):
     """Target IDs the caller may see. Archived rows are history tombstones."""
-    if scope == "all" and is_owner_privileged(user):
+    if scope == "all" and is_admin_user(user):
         return select(Target.id.label("target_id")).where(Target.status != "archived")
-    if is_owner_privileged(user):
+    if is_admin_user(user):
         has_any_watcher = (
             select(literal(1))
             .select_from(UserTarget)

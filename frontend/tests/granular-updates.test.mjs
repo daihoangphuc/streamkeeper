@@ -144,6 +144,33 @@ export const qk = {
     assert.equal(targetsAfterPause[1], t2, "untouched target keeps reference after status patch");
     assert.equal(client.getQueryData(["target", "t-1"]).status, "paused");
 
+    // Overview scope=all target cache ["targets","all"] is patched alongside ["targets"]
+    const scopedClient = new QueryClient();
+    const scopedTarget = { id: "s-1", username: "scoped", is_live: false, status: "active" };
+    scopedClient.setQueryData(["targets"], [scopedTarget]);
+    scopedClient.setQueryData(["targets", "all"], [{ ...scopedTarget }]);
+    scopedClient.setQueryData(["overview-live"], {
+      sessions: [],
+      liveCount: 0,
+      recordingCount: 0,
+    });
+    scopedClient.setQueryData(["current-user-profile"], { id: "u-1", targets_used: 2 });
+    patchMod.patchTargetLiveInCache(scopedClient, "s-1", true);
+    assert.equal(scopedClient.getQueryData(["targets"])[0].is_live, true);
+    assert.equal(scopedClient.getQueryData(["targets", "all"])[0].is_live, true);
+    assert.equal(scopedClient.getQueryData(["overview-live"]).liveCount, 1);
+    patchMod.patchTargetInCache(scopedClient, "s-1", { status: "paused" });
+    assert.equal(scopedClient.getQueryData(["targets"])[0].status, "paused");
+    assert.equal(scopedClient.getQueryData(["targets", "all"])[0].status, "paused");
+    patchMod.removeTargetsFromCache(scopedClient, ["s-1"]);
+    assert.deepEqual(scopedClient.getQueryData(["targets"]), []);
+    assert.deepEqual(scopedClient.getQueryData(["targets", "all"]), []);
+    assert.equal(
+      scopedClient.getQueryData(["current-user-profile"]).targets_used,
+      1,
+      "removing the same target from both caches decrements quota only once",
+    );
+
     // Prepend new target t-3 updates quota counter
     const t3 = { id: "t-3", username: "gamma", is_live: false, status: "active" };
     patchMod.prependTargetInCache(client, t3);

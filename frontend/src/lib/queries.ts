@@ -39,7 +39,8 @@ export {
 
 export const qk = {
   currentUser: () => ["current-user-profile"] as const,
-  targets: () => ["targets"] as const,
+  targets: (scope?: "mine" | "all") =>
+    scope === "all" ? (["targets", "all"] as const) : (["targets"] as const),
   target: (id: string, userId?: string) =>
     userId ? (["target", id, userId] as const) : (["target", id] as const),
   targetSessions: (id: string, limit: number | undefined) =>
@@ -142,8 +143,10 @@ export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T
 
 /* --------------------------- domain hooks -------------------------------- */
 
-export function useTargets() {
-  return useRepoQuery<TargetOut[]>(qk.targets(), () => targetsRepository.list());
+export function useTargets(scope: "mine" | "all" = "mine") {
+  return useRepoQuery<TargetOut[]>(qk.targets(scope), () =>
+    targetsRepository.list(scope === "all" ? { scope: "all" } : undefined),
+  );
 }
 
 export function usePlatforms() {

@@ -12,8 +12,8 @@ from fastapi.responses import StreamingResponse
 from apps.api.auth import (
     ensure_not_suspended,
     get_current_user,
+    is_admin_user,
     is_configured_super_admin,
-    is_owner_privileged,
 )
 from apps.api.schemas import EventsTicketOut
 from apps.api.sse_broadcaster import (
@@ -86,7 +86,7 @@ async def _mint_event_ticket(user: User, scope: str = "mine") -> dict[str, objec
     """Mint a short-lived HMAC ticket for EventSource (no raw API key in query string)."""
     exp = int(time.time()) + int(get_settings().sse_ticket_ttl_seconds)
     sig = _sse_ticket_sign(str(user.id), exp)
-    effective_scope = "all" if (scope == "all" and is_owner_privileged(user)) else "mine"
+    effective_scope = "all" if (scope == "all" and is_admin_user(user)) else "mine"
     url = f"/api/v1/events/stream?uid={user.id}&exp={exp}&sig={sig}"
     if effective_scope == "all":
         url += "&scope=all"
@@ -130,7 +130,7 @@ async def stream(
         raise HTTPException(status_code=401, detail="unauthorized")
 
     scope_val = scope if isinstance(scope, str) else "mine"
-    effective_scope = "all" if (scope_val == "all" and is_owner_privileged(user)) else "mine"
+    effective_scope = "all" if (scope_val == "all" and is_admin_user(user)) else "mine"
     ch = broadcaster.subscribe(user.id, scope=effective_scope)
     closed = broadcaster.close_event(ch)
     log.info("sse.stream_opened", user_id=str(user.id), subscribers=broadcaster.subscriber_count)

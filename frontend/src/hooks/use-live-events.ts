@@ -221,7 +221,9 @@ function push(event: LiveEvent, live?: boolean) {
 function frameToEvent(frame: Record<string, unknown>): LiveEvent {
   const type = typeof frame.type === "string" ? frame.type : "event";
   const targetId = typeof frame.target_id === "string" ? frame.target_id : null;
-  const liveTargets = getGlobalQueryClient()?.getQueryData<TargetOut[]>(qk.targets());
+  const qc = getGlobalQueryClient();
+  const liveTargets =
+    qc?.getQueryData<TargetOut[]>(qk.targets("all")) ?? qc?.getQueryData<TargetOut[]>(qk.targets());
   const sourceTargets = liveTargets && liveTargets.length > 0 ? liveTargets : knownTargets;
   const known = targetId ? sourceTargets.find((t) => t.id === targetId) : undefined;
   const status = typeof frame.status === "string" ? frame.status : null;
@@ -454,6 +456,7 @@ function openLeaderEventStream(): void {
   if (!activeStream || closeStream) return;
   isLeaderTab = true;
   closeStream = openEventStream({
+    scope: "all",
     onOpen: () => {
       setFeed({ status: "open", error: null });
       broadcastSse({ kind: "open" });
@@ -498,7 +501,8 @@ async function start() {
   setFeed({ events: [], status: "connecting", error: null });
 
   const qc = getGlobalQueryClient();
-  const cached = qc?.getQueryData<TargetOut[]>(qk.targets());
+  const cached =
+    qc?.getQueryData<TargetOut[]>(qk.targets("all")) ?? qc?.getQueryData<TargetOut[]>(qk.targets());
   if (cached && cached.length > 0) {
     knownTargets = cached;
   } else if (qc) {

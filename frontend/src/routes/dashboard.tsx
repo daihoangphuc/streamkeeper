@@ -403,20 +403,21 @@ function DashboardPage() {
   const [refundOrder, setRefundOrder] = useState<AdminBillingOrderDto | null>(null);
 
   // Owner/admin thấy toàn hệ thống; thành viên thường chỉ thấy target của mình.
-  // Dashboard nằm sau AdminGuard nên `role` luôn đã loaded khi đến đây (cùng
-  // query key với AdminGuard, không gọi lại mạng).
-  const { role } = useCurrentUser();
-  const overviewScope = role === "owner" || role === "admin" ? ("all" as const) : ("mine" as const);
+  // Dashboard nằm sau AdminGuard nên `isAdmin` luôn đã loaded khi đến đây (cùng
+  // query key với AdminGuard, không gọi lại mạng). Dùng isAdmin (không chỉ role)
+  // để cả tài khoản trong ADMIN_EMAILS cũng nhận scope=all như backend.
+  const { isAdmin } = useCurrentUser();
+  const overviewScope = isAdmin ? ("all" as const) : ("mine" as const);
 
   // Split overview into independent granular queries so live SSE updates,
   // recording deletions, storage aggregates, and billing mutations only
   // update their own panel instead of re-fetching and re-rendering the page.
-  const targetsQuery = useTargets();
+  const targetsQuery = useTargets(overviewScope);
 
   const liveQuery = useRepoQuery<OverviewLiveData>(qk.overviewLive(), async () => {
     const [sessions, snapshot] = await Promise.all([
       api
-        .get<SessionOut[]>("/api/v1/sessions", { query: { limit: 50 } })
+        .get<SessionOut[]>("/api/v1/sessions", { query: { limit: 50, scope: overviewScope } })
         .then((res) => res.data)
         .catch(() => [] as SessionOut[]),
       api
@@ -434,7 +435,11 @@ function DashboardPage() {
 
   const recordingsQuery = useRepoQuery<RecordingOut[]>(
     qk.overviewRecordings(OVERVIEW_RECORDINGS_LIMIT),
-    () => recordingsRepository.list({ limit: OVERVIEW_RECORDINGS_LIMIT }),
+    () =>
+      recordingsRepository.list({
+        limit: OVERVIEW_RECORDINGS_LIMIT,
+        scope: overviewScope,
+      }),
   );
 
   const storageQuery = useRepoQuery<ArchiveStorageOut | null>(qk.overviewStorage(TREND_DAYS), () =>
@@ -443,6 +448,7 @@ function DashboardPage() {
         query: {
           days: TREND_DAYS,
           tz_offsets_minutes: viewerDayOffsets(TREND_DAYS),
+          scope: overviewScope,
         },
       })
       .then((res) => res.data)

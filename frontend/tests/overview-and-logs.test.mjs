@@ -80,6 +80,39 @@ await test("overview chart and system log filter regressions", async () => {
     /OVERVIEW_RECORDINGS_LIMIT = 50/,
     "recent panels keep their 50-row semantics",
   );
+  // Every Overview data source must explicitly request the system-wide scope so
+  // owner/admin Overview matches Nodes/targets instead of default scope=mine.
+  assert.match(indexSrc, /useTargets\(overviewScope\)/, "overview targets use scoped query");
+  assert.match(
+    indexSrc,
+    /\/api\/v1\/sessions", \{ query: \{ limit: 50, scope: overviewScope \} \}/,
+    "overview live sessions request scoped list",
+  );
+  assert.match(
+    indexSrc,
+    /recordingsRepository\.list\(\{[\s\S]*?limit: OVERVIEW_RECORDINGS_LIMIT,[\s\S]*?scope: overviewScope/,
+    "overview recent recordings request scoped list",
+  );
+  assert.match(
+    indexSrc,
+    /\/api\/v1\/overview\/storage", \{[\s\S]*?scope: overviewScope/,
+    "overview storage aggregate requests scoped totals",
+  );
+  const queriesSrc = fs.readFileSync(path.resolve(root, "src/lib/queries.ts"), "utf8");
+  assert.match(
+    queriesSrc,
+    /targets: \(scope\?: "mine" \| "all"\) =>[\s\S]*?scope === "all" \? \(\["targets", "all"\] as const\)/,
+    "scope=all targets use a cache key separate from the Targets page",
+  );
+  const eventsStreamSrc = fs.readFileSync(
+    path.resolve(root, "src/lib/events-stream.ts"),
+    "utf8",
+  );
+  assert.match(
+    eventsStreamSrc,
+    /handlers\.scope === "all" \? \{ query: \{ scope: "all" \} \}/,
+    "SSE ticket requests scope=all (backend downgrades non-admins)",
+  );
 
   // ---------------------------------------------------------------------------
   // 3) Changing log level/search must clear buffered lines (server cannot

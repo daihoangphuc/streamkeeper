@@ -182,7 +182,7 @@ async def _run_export_job(
 
 
 def _owned_stmt(user: User, *, scope: str = "mine"):
-    if scope == "all" and is_configured_super_admin(user):
+    if scope == "all" and is_admin_user(user):
         return (
             select(RecordingFile)
             .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
