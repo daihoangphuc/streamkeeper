@@ -104,10 +104,7 @@ await test("overview chart and system log filter regressions", async () => {
     /targets: \(scope\?: "mine" \| "all"\) =>[\s\S]*?scope === "all" \? \(\["targets", "all"\] as const\)/,
     "scope=all targets use a cache key separate from the Targets page",
   );
-  const eventsStreamSrc = fs.readFileSync(
-    path.resolve(root, "src/lib/events-stream.ts"),
-    "utf8",
-  );
+  const eventsStreamSrc = fs.readFileSync(path.resolve(root, "src/lib/events-stream.ts"), "utf8");
   assert.match(
     eventsStreamSrc,
     /handlers\.scope === "all" \? \{ query: \{ scope: "all" \} \}/,
