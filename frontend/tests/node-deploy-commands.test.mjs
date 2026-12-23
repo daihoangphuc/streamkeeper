@@ -492,11 +492,11 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
   const smolExample = fs.readFileSync(smolExamplePath, "utf8");
   assert.match(smolExample, /ENV_SMOL/);
   assert.match(smolExample, /edge-smol-01\|<WORKER_AUTH_TOKEN>\|<SMOL_API_KEY>/);
-  assert.match(edgeWorkflow, /ENV_SMOL:\s*\$\{\{\s*secrets\.ENV_SMOL\s*\}\}/);
-  assert.match(edgeWorkflow, /::add-mask::\$\{SMOL_KEY\}/);
-  assert.match(edgeWorkflow, /::add-mask::\$\{WORKER_TOKEN\}/);
-  assert.match(edgeWorkflow, /SMOL_CLOUD_TOKEN="\$SMOL_KEY"/);
-  assert.match(edgeWorkflow, /--secret-env WORKER_AUTH_TOKEN=WORKER_AUTH_TOKEN/);
+  assert.doesNotMatch(
+    edgeWorkflow,
+    /ENV_SMOL:\s*\$\{\{\s*secrets\.ENV_SMOL\s*\}\}/,
+    "Smol auto-redeploy step must stay removed from edge-worker workflow",
+  );
 
   const detailTabsSrc = fs.readFileSync(
     path.resolve(root, "src/components/nodes/node-detail-tabs.tsx"),
