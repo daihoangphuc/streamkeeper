@@ -24,9 +24,12 @@ services:
     volumes:
       - sqlite_data:/data/streamkeeper
       - ./litestream.yml:/etc/litestream.yml:ro
+      # Disk-backed /tmp instead of tmpfs: snapshot restore validation needs to
+      # write a full copy of streamkeeper.db (currently ~450 MiB). A 16 MiB
+      # tmpfs fails with "no space left on device" (and memory-backed tmpfs also
+      # counts against this 96 MiB cgroup). Validation temp files are short-lived.
+      - litestream_tmp:/tmp
     read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=16m
     mem_reservation: 16m
     mem_limit: 96m
     pids_limit: 32
@@ -43,3 +46,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  litestream_tmp:

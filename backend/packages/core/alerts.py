@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from packages.core.logging import _mask_string, get_logger
 from packages.core.metrics import (
@@ -84,6 +84,30 @@ def clear_alert_state_for_tests() -> None:
         _ERROR_TIMESTAMPS.clear()
         _RECENT_ALERTS.clear()
         _LAST_ALERT_SENT.clear()
+
+
+async def sweep_stale_worker_nodes(settings: Any) -> int:
+    """Mark heartbeat-stale online nodes offline and release stale slot counts.
+
+    Uses the same stale threshold as the `worker_dead` alert (3x heartbeat
+    timeout, min 90s) and runs after that alert check so a dead node still
+    raises one alert before its DB row stops reporting status=online and
+    stale active_slots (which otherwise leak slots in dashboards/schedulers).
+    Heartbeat re-registers an offline node back to online automatically.
+    """
+    timeout_s = max(1, int(getattr(settings, "edge_node_heartbeat_timeout_seconds", 45) or 45))
+    stale_cutoff = datetime.now(UTC) - timedelta(seconds=max(90, timeout_s * 3))
+    async with session_scope() as session:
+        result = await session.execute(
+            update(WorkerNode)
+            .where(
+                WorkerNode.status == "online",
+                WorkerNode.last_heartbeat_at.is_not(None),
+                WorkerNode.last_heartbeat_at < stale_cutoff,
+            )
+            .values(status="offline", active_slots=0)
+        )
+        return int(result.rowcount or 0)
 
 
 async def emit_alert(

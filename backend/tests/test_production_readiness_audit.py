@@ -458,14 +458,19 @@ async def test_telegram_split_forwards_credentials_and_cleans_temp_files(tmp_pat
     part = sdir / "seg_00001_p00.ts"
     manifest = sdir / "index.m3u8"
     src.write_bytes(b"0" * (20 * 1024 * 1024))
-    part.write_bytes(b"1" * 1024)
     manifest.write_text("#EXTM3U\n#EXTINF:10.0,\nseg_00001.ts\n", encoding="utf-8")
 
     monkeypatch.setattr("packages.storage.telegram._get_duration", AsyncMock(return_value=10.0))
     mock_proc = AsyncMock()
     mock_proc.returncode = 0
     mock_proc.communicate = AsyncMock(return_value=(b"", b""))
-    monkeypatch.setattr("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc))
+
+    async def _fake_exec(*_args, **_kwargs):
+        # Emulate ffmpeg having produced the split part.
+        part.write_bytes(b"1" * 1024)
+        return mock_proc
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", _fake_exec)
 
     upload_kwargs: list[dict] = []
 

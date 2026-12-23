@@ -306,6 +306,12 @@ async def get_current_user_allow_suspended(
             session, raw, session_created_at=session_created_at
         )
         request.state.auth_type = auth_type
+        # Release the SQLite QueuePool connection as soon as the user lookup is
+        # done. Routes that stream media or wait on Telegram HTTP I/O otherwise
+        # keep the FastAPI-cached session (and its pool slot) pinned for the
+        # whole request, starving node heartbeat/claim-job on a 2+2 pool.
+        # AsyncSession transparently starts a fresh transaction on the next query.
+        await session.commit()
         return user
     except HTTPException:
         raise

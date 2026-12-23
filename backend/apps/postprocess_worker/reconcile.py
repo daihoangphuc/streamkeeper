@@ -18,7 +18,7 @@ from apps.postprocess_worker.finalize import (
     storage_upload_complete,
 )
 from apps.worker.queue import finalize_queue
-from packages.core.logging import get_logger
+from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import get_settings
 from packages.db.models import Platform, RecordingFile, RecordingSession, Target, TelegramObject
 from packages.db.session import session_scope
@@ -166,6 +166,27 @@ async def telegram_reconcile_loop() -> None:
                         )
                     except Exception as e:
                         log.error("telegram.reconcile.upload_failed", key=obj.storage_key, error=str(e))
+                        # Generic fallback for storage implementations/errors that
+                        # do not update TelegramObject accounting themselves.
+                        # Skip if upload_file already bumped attempts (avoids double count).
+                        try:
+                            async with session_scope() as err_session:
+                                db_obj = (
+                                    await err_session.execute(
+                                        select(TelegramObject).where(TelegramObject.id == obj.id)
+                                    )
+                                ).scalar_one_or_none()
+                                if db_obj is not None and (db_obj.attempts or 0) == (obj.attempts or 0):
+                                    db_obj.state = "failed"
+                                    db_obj.attempts = (db_obj.attempts or 0) + 1
+                                    db_obj.last_error = _mask_string(str(e))[:500]
+                                    err_session.add(db_obj)
+                        except Exception as rec_exc:  # noqa: BLE001
+                            log.warning(
+                                "telegram.reconcile.record_failure_failed",
+                                key=obj.storage_key,
+                                error=str(rec_exc),
+                            )
                 else:
                     log.warning("telegram.reconcile.scratch_lost", key=obj.storage_key)
                     async with session_scope() as session:

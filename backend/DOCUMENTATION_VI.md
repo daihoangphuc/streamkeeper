@@ -84,7 +84,7 @@ Poller phân tầng Hot/Warm/Cold ghi trạng thái vào SQLite; unified worker 
 | `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | rỗng | Cấu hình Local Bot API Server khi cần. |
 | `RECORDER_MAX_CONCURRENT_SESSIONS` | `8` trong compose | Số luồng FFmpeg ghi hình đồng thời trên VPS 2 vCPU / 1 GiB. |
 | `MAX_TARGETS_PER_USER` | `200` trong compose | Số target tối đa mỗi user (`<= 0` = không giới hạn). Hỗ trợ thêm hàng loạt qua `POST /api/v1/targets/bulk`. |
-| `HLS_SEGMENT_SECONDS` | `20` trong compose | Độ dài mỗi segment HLS (giây) để tối ưu số request Telegram Bot API. |
+| `HLS_SEGMENT_SECONDS` | `8` trong compose | Độ dài mỗi segment HLS (giây); 8s giữ segment dưới giới hạn 18 MB của Telegram kể cả bitrate cao. |
 | `RETENTION_DAYS` | `7` trong compose | Số ngày giữ trước khi maintenance dọn theo chính sách cấu hình. |
 | `TELEGRAM_CACHE_MAX_GB` | `2.0` trong compose | Giới hạn cache playback cục bộ; cache không phải archive gốc. |
 | `RECORDER_LOCAL_SCRATCH_DIR` | `/data/tmp` | Scratch volume cho segment tạm và reconcile. |

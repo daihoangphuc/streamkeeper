@@ -17,7 +17,10 @@
 dbs:
   - path: /data/streamkeeper/streamkeeper.db
     monitor-interval: 10s
-    checkpoint-interval: 5m
+    # 15m (thay vì 5m) giảm tần suất PASSIVE checkpoint tranh chấp write lock
+    # với API/worker trên SQLite ("database is locked"); sync-interval 60s giữ
+    # nguyên RPO. Snapshot validation 12h ghi file tạm vào /tmp (disk volume).
+    checkpoint-interval: 15m
     replicas:
       - type: s3
         bucket: ${R2_BUCKET}

@@ -34,7 +34,7 @@ def test_compose_reallocated_for_2cpu_1gb_and_pingora_gateway():
     assert "${CADDY_MEM_LIMIT:-32m}" in base
     assert "${RECORDER_MAX_CONCURRENT_SESSIONS:-8}" in base
     assert "${MAX_TARGETS_PER_USER:-200}" in base
-    assert "${HLS_SEGMENT_SECONDS:-20}" in base
+    assert "${HLS_SEGMENT_SECONDS:-8}" in base
 
     # Gateway (service caddy) receives SECRET_KEY & TRUSTED_HOSTS for in-process HMAC + host check
     assert '"--limit-concurrency", "512", "--backlog", "512"' in base

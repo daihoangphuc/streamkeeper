@@ -131,3 +131,51 @@ async def test_upload_file_hashes_once(monkeypatch):
     # Clean up test DB
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_upload_file_split_failure_records_attempts(monkeypatch, tmp_path):
+    """Split failures before _upload_single must still increment attempts + set failed state."""
+    from sqlalchemy import select
+
+    from packages.db.models import Base, TelegramObject
+    from packages.db.session import engine, session_scope
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_cache_dir=str(tmp_path),
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    storage = TelegramStorage(settings)
+
+    oversized = tmp_path / "seg_00066.ts"
+    with open(oversized, "wb") as fh:
+        fh.truncate(TelegramStorage.MAX_OBJECT_BYTES + 1)
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("cannot split session/seg_00066.ts below the Telegram limit")
+
+    monkeypatch.setattr(storage, "_split_oversized_segment", _boom)
+
+    with pytest.raises(RuntimeError, match="cannot split"):
+        await storage.upload_file(str(oversized), "session/seg_00066.ts", "video/mp2t")
+
+    async with session_scope() as session:
+        row = (
+            await session.execute(
+                select(TelegramObject).where(
+                    TelegramObject.storage_key == "session/seg_00066.ts"
+                )
+            )
+        ).scalar_one()
+        assert row.state == "failed"
+        assert row.attempts == 1
+        assert "cannot split" in (row.last_error or "")
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)

@@ -101,14 +101,15 @@ services:
       STORAGE_BACKEND: telegram
       LOCAL_MEDIA_ROOT: /data/media
       RECORDING_FORMAT: hls
-      # 10s segment: thoi gian khoi phat video va do min khi tua phu thuoc do dai
-      # segment (1 segment = 1 buoc tai cua player). Moi segment chi ~6-8MB. Chi
-      # ap dung cho ban ghi MOI, ban ghi cu dai hon van phat binh thuong. Tran an
-      # toan: 18MB / 10s = 14,4 Mbps -- du xa so voi bitrate that cua live TikTok.
+      # 8s segment: thoi gian khoi phat video va do min khi tua phu thuoc do dai
+      # segment (1 segment = 1 buoc tai cua player). 8s giu segment duoi 18MB ke
+      # ca voi live TikTok bitrate cao (~14-15MB/20s truoc day). Chi ap dung
+      # cho ban ghi MOI, ban ghi cu dai hon van phat binh thuong. Tran an toan:
+      # 18MB / 8s = 18 Mbps -- du headroom so voi bitrate that cua live TikTok.
       # Kiem chung kich thuoc segment that te bang:
       #   docker exec streamkeeper-worker-1 sh -c \
       #     'find /data/tmp -name "seg_*.ts" -printf "%s\n" | sort -n | tail -5'
-      HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-20}
+      HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-8}
       HLS_MAX_SEGMENT_MB: ${HLS_MAX_SEGMENT_MB:-18}
       HLS_CONTAINER: ${HLS_CONTAINER:-ts}
       # --- Streaming upload -------------------------------------------------

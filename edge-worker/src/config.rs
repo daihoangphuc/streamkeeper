@@ -190,7 +190,7 @@ impl EdgeConfig {
         let hls_segment_seconds = lookup("HLS_SEGMENT_SECONDS")
             .and_then(|v| v.trim().parse::<i64>().ok())
             .map(|v| v.clamp(2, 30) as u32)
-            .unwrap_or(10);
+            .unwrap_or(8);
 
         let raw_hls_container = lookup("HLS_CONTAINER")
             .map(|v| v.trim().to_owned())
@@ -547,6 +547,13 @@ mod tests {
         assert!(!cfg.has_local_claim_poll_interval);
         assert!(!cfg.enable_distributed_export);
         assert!(!cfg.has_local_resolver_url);
+    }
+
+    #[test]
+    fn config_hls_segment_defaults_to_8() {
+        let map: HashMap<&str, String> = HashMap::new();
+        let cfg = EdgeConfig::from_lookup(|k| map.get(k).cloned());
+        assert_eq!(cfg.hls_segment_seconds, 8);
     }
 
     #[test]

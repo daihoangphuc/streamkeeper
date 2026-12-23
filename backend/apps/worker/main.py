@@ -25,7 +25,11 @@ from apps.recorder_worker.main import run as recorder_run
 from apps.worker.plan_expiry import plan_expiry_sweeper_loop
 from apps.worker.queue import finalize_queue
 from apps.worker.smol_autowake import smol_autowake_loop
-from packages.core.alerts import check_operational_alerts, record_error
+from packages.core.alerts import (
+    check_operational_alerts,
+    record_error,
+    sweep_stale_worker_nodes,
+)
 from packages.core.logging import configure_logging, get_logger
 from packages.core.metrics import worker_heartbeat_timestamp
 from packages.core.settings import get_settings
@@ -65,6 +69,12 @@ async def _heartbeat_and_alerts_loop() -> None:
                 await check_operational_alerts(settings, loop_crashes=_LOOP_CRASHES)
             except Exception as exc:  # noqa: BLE001
                 log.warning("worker.alert_check_failed", err=str(exc))
+            try:
+                swept = await sweep_stale_worker_nodes(settings)
+                if swept:
+                    log.warning("worker.stale_nodes_marked_offline", count=swept)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("worker.stale_node_sweep_failed", err=str(exc))
         await asyncio.sleep(15)
 
 

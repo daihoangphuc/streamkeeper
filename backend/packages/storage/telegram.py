@@ -159,6 +159,28 @@ class TelegramStorage(SignedUrlMixin):
     async def ensure_bucket(self) -> None:
         await asyncio.to_thread(os.makedirs, self.cache_dir, exist_ok=True)
 
+    async def _record_upload_failure(self, key: str, error: BaseException) -> None:
+        """Persist failed attempt accounting so reconcile stops retrying forever.
+
+        Covers failures that happen before `_upload_single` (e.g. oversized `.ts`
+        split cannot get below Telegram's 18 MB limit). Previously those left the
+        TelegramObject row at state="uploading", attempts=0, last_error=None and
+        the reconcile loop retried the same failing segment every 15 minutes.
+        """
+        try:
+            async with session_scope() as session:
+                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+                res = await session.execute(stmt)
+                obj = res.scalar_one_or_none()
+                if obj is None:
+                    return
+                obj.state = "failed"
+                obj.attempts = (obj.attempts or 0) + 1
+                obj.last_error = _mask_string(str(error))[:500]
+                session.add(obj)
+        except Exception as exc:  # noqa: BLE001 - failure accounting must not mask original error
+            log.warning("telegram.record_failure_failed", key=key, error=str(exc))
+
     async def _upload_single(
         self,
         path: str,
@@ -269,15 +291,7 @@ class TelegramStorage(SignedUrlMixin):
 
             return UploadResult(key=key, size_bytes=size)
         except Exception as e:
-            async with session_scope() as session:
-                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-                res = await session.execute(stmt)
-                obj = res.scalar_one_or_none()
-                if obj:
-                    obj.state = "failed"
-                    obj.attempts += 1
-                    obj.last_error = _mask_string(str(e))[:500]
-                    session.add(obj)
+            await self._record_upload_failure(key, e)
             raise
 
     async def _mark_key_uploaded(self, key: str, size: int, sha_orig: str | None) -> None:
@@ -357,9 +371,16 @@ class TelegramStorage(SignedUrlMixin):
                 obj.state = "uploading"
                 session.add(obj)
 
-            return await self._split_oversized_segment(
-                path, key, content_type, sha, chat_id=chat_id, bot_token=bot_token
-            )
+            try:
+                return await self._split_oversized_segment(
+                    path, key, content_type, sha, chat_id=chat_id, bot_token=bot_token
+                )
+            except Exception as e:
+                # Split/upload failures happen before `_upload_single` on the
+                # original key, so account for them here or reconcile retries
+                # the same oversized segment forever (attempts stays 0).
+                await self._record_upload_failure(key, e)
+                raise
 
         return await self._upload_single(
             path, key, content_type, size=size, sha=sha, chat_id=chat_id, bot_token=bot_token

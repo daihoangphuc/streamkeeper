@@ -304,12 +304,13 @@ class Settings(BaseSettings):
     #   "mkv" -- legacy single-Matroska-per-part path, kept purely as an instant
     #     rollback lever (flip the env var, redeploy, done).
     recording_format: str = "hls"
-    # 10s segment: khoang thoi gian khoi phat va do min khi tua phu thuoc do dai
+    # 8s segment: khoang thoi gian khoi phat va do min khi tua phu thuoc do dai
     # segment (1 segment = 1 buoc tai cua player). Upload di qua telegram-bot-api
     # local nen khong dinh flood-limit cua api.telegram.org; ceiling 18MB/segment
-    # o 10s tuong duong ~14.4 Mbps — du da so voi bitrate nguon TikTok. Chi ap
+    # o 8s tuong duong ~18 Mbps - du an toan cho live TikTok bitrate cao (20s
+    # tung tao segment 36MB khong split duoc duoi gioi han Telegram). Chi ap
     # dung cho ban ghi MOI; ban ghi cu dai hon van phat binh thuong.
-    hls_segment_seconds: int = 20
+    hls_segment_seconds: int = 8
     # Container format for HLS segments:
     #   "ts"   (default) -- classic MPEG-TS (.ts, HLS v3), 100% legacy-compatible.
     #   "fmp4" (opt-in)  -- CMAF fragmented MP4 (init.mp4 + .m4s, HLS v7): ~5-10%

@@ -288,3 +288,55 @@ async def test_reconcile_does_not_repeat_warning_for_permanently_lost_scratch(mo
         await reconcile.telegram_reconcile_loop()
 
     assert "telegram.reconcile.scratch_lost" not in warning_events
+
+
+@pytest.mark.asyncio
+async def test_reconcile_records_failure_for_storage_exception(monkeypatch, tmp_path) -> None:
+    """A storage failure must bump attempts/last_error so the loop stops retrying forever."""
+    await _setup_db()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+    monkeypatch.setattr(settings, "recorder_local_scratch_dir", str(tmp_path))
+
+    session_id = uuid4()
+    scratch_dir = tmp_path / str(session_id)
+    scratch_dir.mkdir(parents=True)
+    (scratch_dir / "seg_00066.ts").write_bytes(b"x")
+
+    async with session_scope() as session:
+        await session.execute(delete(TelegramObject))
+        obj = TelegramObject(
+            id=uuid4(),
+            storage_key=f"{session_id}/seg_00066.ts",
+            size_bytes=36,
+            content_type="video/mp2t",
+            state="uploading",
+            attempts=0,
+            last_error=None,
+        )
+        session.add(obj)
+        obj_id = obj.id
+
+    class _FailingStorage:
+        async def upload_file(self, *args, **kwargs):
+            raise RuntimeError("cannot split segment below Telegram limit")
+
+    monkeypatch.setattr(reconcile, "get_storage", lambda _settings: _FailingStorage())
+
+    original_sleep = asyncio.sleep
+
+    async def cancel_after_one_pass(delay):
+        if delay == 15 * 60:
+            raise asyncio.CancelledError()
+        await original_sleep(delay)
+
+    monkeypatch.setattr("asyncio.sleep", cancel_after_one_pass)
+    with pytest.raises(asyncio.CancelledError):
+        await reconcile.telegram_reconcile_loop()
+
+    async with session_scope() as session:
+        row = await session.get(TelegramObject, obj_id)
+        assert row is not None
+        assert row.state == "failed"
+        assert row.attempts == 1
+        assert "cannot split segment" in (row.last_error or "")

@@ -238,3 +238,69 @@ def test_offline_nodes_zero_live_metrics_and_are_excluded_from_system_online_cou
     finally:
         system_router._status_cache = None
         asyncio.run(cleanup_nodes([stale_id, fresh_id]))
+
+
+def test_sweep_stale_worker_nodes_marks_offline_and_clears_slots():
+    from datetime import UTC, datetime, timedelta
+
+    from packages.core.alerts import sweep_stale_worker_nodes
+    from packages.core.settings import get_settings
+    from packages.db.models import WorkerNode
+    from packages.db.session import session_scope
+
+    stale_name = f"sweep-stale-{uuid.uuid4().hex[:6]}"
+    fresh_name = f"sweep-fresh-{uuid.uuid4().hex[:6]}"
+    now = datetime.now(UTC)
+
+    async def seed() -> None:
+        async with session_scope() as db:
+            db.add_all(
+                [
+                    WorkerNode(
+                        node_name=stale_name,
+                        region="default",
+                        status="online",
+                        max_slots=4,
+                        active_slots=4,
+                        last_heartbeat_at=now - timedelta(minutes=10),
+                    ),
+                    WorkerNode(
+                        node_name=fresh_name,
+                        region="default",
+                        status="online",
+                        max_slots=4,
+                        active_slots=2,
+                        last_heartbeat_at=now,
+                    ),
+                ]
+            )
+
+    asyncio.run(seed())
+    try:
+        swept = asyncio.run(sweep_stale_worker_nodes(get_settings()))
+        assert swept >= 1
+
+        async def check() -> None:
+            async with session_scope() as db:
+                stale = (
+                    await db.execute(select(WorkerNode).where(WorkerNode.node_name == stale_name))
+                ).scalar_one()
+                fresh = (
+                    await db.execute(select(WorkerNode).where(WorkerNode.node_name == fresh_name))
+                ).scalar_one()
+                assert stale.status == "offline"
+                assert stale.active_slots == 0
+                assert fresh.status == "online"
+                assert fresh.active_slots == 2
+
+        asyncio.run(check())
+    finally:
+        async def cleanup() -> None:
+            from sqlalchemy import delete
+
+            async with session_scope() as db:
+                await db.execute(
+                    delete(WorkerNode).where(WorkerNode.node_name.in_([stale_name, fresh_name]))
+                )
+
+        asyncio.run(cleanup())

@@ -45,7 +45,7 @@ Binary agent độc lập viết bằng **100% safe Rust** (`#![forbid(unsafe_co
 | `SCRATCH_DIR` | `/tmp/streamkeeper-edge` | Thư mục lưu tạm segment `.ts` và `retained.json` |
 | `HEARTBEAT_INTERVAL` | `10` | Chu kỳ gửi heartbeat (giây) |
 | `CLAIM_POLL_INTERVAL` | `1.5` | Chu kỳ hỏi job mới từ Master (giây) |
-| `HLS_SEGMENT_SECONDS` | `10` | Độ dài mỗi segment HLS (kẹp trong `2..30` giây) |
+| `HLS_SEGMENT_SECONDS` | `8` | Độ dài mỗi segment HLS (kẹp trong `2..30` giây) |
 | `TIKTOK_WORKER_RESOLVER_URL` | *(đồng bộ từ Master)* | URL Cloudflare Worker Resolver (hỗ trợ nhiều URL cách nhau bởi `,`) |
 | `TIKTOK_WORKER_RESOLVER_KEY` | *(rỗng)* | Khóa `X-Resolver-Key` bảo vệ Cloudflare Worker |
 | `ENABLE_DISTRIBUTED_EXPORT` | `false` | Bật `true` để nhận job remux MP4 phân tán |
