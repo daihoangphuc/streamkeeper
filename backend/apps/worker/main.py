@@ -54,6 +54,13 @@ def write_worker_heartbeat(
     worker_heartbeat_timestamp.set(now)
 
 
+_HEARTBEAT_INTERVAL_SECONDS = 15.0
+# Alerts + stale-node sweep are maintenance checks, not hot-path detection:
+# run them every 4 heartbeats (~60s) instead of every 2 (~30s), while tick 1
+# still checks immediately on boot. Heartbeat freshness stays at 15s.
+_ALERT_CHECK_EVERY_TICKS = 4
+
+
 async def _heartbeat_and_alerts_loop() -> None:
     settings = get_settings()
     hb_path = str(getattr(settings, "worker_heartbeat_path", "/data/tmp/.worker_heartbeat"))
@@ -64,7 +71,7 @@ async def _heartbeat_and_alerts_loop() -> None:
         except Exception as exc:  # noqa: BLE001
             log.warning("worker.heartbeat_write_failed", err=str(exc))
         tick += 1
-        if tick % 2 == 1:
+        if (tick - 1) % _ALERT_CHECK_EVERY_TICKS == 0:
             try:
                 await check_operational_alerts(settings, loop_crashes=_LOOP_CRASHES)
             except Exception as exc:  # noqa: BLE001
@@ -75,7 +82,7 @@ async def _heartbeat_and_alerts_loop() -> None:
                     log.warning("worker.stale_nodes_marked_offline", count=swept)
             except Exception as exc:  # noqa: BLE001
                 log.warning("worker.stale_node_sweep_failed", err=str(exc))
-        await asyncio.sleep(15)
+        await asyncio.sleep(_HEARTBEAT_INTERVAL_SECONDS)
 
 
 async def _supervised_loop(name: str, loop_fn: Callable[[], Awaitable[None]]) -> None:

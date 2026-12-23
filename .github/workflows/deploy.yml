@@ -709,29 +709,71 @@ jobs:
             $COMPOSE pull api caddy
             step "images pulled"
 
-            PRE_REV="$($COMPOSE exec -T api alembic current 2>/dev/null | awk '{print $1}' | head -n1 || true)"
+            # Dừng song song api (30s với --timeout-graceful-shutdown 15 tránh kẹt 120s bởi SSE)
+            # và worker + litestream (60s) để flush segment trước khi snapshot/migrate.
+            $COMPOSE stop --timeout 30 api &
+            PID_STOP_API=$!
+            $COMPOSE stop --timeout 60 worker ${EXTRA_SERVICES} &
+            PID_STOP_WORKER=$!
+            wait "$PID_STOP_API" || true
+            wait "$PID_STOP_WORKER" || true
+            step "old api and worker stopped in parallel"
 
-            # Dừng nhanh api (30s với --timeout-graceful-shutdown 15 tránh kẹt 120s bởi SSE)
-            # và dừng êm worker + litestream (60s) để flush segment trước khi backup & migrate.
-            $COMPOSE stop --timeout 30 api || true
-            $COMPOSE stop --timeout 60 worker ${EXTRA_SERVICES} || true
-            step "old api and worker stopped for clean snapshot & migration"
-
-            # Gộp backup SQLite + verify PRAGMA quick_check + dọn giữ 7 bản gần nhất trong 1 container
-            BK="streamkeeper-$(date +%Y%m%d_%H%M%S).db"
-            BK_PATH="/data/streamkeeper/backups/${BK}"
-            BK_RC=0
-            $COMPOSE run -T --rm --no-deps --entrypoint python api -c "import glob, os, sqlite3, sys; bkdir='/data/streamkeeper/backups'; os.makedirs(bkdir, exist_ok=True); db='/data/streamkeeper/streamkeeper.db'; os.path.exists(db) or sys.exit(2); s=sqlite3.connect(db); d=sqlite3.connect('${BK_PATH}'); s.backup(d); d.close(); s.close(); c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close(); old=sorted(glob.glob(bkdir+'/streamkeeper-*.db'), key=os.path.getmtime, reverse=True)[7:]; [os.remove(p) for p in old]" || BK_RC=$?
-            if [ "$BK_RC" -eq 0 ]; then
-              echo "Clean offline DB backup verified: ${BK}"
-            elif [ "$BK_RC" -eq 2 ]; then
-              BK=""
-              echo "INFO: Offline DB backup skipped (first deploy — database file does not exist yet)."
+            # Read current DB revision + image head in one short-lived container
+            # (never spawn alembic/python inside the live API cgroup). Older
+            # rollback images without `migration-status` fall back to alembic CLI.
+            PRE_REV=""
+            HEAD_REV=""
+            DB_EXISTS="unknown"
+            MIG_INFO="$($COMPOSE run -T --rm --no-deps --entrypoint python api -m apps.bootstrap migration-status 2>/dev/null || true)"
+            if printf '%s\n' "$MIG_INFO" | grep -q '^head='; then
+              DB_EXISTS="$(printf '%s\n' "$MIG_INFO" | sed -n 's/^db_exists=//p' | head -n1)"
+              PRE_REV="$(printf '%s\n' "$MIG_INFO" | sed -n 's/^current=//p' | head -n1)"
+              HEAD_REV="$(printf '%s\n' "$MIG_INFO" | sed -n 's/^head=//p' | head -n1)"
             else
-              echo "ERROR: Offline DB backup failed (exit code ${BK_RC}); aborting deploy to protect existing data."
-              exit 1
+              PRE_REV="$($COMPOSE run -T --rm --no-deps --entrypoint sh api -c 'alembic current 2>/dev/null | head -n1 | cut -d" " -f1' 2>/dev/null | tr -d '[:space:]' || true)"
+              HEAD_REV="$($COMPOSE run -T --rm --no-deps --entrypoint sh api -c 'alembic heads 2>/dev/null | head -n1 | cut -d" " -f1' 2>/dev/null | tr -d '[:space:]' || true)"
+              if [ -n "$PRE_REV" ]; then DB_EXISTS="yes"; fi
             fi
-            step "offline db backup"
+            echo "Schema revision: current=${PRE_REV:-<none>} head=${HEAD_REV:-<unknown>} db_exists=${DB_EXISTS}"
+
+            NEED_MIGRATE=1
+            NEED_BACKUP=1
+            if [ -n "$PRE_REV" ] && [ -n "$HEAD_REV" ] && [ "$PRE_REV" = "$HEAD_REV" ]; then
+              NEED_MIGRATE=0
+              NEED_BACKUP=0
+            fi
+            if [ "$DB_EXISTS" = "no" ]; then
+              NEED_BACKUP=0
+              # Fresh volume: keep NEED_MIGRATE=1 so sqlite-bootstrap creates
+              # and stamps the schema before the API starts.
+            fi
+            step "migration status checked"
+
+            # Offline backup only when the schema revision will change. Keeping
+            # the 3.5GB sqlite volume copy out of no-op deploys saves minutes.
+            BK=""
+            BK_PATH=""
+            if [ "$NEED_BACKUP" -eq 1 ]; then
+              BK="streamkeeper-$(date +%Y%m%d_%H%M%S).db"
+              BK_PATH="/data/streamkeeper/backups/${BK}"
+              BK_RC=0
+              $COMPOSE run -T --rm --no-deps --entrypoint python api -c "import glob, os, sqlite3, sys; bkdir='/data/streamkeeper/backups'; os.makedirs(bkdir, exist_ok=True); db='/data/streamkeeper/streamkeeper.db'; os.path.exists(db) or sys.exit(2); s=sqlite3.connect(db); d=sqlite3.connect('${BK_PATH}'); s.backup(d); d.close(); s.close(); c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close(); old=sorted(glob.glob(bkdir+'/streamkeeper-*.db'), key=os.path.getmtime, reverse=True)[7:]; [os.remove(p) for p in old]" || BK_RC=$?
+              if [ "$BK_RC" -eq 0 ]; then
+                echo "Clean offline DB backup verified: ${BK}"
+              elif [ "$BK_RC" -eq 2 ]; then
+                BK=""
+                BK_PATH=""
+                echo "INFO: Offline DB backup skipped (first deploy — database file does not exist yet)."
+              else
+                echo "ERROR: Offline DB backup failed (exit code ${BK_RC}); aborting deploy to protect existing data."
+                exit 1
+              fi
+              step "offline db backup"
+            else
+              echo "Skipping offline DB backup: current=${PRE_REV:-<fresh>} already matches head=${HEAD_REV:-<unknown>}."
+              step "offline db backup skipped"
+            fi
 
             MIGRATED=0
             deploy_and_check () {
@@ -739,18 +781,23 @@ jobs:
               # suppresses errexit inside the function. Check critical deploy
               # steps explicitly so a failed migration cannot be reported as
               # a healthy deploy merely because the old API still answers.
-              if ! $COMPOSE run --rm --no-deps sqlite-bootstrap; then
-                echo "ERROR: SQLite bootstrap failed."
-                return 1
-              fi
+              if [ "$NEED_MIGRATE" -eq 0 ]; then
+                POST_REV="$PRE_REV"
+                echo "Schema already at head (${PRE_REV}); skipping sqlite-bootstrap and alembic upgrade."
+              else
+                if ! $COMPOSE run --rm --no-deps sqlite-bootstrap; then
+                  echo "ERROR: SQLite bootstrap failed."
+                  return 1
+                fi
 
-              # Gộp alembic upgrade head + alembic current trong 1 lần boot container (-T tách bạch stdout/stderr)
-              POST_REV="$($COMPOSE run -T --rm --no-deps --entrypoint sh api -c 'alembic upgrade head >&2 && alembic current' | awk 'NR==1 {print $1}')" || {
-                echo "ERROR: database migration failed; aborting deployment."
-                return 1
-              }
-              if [ -n "$PRE_REV" ] && [ -n "$POST_REV" ] && [ "$PRE_REV" != "$POST_REV" ]; then
-                MIGRATED=1
+                # Gộp alembic upgrade head + alembic current trong 1 lần boot container (-T tách bạch stdout/stderr)
+                POST_REV="$($COMPOSE run -T --rm --no-deps --entrypoint sh api -c 'alembic upgrade head >&2 && alembic current' | awk 'NR==1 {print $1}')" || {
+                  echo "ERROR: database migration failed; aborting deployment."
+                  return 1
+                }
+                if [ -n "$PRE_REV" ] && [ -n "$POST_REV" ] && [ "$PRE_REV" != "$POST_REV" ]; then
+                  MIGRATED=1
+                fi
               fi
 
               if ! $COMPOSE up -d --no-build --no-deps --wait --wait-timeout 300 api; then
@@ -774,16 +821,16 @@ jobs:
                 return 1
               fi
 
-              # Smoke test sau deploy: API /healthz, /readyz, Worker healthcheck, và Gateway / + /api/healthz
-              for i in $(seq 1 20); do
-                if $COMPOSE exec -T api curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/healthz >/dev/null 2>&1 \
-                   && $COMPOSE exec -T api curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/readyz >/dev/null 2>&1 \
-                   && $COMPOSE exec -T worker python -m apps.worker.healthcheck >/dev/null 2>&1 \
-                   && curl -fsS "http://127.0.0.1:${EDGE_PORT}/" >/dev/null 2>&1 \
-                   && curl -fsS "http://127.0.0.1:${EDGE_PORT}/api/healthz" | grep -q '"status"'; then
+              # Smoke test sau deploy qua gateway trên host (không spawn thêm
+              # process trong cgroup API/worker): / + /api/healthz + /readyz
+              # (/readyz kiểm tra DB, disk và worker heartbeat).
+              for i in $(seq 1 10); do
+                if curl -fsS --max-time 5 "http://127.0.0.1:${EDGE_PORT}/" >/dev/null 2>&1 \
+                   && curl -fsS --max-time 5 "http://127.0.0.1:${EDGE_PORT}/api/healthz" >/dev/null 2>&1 \
+                   && curl -fsS --max-time 5 "http://127.0.0.1:${EDGE_PORT}/readyz" >/dev/null 2>&1; then
                   echo "Full stack smoke test passed (API + Worker + Gateway :${EDGE_PORT})"; return 0
                 fi
-                echo "waiting full stack smoke test ($i/20)..."; sleep 2
+                echo "waiting full stack smoke test ($i/10)..."; sleep 1
               done
               return 1
             }
@@ -804,8 +851,12 @@ jobs:
               docker inspect "${PROJECT_NAME}-api-1" --format '{{json .State.Health}}' || true
               $COMPOSE logs --tail=150 api worker caddy sqlite-bootstrap ${EXTRA_SERVICES} || true
 
-              $COMPOSE stop --timeout 30 api || true
-              $COMPOSE stop --timeout 60 worker ${EXTRA_SERVICES} || true
+              $COMPOSE stop --timeout 30 api &
+              PID_ROLLBACK_API=$!
+              $COMPOSE stop --timeout 60 worker ${EXTRA_SERVICES} &
+              PID_ROLLBACK_WORKER=$!
+              wait "$PID_ROLLBACK_API" || true
+              wait "$PID_ROLLBACK_WORKER" || true
               if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$IMAGE_TAG" ]; then
                 echo "Rolling back automatically to last known-good tag: ${PREV_TAG}"
                 # QUAN TRỌNG: phải export IMAGE_TAG mới, nếu không biến môi trường

@@ -56,31 +56,38 @@ else
 fi
 
 info "3. Migration ở Alembic HEAD"
-cur=$($COMPOSE exec -T api alembic current 2>/dev/null || true)
+# One-off container (--rm --no-deps) thay vì exec vào cgroup API đang chạy.
+cur=$($COMPOSE run -T --rm --no-deps --entrypoint sh api -c 'alembic current' 2>/dev/null || true)
 head_count=$(printf '%s\n' "$cur" | grep -Ec '^[^[:space:]]+ \(head\)$' || true)
 if [[ "$head_count" -eq 1 ]]; then
   ok "Alembic: $cur"
 else
-  bad "Alembic KHÔNG ở head. Kết quả: $($COMPOSE exec -T api alembic current 2>&1 | tail -1)"
+  bad "Alembic KHÔNG ở head. Kết quả: $($COMPOSE run -T --rm --no-deps --entrypoint sh api -c 'alembic current' 2>&1 | tail -1 || true)"
 fi
 
-info "4. API healthz & readyz + Worker heartbeat"
-api_health=$($COMPOSE exec -T api curl -fsS http://localhost:8000/healthz 2>/dev/null || true)
+info "4. API healthz & readyz + Worker health"
+# Gọi qua Gateway trên host để không spawn process trong cgroup API/worker.
+api_health=$(curl -fsS --max-time 5 "http://127.0.0.1:${EDGE_PORT}/api/healthz" 2>/dev/null || true)
 if echo "$api_health" | grep -qi '"status":"ok"'; then
   ok "API: $api_health"
 else
   bad "API healthz lỗi: ${api_health:-no response}"
 fi
-api_ready=$($COMPOSE exec -T api curl -fsS http://localhost:8000/readyz 2>/dev/null || true)
+api_ready=$(curl -fsS --max-time 5 "http://127.0.0.1:${EDGE_PORT}/readyz" 2>/dev/null || true)
 if echo "$api_ready" | grep -qi '"status":"ready"'; then
   ok "API readyz: $api_ready"
 else
   bad "API readyz lỗi: ${api_ready:-no response}"
 fi
-if $COMPOSE exec -T worker python -m apps.worker.healthcheck >/dev/null 2>&1; then
-  ok "Worker heartbeat OK"
+worker_cid=$($COMPOSE ps -q worker 2>/dev/null | head -n1 || true)
+worker_health=""
+if [[ -n "$worker_cid" ]]; then
+  worker_health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$worker_cid" 2>/dev/null || true)
+fi
+if [[ "$worker_health" = "healthy" ]]; then
+  ok "Worker health: $worker_health"
 else
-  bad "Worker healthcheck thất bại"
+  bad "Worker healthcheck thất bại (${worker_health:-no container})"
 fi
 
 info "5. Pingora Gateway sẵn sàng (127.0.0.1:${EDGE_PORT})"
@@ -108,7 +115,7 @@ else
 fi
 
 info "7. SQLite DB sẵn sàng"
-db=$($COMPOSE exec -T api python -c "import sqlite3;c=sqlite3.connect('file:/data/streamkeeper/streamkeeper.db?mode=ro',uri=True,timeout=5);print('users=%d files=%d tg=%d'%(c.execute('select count(*) from users').fetchone()[0],c.execute('select count(*) from recording_files').fetchone()[0],c.execute('select count(*) from telegram_objects').fetchone()[0]))" 2>/dev/null || true)
+db=$($COMPOSE run -T --rm --no-deps --entrypoint python api -c "import sqlite3;c=sqlite3.connect('file:/data/streamkeeper/streamkeeper.db?mode=ro',uri=True,timeout=5);print('users=%d files=%d tg=%d'%(c.execute('select count(*) from users').fetchone()[0],c.execute('select count(*) from recording_files').fetchone()[0],c.execute('select count(*) from telegram_objects').fetchone()[0]))" 2>/dev/null || true)
 if echo "$db" | grep -q "users="; then
   ok "SQLite: $db"
 else

@@ -45,6 +45,10 @@ def _now() -> datetime:
 _EDGE_COUNT_TTL_SECONDS = 30.0
 _DISK_FREE_TTL_SECONDS = 30.0
 _CLAIM_IDLE_SLEEP_SECONDS = 8.0   # idle only; keep 2s while sessions are running
+# Orphan sweep stale cutoff is 90s; sweeping every 30s still recovers within
+# ~2 minutes while cutting idle write transactions (2 reap UPDATEs + query)
+# versus the old hardcoded 20s (same repair latency budget: 90 + 30 <= 120s).
+_ORPHAN_SWEEP_INTERVAL_SECONDS = 30.0
 _edge_count_cache: tuple[float, int] | None = None
 _disk_free_cache: tuple[float, float] | None = None
 
@@ -1161,7 +1165,7 @@ async def run() -> None:
     running: dict[asyncio.Task, uuid.UUID] = {}
     async def orphan_sweeper() -> None:
         while True:
-            await asyncio.sleep(20)
+            await asyncio.sleep(_ORPHAN_SWEEP_INTERVAL_SECONDS)
             try:
                 await recover_orphans(settings, set(running.values()))
             except Exception as exc:  # noqa: BLE001

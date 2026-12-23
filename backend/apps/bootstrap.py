@@ -19,6 +19,7 @@ import sqlalchemy
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import select
+from sqlalchemy.engine import make_url
 
 from apps.api.auth import generate_api_key, hash_api_key
 from packages.db.models import Base, Platform, User
@@ -33,6 +34,57 @@ def _alembic_head_revision() -> str:
     cfg = Config(str(root / "alembic.ini"))
     cfg.set_main_option("script_location", str(root / "packages" / "db" / "migrations"))
     return ScriptDirectory.from_config(cfg).get_current_head()
+
+
+def _sqlite_path_from_url(database_url: str | None) -> Path | None:
+    """Return the file path for a file-backed SQLite URL, or None otherwise."""
+    if not database_url:
+        return None
+    if not (database_url.startswith("sqlite:") or database_url.startswith("sqlite+")):
+        return None
+    if ":memory:" in database_url:
+        return None
+    try:
+        database = make_url(database_url).database
+    except Exception:  # noqa: BLE001
+        return None
+    if not database:
+        return None
+    return Path(database)
+
+
+def read_migration_status(database_url: str | None = None) -> dict[str, Any]:
+    """Read the DB Alembic revision without creating or modifying the DB file.
+
+    Returns ``db_exists``, ``current`` (empty when missing/unset) and ``head``
+    (the revision shipped by this image). Called by `deploy.yml` in a one-off
+    container so the live API cgroup never spawns alembic/python.
+    """
+    from packages.core.settings import get_settings
+
+    url = database_url if database_url is not None else get_settings().database_url
+    head = _alembic_head_revision()
+    db_path = _sqlite_path_from_url(url)
+    db_exists = bool(db_path is not None and db_path.is_file())
+    current = ""
+    if db_exists and db_path is not None:
+        try:
+            uri = f"{db_path.resolve().as_uri()}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=5)
+            try:
+                row = conn.execute(
+                    "SELECT version_num FROM alembic_version "
+                    "ORDER BY version_num DESC LIMIT 1"
+                ).fetchone()
+                if row and row[0]:
+                    current = str(row[0])
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            # Database may be mid-recovery or missing alembic_version. Keep
+            # current empty so the deploy stays conservative (backup + migrate).
+            current = ""
+    return {"db_exists": db_exists, "current": current, "head": head}
 
 
 def _stamp_alembic_head_if_empty(sync_conn) -> str | None:
@@ -431,10 +483,17 @@ def restore_sqlite_backup(backup_path: str, target_db_path: str | None = None) -
         raise
 
 
+def print_migration_status(status: dict[str, Any]) -> None:
+    print(f"db_exists={'yes' if status.get('db_exists') else 'no'}")
+    print(f"current={status.get('current') or ''}")
+    print(f"head={status.get('head') or ''}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="StreamKeeper bootstrap")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init-sqlite", help="Idempotently create the SQLite schema")
+    sub.add_parser("migration-status", help="Print DB current revision and image head without modifying the DB")
     sub.add_parser("prepare-runtime-permissions", help="Set app ownership on writable runtime volumes")
     sub.add_parser("list-users", help="List all users and their configured Telegram storage channel")
     create = sub.add_parser("create-user", help="Create a user and print its API key")
@@ -455,6 +514,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "init-sqlite":
         asyncio.run(bootstrap_sqlite())
+    elif args.command == "migration-status":
+        print_migration_status(read_migration_status())
     elif args.command == "prepare-runtime-permissions":
         prepare_runtime_permissions()
     elif args.command == "list-users":

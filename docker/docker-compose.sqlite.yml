@@ -25,10 +25,30 @@ services:
       - tg_cache:/data/tg-cache
     # init-sqlite can CREATE the DB/WAL/SHM files as root when the volume is
     # empty or the DB was lost. Chown MUST run AFTER it, otherwise the API
-    # (UID 10001) dies with "readonly database" on its schema guard. Use a raw
-    # chown (this service is root) instead of a bootstrap CLI subcommand so the
-    # fix works even if the image layer is stale/older than the source.
-    command: ["sh", "-c", "python -m apps.bootstrap init-sqlite && chown -R 10001:10001 /data/streamkeeper /data/tmp /data/tg-cache"]
+    # (UID 10001) dies with "readonly database" on its schema guard. Use raw
+    # sh + chown (this service is root) instead of a bootstrap CLI subcommand
+    # so the fix works even if the image layer is stale/older than the source.
+    #
+    # Target only root-level dirs + root-created SQLite files/backups: the old
+    # `chown -R` walked multi-GB scratch/tg-cache volumes on every deploy,
+    # adding many minutes of I/O before services could start. Normal files in
+    # those volumes are already created by UID 10001 (image + runtime).
+    # Note `$$` escapes Compose interpolation -> literal `$` for the shell.
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        python -m apps.bootstrap init-sqlite
+        chown 10001:10001 /data/streamkeeper /data/tmp /data/tg-cache
+        for f in /data/streamkeeper/streamkeeper.db \
+                 /data/streamkeeper/streamkeeper.db-* \
+                 /data/streamkeeper/backups \
+                 /data/streamkeeper/backups/*; do
+          if [ -e "$$f" ]; then
+            chown 10001:10001 "$$f"
+          fi
+        done
     mem_reservation: 16m
     mem_limit: 64m
     pids_limit: 32
