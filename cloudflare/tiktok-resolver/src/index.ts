@@ -45,6 +45,14 @@ interface StreamCandidate {
   quality: string;
 }
 
+interface ResolveDiagnostics {
+  api_live: boolean;
+  api_live_status: number | null;
+  html_scrape: boolean;
+  html_room_found: boolean;
+  room_info: boolean;
+}
+
 interface ResolveResult {
   success: boolean;
   username: string;
@@ -61,6 +69,7 @@ interface ResolveResult {
   timestamp: string;
   cached: boolean;
   error?: string;
+  diagnostics?: ResolveDiagnostics;
 }
 
 const BROWSER_UA =
@@ -69,6 +78,7 @@ const BROWSER_UA =
 const USERNAME_RE = /^[A-Za-z0-9._]{1,64}$/;
 const ROOM_ID_RE = /^[1-9][0-9]{4,24}$/;
 const UPSTREAM_TIMEOUT_MS = 5_500;
+const HTML_UPSTREAM_TIMEOUT_MS = 3_500;
 const MAX_HTML_BYTES = 512 * 1024;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_BATCH_BODY_BYTES = 16 * 1024;
@@ -283,6 +293,7 @@ async function fetchBoundedText(
   headers: HeadersInit,
   maxBytes = MAX_HTML_BYTES,
   timeoutMs = UPSTREAM_TIMEOUT_MS,
+  redirect: RequestRedirect = "manual",
 ): Promise<string | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -290,7 +301,7 @@ async function fetchBoundedText(
     const res = await fetch(url, {
       method: "GET",
       headers,
-      redirect: "manual",
+      redirect,
       signal: controller.signal,
     });
     if (!res.ok || !res.body) {
@@ -325,8 +336,11 @@ function parseStreamUrlObject(streamUrlObj: unknown): StreamCandidate[] {
 
   pushCandidate("source", "hls", stream.hls_pull_url ?? stream.hlsPullUrl);
 
-  const sdk = (stream.live_core_sdk_data ?? stream.liveCoreSdkData) as Record<string, unknown> | undefined;
-  const pullData = (sdk?.pull_data ?? sdk?.pullData) as Record<string, unknown> | undefined;
+  const sdkRoot = (stream.live_core_sdk_data ?? stream.liveCoreSdkData ?? stream) as Record<
+    string,
+    unknown
+  >;
+  const pullData = (sdkRoot.pull_data ?? sdkRoot.pullData) as Record<string, unknown> | undefined;
   const rawSdkStream = pullData?.stream_data ?? pullData?.streamData;
   if (typeof rawSdkStream === "string" && rawSdkStream.trim()) {
     try {
@@ -370,9 +384,11 @@ function parseStreamUrlObject(streamUrlObj: unknown): StreamCandidate[] {
 
 function extractRoomIdFromHtml(html: string): string | null {
   const patterns = [
-    /"roomId"\s*:\s*"([1-9][0-9]{4,24})"/,
-    /"room_id"\s*:\s*"?([1-9][0-9]{4,24})"?/,
+    /\\?"roomId\\?"\s*:\s*\\?"([1-9][0-9]{4,24})\\?"/,
+    /\\?"room_id\\?"\s*:\s*\\?"([1-9][0-9]{4,24})\\?"/,
     /room_id=([1-9][0-9]{4,24})/,
+    /\\?"liveRoomId\\?"\s*:\s*\\?"([1-9][0-9]{4,24})\\?"/,
+    /\/live\/([1-9][0-9]{9,24})/,
   ];
   for (const re of patterns) {
     const match = html.match(re);
@@ -396,7 +412,10 @@ async function resolveTikTokUser(
   let followerCount: number | null = null;
   let title: string | null = null;
   let streamUrls: StreamCandidate[] = [];
-  let upstreamResponded = false;
+  let apiLiveOk = false;
+  let apiLiveStatusCode: number | null = null;
+  let htmlScrapeOk = false;
+  let htmlRoomFound = false;
 
   const jsonHeaders = buildUpstreamHeaders(env, true);
 
@@ -407,28 +426,49 @@ async function resolveTikTokUser(
   );
 
   if (userRoomPayload) {
-    upstreamResponded = true;
+    const rawStatusCode = userRoomPayload.statusCode;
+    apiLiveStatusCode = typeof rawStatusCode === "number" ? rawStatusCode : null;
     const data = (userRoomPayload.data ?? {}) as Record<string, unknown>;
     const user = (data.user ?? {}) as Record<string, unknown>;
     const liveRoom = (data.liveRoom ?? {}) as Record<string, unknown>;
     const stats = (data.stats ?? {}) as Record<string, unknown>;
 
-    const apiRoomId = normalizeRoomId(user.roomId ?? liveRoom.roomId);
+    const hasApiProfile =
+      Object.keys(user).length > 0 &&
+      Boolean(
+        user.id ||
+          user.uid ||
+          user.uniqueId ||
+          user.unique_id ||
+          user.nickname ||
+          user.secUid ||
+          user.roomId,
+      );
+    const hasApiRoom = Object.keys(liveRoom).length > 0;
+    apiLiveOk = hasApiProfile || hasApiRoom;
+
+    const apiRoomId = apiLiveOk
+      ? normalizeRoomId(user.roomId ?? liveRoom.roomId ?? liveRoom.id)
+      : null;
     if (apiRoomId) roomId = apiRoomId;
 
-    nickname = (typeof user.nickname === "string" && user.nickname) ? user.nickname : nickname;
-    avatarUrl =
-      firstUrl(user.avatarLarger) ??
-      firstUrl(user.avatarMedium) ??
-      firstUrl(user.avatarThumb) ??
-      avatarUrl;
-    followerCount = parseIntOrNull(stats.followerCount ?? user.followerCount) ?? followerCount;
+    if (hasApiProfile) {
+      nickname = typeof user.nickname === "string" && user.nickname ? user.nickname : nickname;
+      avatarUrl =
+        firstUrl(user.avatarLarger) ??
+        firstUrl(user.avatarMedium) ??
+        firstUrl(user.avatarThumb) ??
+        avatarUrl;
+      followerCount = parseIntOrNull(stats.followerCount ?? user.followerCount) ?? followerCount;
+    }
     if (typeof liveRoom.title === "string" && liveRoom.title) title = liveRoom.title;
 
     if (liveRoom.status === 2) {
       isLive = true;
     }
-    const inlineStreams = parseStreamUrlObject(liveRoom.streamUrl ?? liveRoom.stream_url);
+    const inlineStreams = parseStreamUrlObject(
+      liveRoom.streamUrl ?? liveRoom.stream_url ?? liveRoom.streamData,
+    );
     if (inlineStreams.length > 0) {
       streamUrls = inlineStreams;
       if (liveRoom.status === undefined || liveRoom.status === 2) {
@@ -437,16 +477,31 @@ async function resolveTikTokUser(
     }
   }
 
-  // Step 2: If room_id is still unknown and api-live missed, fall back to bounded live HTML scrape
-  if (!roomId && !userRoomPayload) {
-    const html = await fetchBoundedText(
-      `https://www.tiktok.com/@${encodeURIComponent(username)}/live`,
+  // Step 2: If room_id is still unknown, fall back to bounded live HTML scrape.
+  // Try anonymous first (TikTok WAF often 403s HTML when a cookie jar is sent),
+  // then retry with cookies because some gated pages only answer when logged in.
+  if (!roomId) {
+    const livePageUrl = `https://www.tiktok.com/@${encodeURIComponent(username)}/live`;
+    const scrapeHeaderVariants = [
       buildUpstreamHeaders(env, false),
-    );
-    if (html) {
-      upstreamResponded = true;
+      buildUpstreamHeaders(env, true),
+    ];
+    for (const headers of scrapeHeaderVariants) {
+      const html = await fetchBoundedText(
+        livePageUrl,
+        headers,
+        MAX_HTML_BYTES,
+        HTML_UPSTREAM_TIMEOUT_MS,
+        "follow",
+      );
+      if (!html) continue;
+      htmlScrapeOk = true;
       const scrapedId = extractRoomIdFromHtml(html);
-      if (scrapedId) roomId = scrapedId;
+      if (scrapedId) {
+        roomId = scrapedId;
+        htmlRoomFound = true;
+        break;
+      }
     }
   }
 
@@ -457,7 +512,6 @@ async function resolveTikTokUser(
       jsonHeaders,
     );
     if (roomPayload) {
-      upstreamResponded = true;
       const rData = (roomPayload.data ?? {}) as Record<string, unknown>;
       if (typeof rData.status === "number") {
         roomChecked = true;
@@ -492,8 +546,10 @@ async function resolveTikTokUser(
     }
   }
 
+  const upstreamUsable = apiLiveOk || roomChecked || htmlRoomFound;
+
   return {
-    success: upstreamResponded,
+    success: upstreamUsable,
     username,
     is_live: isLive,
     room_id: roomId,
@@ -507,7 +563,14 @@ async function resolveTikTokUser(
     checked_from_region: region,
     timestamp,
     cached: false,
-    ...(upstreamResponded ? {} : { error: "Upstream resolution unavailable" }),
+    ...(upstreamUsable ? {} : { error: "Upstream resolution unavailable" }),
+    diagnostics: {
+      api_live: apiLiveOk,
+      api_live_status: apiLiveStatusCode,
+      html_scrape: htmlScrapeOk,
+      html_room_found: htmlRoomFound,
+      room_info: roomChecked,
+    },
   };
 }
 
@@ -542,7 +605,7 @@ async function resolveWithEdgeCache(
 
   const fresh = await resolveTikTokUser(username, hintRoomId, region, env);
 
-  if (edgeCache && fresh.success) {
+  if (edgeCache && fresh.success && !bypassCache) {
     const ttlLive = parsePositiveInt(env.CACHE_TTL_LIVE_SECONDS, 15, 5, 120);
     const ttlOffline = parsePositiveInt(env.CACHE_TTL_OFFLINE_SECONDS, 30, 5, 300);
     const ttl = fresh.is_live ? ttlLive : ttlOffline;
@@ -716,6 +779,7 @@ export default {
           streams: result.stream_urls.length,
           cached: result.cached,
           region,
+          diagnostics: result.diagnostics,
         }),
       );
 

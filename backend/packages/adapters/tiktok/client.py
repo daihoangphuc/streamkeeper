@@ -37,6 +37,26 @@ class RateLimited(Exception):
     """403/429 from TikTok's CDN/WAF layer -- backoff and rotate proxy."""
 
 
+def _worker_result_usable(data: dict) -> bool:
+    """Reject 200 responses that have no usable upstream data.
+
+    Older Worker builds returned ``success: true`` after scraping only a
+    login shell, with ``room_id: null`` and ``room_checked: false``. New
+    Worker builds expose a ``diagnostics`` object so the client can tell a
+    genuinely offline profile apart from an empty upstream response.
+    """
+    if not data.get("success") or data.get("error"):
+        return False
+    diagnostics = data.get("diagnostics")
+    if isinstance(diagnostics, dict):
+        return bool(
+            diagnostics.get("api_live")
+            or diagnostics.get("room_info")
+            or diagnostics.get("html_room_found")
+        )
+    return True
+
+
 _DEFAULT_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -380,6 +400,8 @@ class TikTokClient:
         params: dict[str, str] = {"username": u}
         if clean_room_id:
             params["room_id"] = clean_room_id
+        if not use_cache:
+            params["nocache"] = "1"
         headers = self._resolver_headers()
 
         start_idx = int(getattr(self, "_resolver_rr_index", 0)) % len(urls)
@@ -396,7 +418,7 @@ class TikTokClient:
                 resp = await client.get(target_url, **req_kwargs)
                 if resp.status_code == 200:
                     data = resp.json()
-                    if isinstance(data, dict) and data.get("success"):
+                    if isinstance(data, dict) and _worker_result_usable(data):
                         if use_cache:
                             self._set_resolver_cached(cache_key, data)
                             if clean_room_id:
@@ -405,10 +427,17 @@ class TikTokClient:
                             "tiktok.worker_resolver_hit",
                             username=u,
                             is_live=data.get("is_live"),
+                            room_checked=data.get("room_checked"),
                             region=data.get("checked_from_region"),
                             cached_edge=data.get("cached"),
                         )
                         return data
+                    if isinstance(data, dict) and data.get("success"):
+                        log.warning(
+                            "tiktok.worker_resolver_incomplete",
+                            username=u,
+                            diagnostics=data.get("diagnostics"),
+                        )
                 log.warning("tiktok.worker_resolver_bad_status", username=u, status=resp.status_code)
             except Exception as exc:
                 log.warning("tiktok.worker_resolver_failed", username=u, error=str(exc))

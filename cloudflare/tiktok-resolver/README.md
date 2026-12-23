@@ -49,6 +49,19 @@ Tránh người lạ tìm thấy URL `*.workers.dev` và đốt hết 100.000 re
    ```
    *(Nếu chưa đặt `RESOLVER_API_KEY` trên Worker thì Worker vẫn hoạt động tương thích ngược 100% với cấu hình cũ.)*
 
+### Cookie cho Worker (quan trọng nếu log trả `success: true` nhưng `room_id: null`, `room_checked: false`)
+
+Worker chạy trên IP Cloudflare Edge, không dùng chung cookie với VPS. Cần đặt **cùng full cookie header** lên Worker:
+
+```bash
+cd cloudflare/tiktok-resolver
+npx wrangler secret list                      # chỉ xem tên secret, không lộ giá trị
+npx wrangler secret put TIKTOK_COOKIE_SESSION # dán full cookie header: ttwid=...; sessionid=...; ...
+npx wrangler deploy
+```
+
+Kiểm tra phản hồi có `diagnostics` để biết bước nào lỗi (`api_live`, `html_room_found`, `room_info`). Nếu `api_live: false` và `room_info: false`, TikTok đang chặn IP edge/thiếu cookie — hãy làm mới cookie và kiểm tra secret trên Worker. Worker cũng hỗ trợ `&nocache=1` để bỏ qua edge cache (backend tự gửi khi gọi `resolve_via_worker(use_cache=False)`).
+
 ---
 
 ## 3. Chạy xoay vòng nhiều Worker (tăng quota / chống chặn vùng)

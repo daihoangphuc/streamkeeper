@@ -83,6 +83,88 @@ async def test_tiktok_client_multi_worker_failover_auth_and_cache() -> None:
 
 
 @pytest.mark.asyncio
+async def test_tiktok_client_bypasses_edge_cache_when_use_cache_false() -> None:
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(dict(request.url.params))
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "is_live": False,
+                "room_id": None,
+                "room_checked": False,
+                "nickname": "Offline Creator",
+                "diagnostics": {
+                    "api_live": True,
+                    "room_info": False,
+                    "html_room_found": False,
+                },
+            },
+        )
+
+    client = TikTokClient(
+        _make_settings(tiktok_worker_resolver_url="https://w1.example.workers.dev")
+    )
+    client._resolver_client_instance = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        result = await client.resolve_via_worker("alice", use_cache=False)
+        assert result is not None
+        assert calls == [{"username": "alice", "nocache": "1"}]
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_tiktok_client_rejects_incomplete_worker_and_fails_over() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.host)
+        if request.url.host == "w1.example.workers.dev":
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "is_live": False,
+                    "room_id": None,
+                    "room_checked": False,
+                    "nickname": None,
+                    "diagnostics": {
+                        "api_live": False,
+                        "room_info": False,
+                        "html_room_found": False,
+                    },
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "is_live": True,
+                "room_id": "12345678",
+                "room_checked": True,
+                "diagnostics": {
+                    "api_live": True,
+                    "room_info": True,
+                    "html_room_found": False,
+                },
+            },
+        )
+
+    client = TikTokClient(_make_settings())
+    client._resolver_client_instance = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        result = await client.resolve_via_worker("alice")
+        assert result is not None
+        assert result["room_id"] == "12345678"
+        assert calls == ["w1.example.workers.dev", "w2.example.workers.dev"]
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_strategy_skips_vps_webcast_when_edge_worker_v2_verifies_room_and_streams() -> None:
     client = MagicMock()
     client.settings = MagicMock(
