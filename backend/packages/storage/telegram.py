@@ -159,21 +159,30 @@ class TelegramStorage(SignedUrlMixin):
     async def ensure_bucket(self) -> None:
         await asyncio.to_thread(os.makedirs, self.cache_dir, exist_ok=True)
 
-    async def _record_upload_failure(self, key: str, error: BaseException) -> None:
-        """Persist failed attempt accounting so reconcile stops retrying forever.
-
-        Covers failures that happen before `_upload_single` (e.g. oversized `.ts`
-        split cannot get below Telegram's 18 MB limit). Previously those left the
-        TelegramObject row at state="uploading", attempts=0, last_error=None and
-        the reconcile loop retried the same failing segment every 15 minutes.
-        """
+    async def _record_upload_failure(
+        self,
+        key: str,
+        error: BaseException,
+        *,
+        size: int | None = None,
+        content_type: str | None = None,
+        sha: str | None = None,
+    ) -> None:
+        """Persist failed attempt accounting so reconcile stops retrying forever."""
         try:
             async with session_scope() as session:
                 stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
                 res = await session.execute(stmt)
                 obj = res.scalar_one_or_none()
                 if obj is None:
-                    return
+                    if not content_type:
+                        return
+                    obj = TelegramObject(
+                        storage_key=key,
+                        size_bytes=size or 0,
+                        content_type=content_type,
+                        sha256=sha,
+                    )
                 obj.state = "failed"
                 obj.attempts = (obj.attempts or 0) + 1
                 obj.last_error = _mask_string(str(error))[:500]
@@ -192,23 +201,24 @@ class TelegramStorage(SignedUrlMixin):
         bot_token: str | None = None,
     ) -> UploadResult:
         filename = key.rsplit("/", 1)[-1]
+        is_media_seg = key.lower().endswith((".ts", ".m4s")) or is_safe_hls_init(filename)
         if size is None:
             size = await asyncio.to_thread(os.path.getsize, path)
         if sha is None:
-            skip_sha = key.lower().endswith((".ts", ".m4s")) or is_safe_hls_init(filename)
-            sha = None if skip_sha else await asyncio.to_thread(_calc_sha256_sync, path)
+            sha = None if is_media_seg else await asyncio.to_thread(_calc_sha256_sync, path)
 
-        async with session_scope() as session:
-            stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-            res = await session.execute(stmt)
-            obj = res.scalar_one_or_none()
-            if not obj:
-                obj = TelegramObject(storage_key=key)
-            obj.size_bytes = size
-            obj.sha256 = sha
-            obj.content_type = content_type
-            obj.state = "uploading"
-            session.add(obj)
+        if not is_media_seg:
+            async with session_scope() as session:
+                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+                res = await session.execute(stmt)
+                obj = res.scalar_one_or_none()
+                if not obj:
+                    obj = TelegramObject(storage_key=key)
+                obj.size_bytes = size
+                obj.sha256 = sha
+                obj.content_type = content_type
+                obj.state = "uploading"
+                session.add(obj)
 
         try:
             send_kwargs: dict[str, str] = {}
@@ -228,15 +238,19 @@ class TelegramStorage(SignedUrlMixin):
                 stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
                 res = await session.execute(stmt)
                 obj = res.scalar_one_or_none()
-                if obj:
-                    obj.file_id = res_dict["file_id"]
-                    obj.message_id = res_dict["message_id"]
-                    obj.chat_id = res_dict.get("chat_id") or chosen_chat_id or self.client._chat_id
-                    uploaded_bot_id = res_dict.get("bot_id")
-                    if uploaded_bot_id:
-                        obj.bot_id = str(uploaded_bot_id)
-                    obj.state = "uploaded"
-                    session.add(obj)
+                if not obj:
+                    obj = TelegramObject(storage_key=key)
+                obj.size_bytes = size
+                obj.sha256 = sha
+                obj.content_type = content_type
+                obj.file_id = res_dict["file_id"]
+                obj.message_id = res_dict["message_id"]
+                obj.chat_id = res_dict.get("chat_id") or chosen_chat_id or self.client._chat_id
+                uploaded_bot_id = res_dict.get("bot_id")
+                if uploaded_bot_id:
+                    obj.bot_id = str(uploaded_bot_id)
+                obj.state = "uploaded"
+                session.add(obj)
 
             early_limit = max(
                 0, int(getattr(self.settings, "telegram_early_cache_segments", 3))

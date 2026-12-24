@@ -87,7 +87,7 @@ const derivedKeyCache = new Map<string, Promise<CryptoKey>>();
 const EDGE_AUTH_RATE_WINDOW_MS = 60_000;
 const EDGE_AUTH_RATE_MAX_KEYS = 2048;
 const edgeAuthRateStore = new Map<string, number[]>();
-const REVOCATION_CACHE_TTL_MS = 30_000;
+const REVOCATION_CACHE_TTL_MS = 120_000;
 const REVOCATION_CACHE_MAX = 512;
 const edgeRevocationCache = new Map<string, { blocked: boolean; expiresAt: number }>();
 

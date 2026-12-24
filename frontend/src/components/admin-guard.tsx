@@ -15,7 +15,7 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
     }
   }, [isLoading, isAdmin, navigate]);
 
-  if (isLoading) {
+  if (isLoading && !isAdmin) {
     return <RoutePageSkeleton label={tr("auth.authorizing")} />;
   }
 

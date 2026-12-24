@@ -112,14 +112,16 @@ def detect_hw_h264_encoder(settings: Any | None = None) -> str | None:
     return None
 
 
-def _ffmpeg_input_protocol_whitelist(playlist: str) -> str:
-    """Restrict FFmpeg input protocols to match local vs HTTP playlist source."""
-    if playlist.startswith(("http://", "https://")):
-        return "http,https,tcp,tls,crypto"
+def _ffmpeg_input_protocol_whitelist(playlist: str, *, allow_http: bool = False) -> str:
+    """Restrict FFmpeg input protocols to match local vs HTTP/hybrid playlist source."""
+    if allow_http or playlist.startswith(("http://", "https://")):
+        return "file,http,https,tcp,tls,crypto"
     return "file,crypto"
 
 
-def export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) -> list[str]:
+def export_ffmpeg_args(
+    playlist: str, out_path: str, copy_audio: bool = True, *, allow_http: bool = False
+) -> list[str]:
     """Build ffmpeg argv to remux an HLS playlist into a faststart MP4 file."""
     audio_args = (
         ["-c:a", "copy", "-bsf:a", "aac_adtstoasc"]
@@ -136,7 +138,7 @@ def export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) ->
         "-allowed_extensions",
         "ts,m3u8,m4s,mp4",
         "-protocol_whitelist",
-        _ffmpeg_input_protocol_whitelist(playlist),
+        _ffmpeg_input_protocol_whitelist(playlist, allow_http=allow_http),
         "-i",
         playlist,
         "-c:v",
@@ -154,7 +156,13 @@ def export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) ->
     ]
 
 
-def export_reencode_args(playlist: str, out_path: str, hw_encoder: str | None = None) -> list[str]:
+def export_reencode_args(
+    playlist: str,
+    out_path: str,
+    hw_encoder: str | None = None,
+    *,
+    allow_http: bool = False,
+) -> list[str]:
     """Build ffmpeg fallback argv when video stream copy fails."""
     video_args = (
         ["-c:v", hw_encoder]
@@ -171,7 +179,7 @@ def export_reencode_args(playlist: str, out_path: str, hw_encoder: str | None = 
         "-allowed_extensions",
         "ts,m3u8,m4s,mp4",
         "-protocol_whitelist",
-        _ffmpeg_input_protocol_whitelist(playlist),
+        _ffmpeg_input_protocol_whitelist(playlist, allow_http=allow_http),
         "-i",
         playlist,
         *video_args,
@@ -182,7 +190,7 @@ def export_reencode_args(playlist: str, out_path: str, hw_encoder: str | None = 
         "-movflags",
         "+faststart",
         "-threads",
-        "1",
+        "0",
         "-max_muxing_queue_size",
         "1024",
         "-f",
@@ -192,9 +200,13 @@ def export_reencode_args(playlist: str, out_path: str, hw_encoder: str | None = 
 
 
 def export_ffmpeg_args_with_progress(
-    playlist: str, out_path: str, copy_audio: bool = True
+    playlist: str,
+    out_path: str,
+    copy_audio: bool = True,
+    *,
+    allow_http: bool = False,
 ) -> list[str]:
-    argv = export_ffmpeg_args(playlist, out_path, copy_audio=copy_audio)
+    argv = export_ffmpeg_args(playlist, out_path, copy_audio=copy_audio, allow_http=allow_http)
     return [argv[0], "-progress", "pipe:1", "-nostats", *argv[1:]]
 
 
@@ -299,8 +311,10 @@ async def write_cached_export_playlist(
     settings: Any,
     *,
     seg_range: tuple[int, int] | None = None,
+    fallback_http_base: str | None = None,
+    fallback_query: str = "",
 ) -> str | None:
-    """Build a local ffmpeg playlist referencing warmed segments in `storage.cache_dir`."""
+    """Build a local (or hybrid local + loopback HTTP) ffmpeg playlist reusing warmed segments."""
     from apps.api.routers import _telegram_media as tm
     from packages.core.hls import filter_hls_manifest_by_range, parse_hls_segment_index
 
@@ -324,9 +338,14 @@ async def write_cached_export_playlist(
                 if not init_rel:
                     return None
                 init_path = storage.cache_path_for(f"{prefix}/{init_rel}")
-                if not await asyncio.to_thread(os.path.isfile, init_path):
+                if await asyncio.to_thread(os.path.isfile, init_path):
+                    rewritten.append(f'#EXT-X-MAP:URI="{init_path.replace(os.sep, "/")}"')
+                elif fallback_http_base and fallback_query:
+                    rewritten.append(
+                        f'#EXT-X-MAP:URI="{fallback_http_base}/{init_rel}?{fallback_query}"'
+                    )
+                else:
                     return None
-                rewritten.append(f'#EXT-X-MAP:URI="{init_path.replace(os.sep, "/")}"')
                 continue
             if uri.startswith("#"):
                 rewritten.append(line)
@@ -340,10 +359,14 @@ async def write_cached_export_playlist(
                     continue
             key = f"{prefix}/{relative}"
             segment_path = storage.cache_path_for(key)
-            if not await asyncio.to_thread(os.path.isfile, segment_path):
+            if await asyncio.to_thread(os.path.isfile, segment_path):
+                rewritten.append(segment_path)
+                found += 1
+            elif fallback_http_base and fallback_query:
+                rewritten.append(f"{fallback_http_base}/{relative}?{fallback_query}")
+                found += 1
+            else:
                 return None
-            rewritten.append(segment_path)
-            found += 1
         if not found:
             return None
         local_playlist = os.path.join(out_dir, "export.m3u8")
@@ -485,6 +508,8 @@ async def run_export_job(
     tmp_dir: str | None = None
     success = False
     botapi_local_playlist = False
+    signed_query = ""
+    playlist_uses_http = False
     try:
         def _free_bytes(path: str) -> int:
             return shutil.disk_usage(path).free
@@ -530,6 +555,7 @@ async def run_export_job(
                 if seg_range is not None
                 else await storage.presign_prefix(storage_key)
             )
+            signed_query = signed.split("?", 1)[1] if "?" in signed else ""
             playlist = f"http://127.0.0.1:{settings.api_internal_port}{signed}"
 
             if not await _acquire_export_slot():
@@ -656,18 +682,35 @@ async def run_export_job(
             and hasattr(storage, "cache_path_for")
             and not botapi_local_playlist
         ):
-            local_playlist = (
-                await write_cached_export_playlist(
-                    storage, storage_key, tmp_dir, settings, seg_range=seg_range
-                )
-                if seg_range is not None
-                else await write_cached_export_playlist(storage, storage_key, tmp_dir, settings)
+            prefix_http_base = (
+                f"http://127.0.0.1:{settings.api_internal_port}/media/{storage.prefix_of(storage_key)}"
+                if signed_query
+                else None
+            )
+            local_playlist = await write_cached_export_playlist(
+                storage,
+                storage_key,
+                tmp_dir,
+                settings,
+                seg_range=seg_range,
+                fallback_http_base=prefix_http_base,
+                fallback_query=signed_query,
             )
             if local_playlist:
                 playlist = local_playlist
-                log.info("export.local_playlist_enabled", job_id=job_id)
+                playlist_content = await asyncio.to_thread(
+                    lambda p: open(p, encoding="utf-8").read(), local_playlist
+                )
+                playlist_uses_http = "http://127.0.0.1:" in playlist_content
+                log.info(
+                    "export.local_playlist_enabled",
+                    job_id=job_id,
+                    hybrid_http=playlist_uses_http,
+                )
 
-        args = export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=True)
+        args = export_ffmpeg_args_with_progress(
+            playlist, out_path, copy_audio=True, allow_http=playlist_uses_http
+        )
         proc, err = await run_export_ffmpeg(job_id, args)
 
         if proc.returncode != 0 or not await asyncio.to_thread(os.path.isfile, out_path):
@@ -683,7 +726,9 @@ async def run_export_job(
                 pass
             proc, err = await run_export_ffmpeg(
                 job_id,
-                export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=False),
+                export_ffmpeg_args_with_progress(
+                    playlist, out_path, copy_audio=False, allow_http=playlist_uses_http
+                ),
             )
 
         if proc.returncode != 0 or not await asyncio.to_thread(os.path.isfile, out_path):
@@ -692,7 +737,9 @@ async def run_export_job(
             except OSError:
                 pass
             hw = await asyncio.to_thread(detect_hw_h264_encoder, settings)
-            re_argv = export_reencode_args(playlist, out_path, hw_encoder=hw)
+            re_argv = export_reencode_args(
+                playlist, out_path, hw_encoder=hw, allow_http=playlist_uses_http
+            )
             re_argv = [re_argv[0], "-progress", "pipe:1", "-nostats", *re_argv[1:]]
             log.warning("export.retry_full_reencode", recording_id=str(recording_id), hw=hw or "libx264")
             proc, err = await run_export_ffmpeg(job_id, re_argv)

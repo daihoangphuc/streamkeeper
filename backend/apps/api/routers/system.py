@@ -341,7 +341,7 @@ def _host_info() -> tuple[HostOut, CpuOut, MemoryOut, SwapOut]:
     # interval=0.15 offloads the blocking sample from the event loop and gives
     # a meaningful value even on the very first call; this endpoint is polled
     # by admins only (every ~10s), so the cost is negligible.
-    cpu_pct = psutil.cpu_percent(interval=0.15)
+    cpu_pct = psutil.cpu_percent(interval=None)
     cpu = CpuOut(
         percent=round(cpu_pct, 1),
         load_avg_1m=round(load[0], 2) if load else None,

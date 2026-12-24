@@ -64,8 +64,8 @@ def _parse_search_payload(payload: dict, limit: int) -> list[ProfileSuggestion]:
 class TikTokProfileSearch:
     """Search + exact-profile lookup over a shared :class:`TikTokClient`."""
 
-    _SOURCE_BREAKER_THRESHOLD = 3
-    _SOURCE_BREAKER_COOLDOWN_SECONDS = 90.0
+    _SOURCE_BREAKER_THRESHOLD = 2
+    _SOURCE_BREAKER_COOLDOWN_SECONDS = 600.0
 
     def __init__(self, client: TikTokClient) -> None:
         self.client = client
@@ -131,13 +131,15 @@ class TikTokProfileSearch:
             items = _parse_search_payload(payload, limit)
             if items:
                 self._breaker.record_success("search_api")
+            else:
+                self._breaker.record_failure("search_api")
             return items
 
         async def _fetch_profile() -> ProfileSuggestion | None:
-            if not is_exact_handle:
+            if not is_exact_handle or self.client._resolver_urls():
                 return None
             try:
-                return await asyncio.wait_for(self.profile(handle), timeout=2.5)
+                return await asyncio.wait_for(self.profile(handle), timeout=2.0)
             except Exception:  # noqa: BLE001
                 return None
 
@@ -255,23 +257,24 @@ class TikTokProfileSearch:
             return None
 
         worker_sug: ProfileSuggestion | None = None
-        try:
-            worker_data = await self.client.resolve_via_worker(handle, timeout=3.0)
-            if worker_data and worker_data.get("success"):
-                worker_sug = make_suggestion(
-                    username=handle,
-                    display_name=worker_data.get("nickname") or handle,
-                    avatar_url=worker_data.get("avatar_url"),
-                    room_id=room_id_of(worker_data.get("room_id")),
-                    follower_count=as_int(
-                        worker_data.get("follower_count") or worker_data.get("followerCount")
-                    ),
-                )
-                worker_sug.is_live = bool(worker_data.get("is_live"))
-                if worker_sug.avatar_url:
+        if self.client._resolver_urls():
+            try:
+                worker_data = await self.client.resolve_via_worker(handle, timeout=2.5)
+                if worker_data and worker_data.get("success"):
+                    worker_sug = make_suggestion(
+                        username=handle,
+                        display_name=worker_data.get("nickname") or handle,
+                        avatar_url=worker_data.get("avatar_url"),
+                        room_id=room_id_of(worker_data.get("room_id")),
+                        follower_count=as_int(
+                            worker_data.get("follower_count") or worker_data.get("followerCount")
+                        ),
+                    )
+                    worker_sug.is_live = bool(worker_data.get("is_live"))
+                    # Avoid falling back to datacenter VPS IP (403 tiktok.blocked) when Worker already responded.
                     return worker_sug
-        except Exception as exc:  # noqa: BLE001
-            log.info("search.worker_profile_miss", username=handle, err=str(exc))
+            except Exception as exc:  # noqa: BLE001
+                log.info("search.worker_profile_miss", username=handle, err=str(exc))
 
         suggestion: ProfileSuggestion | None = None
         if self._breaker.is_open("profile_page"):
@@ -320,6 +323,7 @@ class TikTokProfileSearch:
             parse_api_live_user_payload(payload, handle)
         )
         if not authoritative and not avatar_url and not nickname:
+            self._breaker.record_failure("api_live")
             return None
         self._breaker.record_success("api_live")
         return make_suggestion(

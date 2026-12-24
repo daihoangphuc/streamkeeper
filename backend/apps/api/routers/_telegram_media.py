@@ -65,7 +65,7 @@ _evict_busy = False
 # Cache byte accounting lives in a shared, thread-safe module so both the media
 # routes (writes/eviction) and storage.delete() (record deletion) update it.
 # A full os.walk is only done once per process to seed from existing files.
-_EVICTION_MIN_INTERVAL_SECONDS = 60.0
+_EVICTION_MIN_INTERVAL_SECONDS = 300.0
 _last_evict_at = 0.0
 _PREFETCH_TASKS: set[asyncio.Task] = set()
 _PREFETCH_TASKS_BY_PREFIX: dict[str, set[asyncio.Task]] = {}
@@ -110,15 +110,11 @@ def _get_bg_media_semaphore() -> asyncio.Semaphore:
 
 
 def _get_seek_warm_semaphore() -> asyncio.Semaphore:
-    """Dedicated 2-slot gate for user-initiated seek warming.
-
-    Bounded so rapid cross-video seeking cannot stampede the origin, but wide
-    enough that the destination and its look-ahead window warm promptly.
-    """
+    """Dedicated 1-slot gate for user-initiated seek warming to protect origin CPU."""
     loop = asyncio.get_running_loop()
     sem = _SEEK_WARM_SEMS.get(loop)
     if sem is None:
-        sem = asyncio.Semaphore(2)
+        sem = asyncio.Semaphore(1)
         _SEEK_WARM_SEMS[loop] = sem
     return sem
 
@@ -497,10 +493,10 @@ def _iter_telegram_stream(
     return stream_fn(file_path, chunk_size=chunk_size)
 
 
-_HLS_STREAM_CHUNK_BYTES = 131072  # 128 KiB for MPEG-TS (matches hls.js MIN_CHUNK_SIZE)
-_FMP4_STREAM_CHUNK_BYTES = 524288  # 512 KiB for single-moof .m4s (cuts MP4Demuxer O(N^2) copies 4x)
-_INFLIGHT_LIVE_FLUSH_BYTES = 262144  # 256 KiB flush cadence when live readers or first 1 MiB
-_INFLIGHT_HEAD_BYTES = 1024 * 1024  # Flush first 1 MiB rapidly so first keyframe lands fast
+_HLS_STREAM_CHUNK_BYTES = 65536  # 64 KiB first/live chunks for fast TTFB on cold seek
+_FMP4_STREAM_CHUNK_BYTES = 131072  # 128 KiB for ~1 MB .m4s segments (faster first frame)
+_INFLIGHT_LIVE_FLUSH_BYTES = 131072  # 128 KiB flush cadence when live readers are attached
+_INFLIGHT_HEAD_BYTES = 512 * 1024  # Flush first 512 KiB rapidly so first keyframe lands fast
 
 
 def _hls_chunk_size_for_key(key: str) -> int:
@@ -1481,11 +1477,28 @@ async def _download_key_to_cache(
         log.debug("playback.cache_fill_skipped", key=key, outcome="already_cached")
         return
     started = time.perf_counter()
+    is_thumb_r2 = is_r2_thumbnail_key(key)
+    obj = prefetched_obj
+    if not is_thumb_r2:
+        if obj is None:
+            obj = _get_cached_tg_obj(store, key)
+        if obj is None:
+            async with session_scope() as session:
+                obj = (
+                    await session.execute(
+                        select(TelegramObject).where(TelegramObject.storage_key == key)
+                    )
+                ).scalar_one_or_none()
+            if obj is not None:
+                _remember_tg_obj(store, obj)
+        if not obj or not obj.file_id:
+            return
+
     async with _KeyLock(key):
         if await asyncio.to_thread(os.path.exists, cache_path):
             log.debug("playback.cache_fill_skipped", key=key, outcome="filled_by_concurrent_request")
             return
-        if is_r2_thumbnail_key(key):
+        if is_thumb_r2:
             await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
             r2_partial = cache_path + ".r2.partial"
             try:
@@ -1501,22 +1514,20 @@ async def _download_key_to_cache(
                         await asyncio.to_thread(os.remove, r2_partial)
                     except OSError:
                         pass
-        obj = prefetched_obj
-        if obj is None:
-            obj = _get_cached_tg_obj(store, key)
-        if obj is None:
-            async with session_scope() as session:
-                obj = (
-                    await session.execute(
-                        select(TelegramObject).where(TelegramObject.storage_key == key)
-                    )
-                ).scalar_one_or_none()
-            if obj is not None:
-                _remember_tg_obj(store, obj)
-        if not obj or not obj.file_id:
-            return
+            if obj is None:
+                obj = _get_cached_tg_obj(store, key)
+            if obj is None:
+                async with session_scope() as session:
+                    obj = (
+                        await session.execute(
+                            select(TelegramObject).where(TelegramObject.storage_key == key)
+                        )
+                    ).scalar_one_or_none()
+                if obj is not None:
+                    _remember_tg_obj(store, obj)
+            if not obj or not obj.file_id:
+                return
         is_hls_key = os.path.splitext(key)[1].lower() in _HLS_SEG_EXTS
-        await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
         partial_path = (
             f"{cache_path}.{uuid.uuid4().hex}.partial" if is_hls_key else (cache_path + ".partial")
         )
@@ -1533,6 +1544,7 @@ async def _download_key_to_cache(
                 owner_task=asyncio.current_task(),
             )
             _INFLIGHT_SEGMENTS[key] = inflight
+        await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
 
         try:
             if prefetched_file_path is not None:
@@ -2763,6 +2775,7 @@ async def _serve_cold_hls_cut_through(
                 async def _joined_cut_through_body():
                     nonlocal fh_read, completed_cleanly
                     offset = 0
+                    eof_retries = 0
                     try:
                         fh_read = await asyncio.to_thread(open, inflight.partial_path, "rb", 0)
                         while True:
@@ -2771,14 +2784,25 @@ async def _serve_cold_hls_cut_through(
                                 to_read = min(available, join_chunk_bytes)
                                 chunk = await asyncio.to_thread(fh_read.read, to_read)
                                 if chunk:
+                                    eof_retries = 0
                                     offset += len(chunk)
                                     yield chunk
                                     continue
+                                eof_retries += 1
+                                if eof_retries > 5:
+                                    raise OSError(
+                                        f"unexpected EOF reading partial segment ({offset}/{inflight.bytes_written})"
+                                    )
+                                await asyncio.sleep(0.02)
                             if inflight.writer_done:
-                                if inflight.bytes_written > offset:
+                                if inflight.bytes_written > offset and eof_retries == 0:
                                     continue
                                 if inflight.error is not None:
                                     raise inflight.error
+                                if inflight.bytes_written > offset:
+                                    raise OSError(
+                                        f"incomplete partial segment ({offset}/{inflight.bytes_written})"
+                                    )
                                 completed_cleanly = True
                                 break
                             if await _reader_disconnected():
@@ -2792,7 +2816,10 @@ async def _serve_cold_hls_cut_through(
                                 )
                             async with inflight.cond:
                                 if offset >= inflight.bytes_written and not inflight.writer_done:
-                                    await inflight.cond.wait()
+                                    try:
+                                        await asyncio.wait_for(inflight.cond.wait(), timeout=1.0)
+                                    except TimeoutError:
+                                        pass
                     finally:
                         await _release_join_resources()
 

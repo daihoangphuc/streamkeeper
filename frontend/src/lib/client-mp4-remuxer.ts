@@ -1690,7 +1690,7 @@ export async function remuxHlsToMp4(options: RemuxHlsOptions): Promise<RemuxHlsR
     fetchImpl = fetch,
     writableSink,
     onProgress,
-    prefetchCount = 2,
+    prefetchCount = 6,
   } = options;
 
   const inflight = new Map<number, Promise<Uint8Array<ArrayBuffer>>>();
@@ -1730,18 +1730,46 @@ export async function remuxHlsToMp4(options: RemuxHlsOptions): Promise<RemuxHlsR
     let bytesWritten = 0;
 
     const fetchSegment = async (url: string): Promise<Uint8Array<ArrayBuffer>> => {
-      throwIfAborted(signal);
-      const resp = await fetchImpl(url, { signal });
-      if (!resp.ok) {
-        throw new UnsupportedClientRemuxError(`segment fetch failed (HTTP ${resp.status})`);
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        throwIfAborted(signal);
+        try {
+          const resp = await fetchImpl(url, { signal });
+          if (resp.ok) {
+            const buf = await resp.arrayBuffer();
+            throwIfAborted(signal);
+            return new Uint8Array(buf);
+          }
+          if (resp.status !== 429 && resp.status < 500) {
+            throw new UnsupportedClientRemuxError(`segment fetch failed (HTTP ${resp.status})`);
+          }
+          lastErr = new UnsupportedClientRemuxError(`segment fetch failed (HTTP ${resp.status})`);
+        } catch (err) {
+          if (isAbortError(err) || err instanceof UnsupportedClientRemuxError) throw err;
+          lastErr = err;
+        }
+        if (attempt < 2) {
+          await new Promise<void>((resolve, reject) => {
+            const delayMs = 400 * 2 ** attempt;
+            const timer = setTimeout(resolve, delayMs);
+            signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                reject(createAbortError());
+              },
+              { once: true },
+            );
+          });
+        }
       }
-      const buf = await resp.arrayBuffer();
-      throwIfAborted(signal);
-      return new Uint8Array(buf);
+      throw lastErr instanceof Error
+        ? lastErr
+        : new UnsupportedClientRemuxError("segment fetch failed after retries");
     };
 
-    // Bounded prefetch queue: keeps at most `windowSize` segments in flight while preserving order
-    const windowSize = Math.max(1, Math.min(prefetchCount, 3));
+    // Bounded prefetch queue: keeps up to 6 segments in flight for high throughput
+    const windowSize = Math.max(1, Math.min(prefetchCount, 6));
     const enqueue = (idx: number) => {
       if (idx < totalSegments && !inflight.has(idx)) {
         inflight.set(idx, fetchSegment(parsed.segments[idx].url));

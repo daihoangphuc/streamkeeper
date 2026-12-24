@@ -170,6 +170,8 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
         # those as-is — intentional to save one HTML fetch per keystroke batch.
         if item.is_live and item.avatar_url:
             return
+        if item.avatar_url and item.follower_count is not None:
+            return
         needs_avatar = not item.avatar_url and get_profile is not None
 
         async def _do_check():
@@ -407,13 +409,13 @@ async def search_profiles(
             try:
                 await asyncio.wait_for(
                     _confirm_live(adapter, adapter_results, confirm_n),
-                    timeout=settings.discovery_confirm_timeout_seconds,
+                    timeout=min(float(settings.discovery_confirm_timeout_seconds), 2.0),
                 )
             except (TimeoutError, asyncio.TimeoutError):
                 confirm_timed_out = True
                 log.info("discovery.confirm_timeout", platform=platform, query=query)
 
-        if search_ok and adapter_results and not confirm_timed_out:
+        if search_ok and adapter_results:
             _cache_put(key, [item.model_copy() for item in adapter_results])
 
     # Combine DB results and adapter results with smart merging

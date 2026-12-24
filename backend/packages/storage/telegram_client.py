@@ -955,26 +955,21 @@ class TelegramClient:
             self._remember_resolved_file_path(file_id, token, file_path, file_size=file_size)
             return file_path
 
-        # Fast path: when we already remember the owning bot for this file_id,
-        # try ONLY that bot first (1 RPC). Only probe the remaining bots in
-        # parallel if it misses.
+        # Fast path: try the remembered owning bot first with a short 4s ceiling;
+        # on auth/miss, 429, 5xx, or timeout, fail over immediately to remaining bots.
         remembered = self._file_id_tokens.get(file_id)
         if remembered and candidates and candidates[0] == remembered:
             try:
-                token, file_path, file_size = await self._get_file_path_one(candidates[0], file_id)
+                token, file_path, file_size = await asyncio.wait_for(
+                    self._get_file_path_one(candidates[0], file_id),
+                    timeout=4.0,
+                )
                 self._remember_resolved_file_path(file_id, token, file_path, file_size=file_size)
                 return file_path
             except TelegramFileTooBigError:
                 raise
-            except (httpx.HTTPStatusError, ValueError) as exc:
-                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (
-                    400,
-                    401,
-                    403,
-                    404,
-                ):
-                    raise
-                log.debug("telegram.get_file_token_miss", pool_index=0, error=str(exc))
+            except (httpx.HTTPStatusError, ValueError, httpx.TransportError, TimeoutError) as exc:
+                log.debug("telegram.get_file_token_miss", pool_index=0, error_type=type(exc).__name__)
                 return await self._probe_get_file_parallel(candidates[1:], file_id, base_index=1)
 
         # Unknown owning bot across a multi-bot pool: probe all candidate bots

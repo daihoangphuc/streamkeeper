@@ -676,12 +676,8 @@ export default {
       init.body = request.body;
       init.duplex = "half";
     }
-    if (cacheableImmutableMedia) {
-      init.cf = {
-        cacheEverything: true,
-        cacheTtlByStatus: { "200-299": mediaEdgeTtl, "400-599": 0 },
-      };
-    }
+    // Streaming cut-through responses are cached by streamWithCancelAwareEdgeCache()
+    // via caches.default using the canonical key; avoid double-caching/buffering in fetch().
 
     try {
       // Tra thang upstream Response (zero-copy streaming cho SSE va HLS Range 206,

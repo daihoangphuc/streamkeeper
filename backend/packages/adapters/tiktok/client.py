@@ -88,6 +88,7 @@ class TikTokClient:
         # bursts reuse the fresh Cloudflare Edge response without hitting the
         # Worker or TikTok twice in the same second.
         self._resolver_cache: dict[tuple[str, str], tuple[float, dict]] = {}
+        self._resolver_inflight: dict[tuple[str, str], asyncio.Task[dict | None]] = {}
         self._resolver_rr_index: int = 0
 
     def _proxy(self) -> ProxyEntry | None:
@@ -397,48 +398,65 @@ class TikTokClient:
             if cached is not None:
                 return cached
 
-        params: dict[str, str] = {"username": u}
-        if clean_room_id:
-            params["room_id"] = clean_room_id
-        if not use_cache:
-            params["nocache"] = "1"
-        headers = self._resolver_headers()
+        inflight = getattr(self, "_resolver_inflight", None)
+        if use_cache and isinstance(inflight, dict):
+            existing_task = inflight.get(cache_key)
+            if existing_task is not None and not existing_task.done():
+                return await asyncio.shield(existing_task)
 
-        start_idx = int(getattr(self, "_resolver_rr_index", 0)) % len(urls)
-        self._resolver_rr_index = (start_idx + 1) % len(urls)
-        ordered_urls = urls[start_idx:] + urls[:start_idx]
+        async def _do_resolve() -> dict | None:
+            params: dict[str, str] = {"username": u}
+            if clean_room_id:
+                params["room_id"] = clean_room_id
+            if not use_cache:
+                params["nocache"] = "1"
+            headers = self._resolver_headers()
 
-        client = self._get_resolver_client()
-        for worker_url in ordered_urls:
-            target_url = f"{worker_url}/"
-            try:
-                req_kwargs: dict[str, object] = {"params": params, "timeout": timeout}
-                if headers:
-                    req_kwargs["headers"] = headers
-                resp = await client.get(target_url, **req_kwargs)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    if isinstance(data, dict) and _worker_result_usable(data):
-                        if use_cache:
-                            self._set_resolver_cached(cache_key, data)
-                            if clean_room_id:
-                                self._set_resolver_cached((u.lower(), ""), data)
-                        log.info(
-                            "tiktok.worker_resolver_hit",
-                            username=u,
-                            is_live=data.get("is_live"),
-                            room_checked=data.get("room_checked"),
-                            region=data.get("checked_from_region"),
-                            cached_edge=data.get("cached"),
-                        )
-                        return data
-                    if isinstance(data, dict) and data.get("success"):
-                        log.warning(
-                            "tiktok.worker_resolver_incomplete",
-                            username=u,
-                            diagnostics=data.get("diagnostics"),
-                        )
-                log.warning("tiktok.worker_resolver_bad_status", username=u, status=resp.status_code)
-            except Exception as exc:
-                log.warning("tiktok.worker_resolver_failed", username=u, error=str(exc))
-        return None
+            start_idx = int(getattr(self, "_resolver_rr_index", 0)) % len(urls)
+            self._resolver_rr_index = (start_idx + 1) % len(urls)
+            ordered_urls = urls[start_idx:] + urls[:start_idx]
+
+            client = self._get_resolver_client()
+            for worker_url in ordered_urls:
+                target_url = f"{worker_url}/"
+                try:
+                    req_kwargs: dict[str, object] = {"params": params, "timeout": timeout}
+                    if headers:
+                        req_kwargs["headers"] = headers
+                    resp = await client.get(target_url, **req_kwargs)
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        if isinstance(data, dict) and _worker_result_usable(data):
+                            if use_cache:
+                                self._set_resolver_cached(cache_key, data)
+                                if clean_room_id:
+                                    self._set_resolver_cached((u.lower(), ""), data)
+                            log.info(
+                                "tiktok.worker_resolver_hit",
+                                username=u,
+                                is_live=data.get("is_live"),
+                                room_checked=data.get("room_checked"),
+                                region=data.get("checked_from_region"),
+                                cached_edge=data.get("cached"),
+                            )
+                            return data
+                        if isinstance(data, dict) and data.get("success"):
+                            log.warning(
+                                "tiktok.worker_resolver_incomplete",
+                                username=u,
+                                diagnostics=data.get("diagnostics"),
+                            )
+                    log.warning("tiktok.worker_resolver_bad_status", username=u, status=resp.status_code)
+                except Exception as exc:
+                    log.warning("tiktok.worker_resolver_failed", username=u, error=str(exc))
+            return None
+
+        if not (use_cache and isinstance(inflight, dict)):
+            return await _do_resolve()
+
+        task = asyncio.create_task(_do_resolve())
+        inflight[cache_key] = task
+        task.add_done_callback(
+            lambda done, k=cache_key: inflight.pop(k, None) if inflight.get(k) is done else None
+        )
+        return await asyncio.shield(task)
