@@ -639,26 +639,48 @@ async def finalize_user_window(
         if win.recording_file_id is not None:
             return await session.get(RecordingFile, win.recording_file_id)
 
-        rec_file = RecordingFile(
-            session_id=session_id_val,
-            owner_user_id=user_id_val,
-            storage_key=clip_manifest_key,
-            thumbnail_key=clip_thumb,
-            file_size_bytes=max(total_bytes, len(manifest_text.encode("utf-8"))),
-            duration_seconds=total_duration,
-            resolution=resolved_resolution,
-            video_codec=resolved_video_codec,
-            audio_codec=resolved_audio_codec,
-            format="hls",
-            segment_count=len(entries),
-            start_seg_idx=actual_start,
-            end_seg_idx=actual_end,
-            state="active",
-        )
-        session.add(rec_file)
-        await session.flush()
+        # Idempotent recovery: a prior attempt may have committed this RecordingFile
+        # but crashed before linking win.recording_file_id. Reuse it instead of
+        # re-INSERTing the same (session_id, storage_key) and looping on the UNIQUE
+        # constraint forever (window_finalize.sweep_item_failed every 5s).
+        rec_file = (
+            await session.execute(
+                select(RecordingFile).where(
+                    RecordingFile.session_id == session_id_val,
+                    RecordingFile.storage_key == clip_manifest_key,
+                )
+            )
+        ).scalar_one_or_none()
+        if rec_file is None:
+            rec_file = RecordingFile(
+                session_id=session_id_val,
+                owner_user_id=user_id_val,
+                storage_key=clip_manifest_key,
+                thumbnail_key=clip_thumb,
+                file_size_bytes=max(total_bytes, len(manifest_text.encode("utf-8"))),
+                duration_seconds=total_duration,
+                resolution=resolved_resolution,
+                video_codec=resolved_video_codec,
+                audio_codec=resolved_audio_codec,
+                format="hls",
+                segment_count=len(entries),
+                start_seg_idx=actual_start,
+                end_seg_idx=actual_end,
+                state="active",
+            )
+            session.add(rec_file)
+            await session.flush()
 
-        session.add(UserRecording(user_id=user_id_val, recording_file_id=rec_file.id))
+        existing_ur = (
+            await session.execute(
+                select(UserRecording.user_id).where(
+                    UserRecording.user_id == user_id_val,
+                    UserRecording.recording_file_id == rec_file.id,
+                )
+            )
+        ).first()
+        if existing_ur is None:
+            session.add(UserRecording(user_id=user_id_val, recording_file_id=rec_file.id))
         win.recording_file_id = rec_file.id
         win.start_seg_idx = actual_start
         win.end_seg_idx = actual_end
@@ -1036,6 +1058,18 @@ async def sweep_finalizing_windows_once() -> int:
                 done += 1
         except Exception as exc:  # noqa: BLE001
             log.warning("window_finalize.sweep_item_failed", window_id=str(wid), err=str(exc))
+            # Defense-in-depth: count the failure so a persistently-broken window
+            # is marked failed after WINDOW_MAX_ATTEMPTS instead of looping forever.
+            try:
+                async with session_scope() as err_session:
+                    w = await err_session.get(UserRecordingWindow, wid)
+                    if w is not None and w.recording_file_id is None:
+                        w.attempts = (w.attempts or 0) + 1
+                        w.last_error = str(exc)[:300]
+                        if w.attempts >= WINDOW_MAX_ATTEMPTS:
+                            w.status = "failed"
+            except Exception:  # noqa: BLE001
+                pass
     return done
 
 

@@ -197,7 +197,7 @@ async def _run_export_job_after_node_grace(
     file_size_bytes: int | None,
     seg_range: tuple[int, int] | None,
     *,
-    grace_seconds: float = 8.0,
+    grace_seconds: float = 2.0,
 ) -> None:
     """Give an active primary VPS node first chance, then export locally."""
     job = export_jobs.get(job_id)
