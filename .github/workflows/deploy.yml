@@ -669,9 +669,17 @@ jobs:
 
             echo "Disk trước khi pull:"; df -h / | tail -1
 
-            # Dọn image cũ TRƯỚC khi pull: giữ tag sắp deploy, tag last-good và latest.
-            APP_DIR="$APP_DIR" PROJECT_NAME="$PROJECT_NAME" bash docker/scripts/cleanup_images.sh
-            step "old images cleaned"
+            # Dọn image cũ TRƯỚC khi pull chỉ khi đĩa sắp thấp: cleanup sau swap
+            # vẫn dọn image dự án cũ mỗi deploy, cron hằng ngày dọn toàn cục.
+            FREE_KB="$(df -Pk / | awk 'NR==2 {print $4}')"
+            PRE_CLEAN_MIN_FREE_KB="${PRE_CLEAN_MIN_FREE_KB:-5242880}"
+            if [ "${FREE_KB:-0}" -lt "$PRE_CLEAN_MIN_FREE_KB" ]; then
+              APP_DIR="$APP_DIR" PROJECT_NAME="$PROJECT_NAME" bash docker/scripts/cleanup_images.sh
+              step "old images cleaned before pull (disk low: $((FREE_KB / 1048576)) GiB free)"
+            else
+              echo "Bỏ qua cleanup trước pull: $((FREE_KB / 1048576)) GiB trống (ngưỡng $((PRE_CLEAN_MIN_FREE_KB / 1048576)) GiB)."
+              step "pre-pull cleanup skipped (disk ample)"
+            fi
 
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
 
@@ -709,24 +717,38 @@ jobs:
             $COMPOSE pull api caddy
             step "images pulled"
 
-            # Dừng song song api (30s với --timeout-graceful-shutdown 15 tránh kẹt 120s bởi SSE)
-            # và worker + litestream (60s) để flush segment trước khi snapshot/migrate.
-            $COMPOSE stop --timeout 30 api &
+            # Dừng song song api (30s với --timeout-graceful-shutdown 15 tránh kẹt 120s bởi SSE),
+            # worker và service phụ (60s, vd litestream) để flush segment trước khi snapshot/migrate.
+            # Ghi thời gian từng nhóm để lần deploy sau biết service nào giữ 60s timeout.
+            ( t0=$SECONDS; $COMPOSE stop --timeout 30 api >/dev/null 2>&1 || true; echo "  stop api: $((SECONDS - t0))s" ) &
             PID_STOP_API=$!
-            $COMPOSE stop --timeout 60 worker ${EXTRA_SERVICES} &
+            ( t0=$SECONDS; $COMPOSE stop --timeout 60 worker >/dev/null 2>&1 || true; echo "  stop worker: $((SECONDS - t0))s" ) &
             PID_STOP_WORKER=$!
+            PID_STOP_EXTRA=""
+            if [ -n "${EXTRA_SERVICES:-}" ]; then
+              ( t0=$SECONDS; $COMPOSE stop --timeout 60 ${EXTRA_SERVICES} >/dev/null 2>&1 || true; echo "  stop ${EXTRA_SERVICES}: $((SECONDS - t0))s" ) &
+              PID_STOP_EXTRA=$!
+            fi
             wait "$PID_STOP_API" || true
             wait "$PID_STOP_WORKER" || true
+            [ -z "$PID_STOP_EXTRA" ] || wait "$PID_STOP_EXTRA" || true
             step "old api and worker stopped in parallel"
 
             # Read current DB revision + image head in one short-lived container
-            # (never spawn alembic/python inside the live API cgroup). Older
-            # rollback images without `migration-status` fall back to alembic CLI.
+            # (never spawn alembic/python inside the live API cgroup). Prefer the
+            # stdlib-only probe (no SQLAlchemy/FastAPI import); fall back to the
+            # bootstrap CLI for older rollback images, then Alembic CLI. Empty
+            # head= is never treated as at-head.
             PRE_REV=""
             HEAD_REV=""
             DB_EXISTS="unknown"
-            MIG_INFO="$($COMPOSE run -T --rm --no-deps --entrypoint python api -m apps.bootstrap migration-status 2>/dev/null || true)"
-            if printf '%s\n' "$MIG_INFO" | grep -q '^head='; then
+            MIG_INFO="$($COMPOSE run -T --rm --no-deps --entrypoint python api -m apps.migration_status 2>/dev/null || true)"
+            if ! printf '%s\n' "$MIG_INFO" | grep -Eq '^db_exists=' \
+               || ! printf '%s\n' "$MIG_INFO" | grep -Eq '^head=.+'; then
+              MIG_INFO="$($COMPOSE run -T --rm --no-deps --entrypoint python api -m apps.bootstrap migration-status 2>/dev/null || true)"
+            fi
+            if printf '%s\n' "$MIG_INFO" | grep -Eq '^db_exists=' \
+               && printf '%s\n' "$MIG_INFO" | grep -Eq '^head=.+'; then
               DB_EXISTS="$(printf '%s\n' "$MIG_INFO" | sed -n 's/^db_exists=//p' | head -n1)"
               PRE_REV="$(printf '%s\n' "$MIG_INFO" | sed -n 's/^current=//p' | head -n1)"
               HEAD_REV="$(printf '%s\n' "$MIG_INFO" | sed -n 's/^head=//p' | head -n1)"
@@ -804,11 +826,13 @@ jobs:
                 echo "ERROR: API failed to start or become healthy."
                 return 1
               fi
+              step "api up + healthy"
 
               if ! $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker caddy ${EXTRA_SERVICES}; then
                 echo "ERROR: remaining compose services failed to start or become healthy."
                 return 1
               fi
+              step "worker/caddy up + healthy"
               if [ "$USE_LOCAL_BOT_API" -eq 0 ]; then
                 $COMPOSE rm -sf telegram-bot-api >/dev/null 2>&1 || true
               fi
@@ -836,9 +860,9 @@ jobs:
             }
 
             if deploy_and_check; then
-              step "containers up + smoke test passed"
+              step "full stack smoke test passed"
               echo "$IMAGE_TAG" > docker/.last_good_tag
-              APP_DIR="$APP_DIR" PROJECT_NAME="$PROJECT_NAME" bash docker/scripts/cleanup_images.sh
+              APP_DIR="$APP_DIR" PROJECT_NAME="$PROJECT_NAME" CLEANUP_GLOBAL=0 bash docker/scripts/cleanup_images.sh
               step "stale images reclaimed after swap"
 
               docker rm -f watchtower streamkeeper-watchtower-1 >/dev/null 2>&1 || true

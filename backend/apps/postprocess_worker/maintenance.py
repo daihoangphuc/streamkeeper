@@ -11,6 +11,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import threading
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, exists, select
@@ -32,6 +33,12 @@ from packages.storage.r2_offload import (
 log = get_logger("postprocess")
 
 SQLITE_BACKUP_INTERVAL_SECONDS = 6 * 3600
+# Wait after worker boot before the first backup. A deploy restarts the worker;
+# kicking off a multi-GB VACUUM INTO/gzip exactly while the next deploy/rollback
+# stops containers made graceful shutdown wait on the executor thread. Backups
+# are 6-hourly snapshots, so a few minutes of boot grace is harmless while
+# keeping boot I/O low for migration/readiness checks.
+SQLITE_BACKUP_STARTUP_DELAY_SECONDS = 300
 # Tran dung luong backup gui len Telegram. Bot API chap 50MB upload nhung
 # getFile (doc lai) chi 20MB, nen 18MB la tran thuc te cho mot file doc duoc.
 SQLITE_BACKUP_MAX_BYTES = 18 * 1024 * 1024
@@ -213,28 +220,75 @@ def sqlite_path_from_url(url: str) -> str | None:
     return path
 
 
-def _vacuum_into_sync(db_path: str, out_path: str) -> None:
+class _BackupCancelled(Exception):
+    """Worker-thread signal: shutdown/cancel requested; abort the backup fast."""
+
+
+def _cancel_requested(cancel_event: threading.Event | None) -> bool:
+    return cancel_event is not None and cancel_event.is_set()
+
+
+def _raise_if_cancelled(cancel_event: threading.Event | None) -> None:
+    if _cancel_requested(cancel_event):
+        raise _BackupCancelled()
+
+
+def _vacuum_into_sync(
+    db_path: str, out_path: str, cancel_event: threading.Event | None = None
+) -> None:
+    _raise_if_cancelled(cancel_event)
     conn = sqlite3.connect(db_path, timeout=60)
     try:
         conn.execute("PRAGMA busy_timeout=60000")
+        if cancel_event is not None:
+            # SQLite invokes the progress handler periodically; returning
+            # non-zero aborts VACUUM INTO so a stopping worker does not keep a
+            # default-executor thread alive past Docker's stop_grace_period.
+            conn.set_progress_handler(
+                lambda: 1 if cancel_event.is_set() else 0, 1_000
+            )
         conn.execute(f"VACUUM INTO '{out_path.replace(chr(39), chr(39) * 2)}'")
+    except sqlite3.Error:
+        if _cancel_requested(cancel_event):
+            raise _BackupCancelled from None
+        raise
     finally:
         conn.close()
 
 
-def _quick_check_sync(db_path: str) -> str:
+def _quick_check_sync(
+    db_path: str, cancel_event: threading.Event | None = None
+) -> str:
+    _raise_if_cancelled(cancel_event)
     conn = sqlite3.connect(db_path, timeout=30)
     try:
         conn.execute("PRAGMA busy_timeout=30000")
+        if cancel_event is not None:
+            conn.set_progress_handler(
+                lambda: 1 if cancel_event.is_set() else 0, 1_000
+            )
         row = conn.execute("PRAGMA quick_check").fetchone()
         return str(row[0]) if row else "unknown"
+    except sqlite3.Error:
+        if _cancel_requested(cancel_event):
+            raise _BackupCancelled from None
+        raise
     finally:
         conn.close()
 
 
-def _gzip_file_sync(source_path: str, target_path: str) -> None:
+def _gzip_file_sync(
+    source_path: str,
+    target_path: str,
+    cancel_event: threading.Event | None = None,
+) -> None:
     with open(source_path, "rb") as source, gzip.open(target_path, "wb", compresslevel=4) as target:
-        shutil.copyfileobj(source, target)
+        while True:
+            _raise_if_cancelled(cancel_event)
+            chunk = source.read(1024 * 1024)
+            if not chunk:
+                break
+            target.write(chunk)
 
 
 def _prepare_backup_paths(db_path: str) -> tuple[str, str]:
@@ -269,13 +323,38 @@ def _measure_backup_space(db_path: str, tmp_path: str) -> tuple[int, int]:
     return db_size, free_bytes
 
 
-async def _run_one_backup(settings: Settings, db_path: str) -> None:
+async def _run_one_backup(
+    settings: Settings,
+    db_path: str,
+    cancel_event: threading.Event | None = None,
+) -> None:
+    """Run one backup; cancellation aborts the worker threads quickly.
+
+    On task cancellation (worker shutdown) the shared event tells SQLite's
+    progress handler and the gzip loop to stop, so the default executor thread
+    finishes promptly instead of holding container shutdown past its grace period.
+    """
+    if cancel_event is None:
+        cancel_event = threading.Event()
+    try:
+        await _run_one_backup_inner(settings, db_path, cancel_event)
+    except _BackupCancelled:
+        log.info("backup.cancelled")
+    except asyncio.CancelledError:
+        cancel_event.set()
+        raise
+
+
+async def _run_one_backup_inner(
+    settings: Settings, db_path: str, cancel_event: threading.Event
+) -> None:
     if not os.path.isfile(db_path):
         log.error("backup.db_missing", path=db_path)
         return
 
     tmp_path, compressed_path = await asyncio.to_thread(_prepare_backup_paths, db_path)
     try:
+        _raise_if_cancelled(cancel_event)
         db_size, free_bytes = await asyncio.to_thread(
             _measure_backup_space, db_path, tmp_path
         )
@@ -292,13 +371,15 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
             return
 
         # 1. VACUUM INTO via pure sqlite3
-        await asyncio.to_thread(_vacuum_into_sync, db_path, tmp_path)
+        await asyncio.to_thread(_vacuum_into_sync, db_path, tmp_path, cancel_event)
+        _raise_if_cancelled(cancel_event)
 
         if not await asyncio.to_thread(os.path.isfile, tmp_path):
             log.error("backup.failed", error="Vacuum completed but file not found")
             return
 
-        qc = await asyncio.to_thread(_quick_check_sync, tmp_path)
+        qc = await asyncio.to_thread(_quick_check_sync, tmp_path, cancel_event)
+        _raise_if_cancelled(cancel_event)
         if qc.lower() != "ok":
             await emit_alert(
                 settings,
@@ -311,7 +392,8 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
             return
 
         raw_size = await asyncio.to_thread(os.path.getsize, tmp_path)
-        await asyncio.to_thread(_gzip_file_sync, tmp_path, compressed_path)
+        await asyncio.to_thread(_gzip_file_sync, tmp_path, compressed_path, cancel_event)
+        _raise_if_cancelled(cancel_event)
         compressed_size = await asyncio.to_thread(os.path.getsize, compressed_path)
 
         # 2. Upload independently to every configured backup destination (3-2-1 resilience):
@@ -322,6 +404,7 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
 
         r2_ok = await mirror_backup_to_r2(settings, compressed_path, backup_key)
         b2_ok = await mirror_backup_to_b2(settings, compressed_path, backup_key)
+        _raise_if_cancelled(cancel_event)
         offsite_ok = r2_ok or b2_ok
 
         primary_ok = False
@@ -413,8 +496,13 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
                 r2_ok=r2_ok,
                 b2_ok=b2_ok,
             )
+    except asyncio.CancelledError:
+        cancel_event.set()
+        raise
     finally:
-        await asyncio.to_thread(_remove_files_quietly, tmp_path, compressed_path)
+        # Tiny metadata cleanup: keep it synchronous so shutdown does not
+        # queue another executor job while cancelling an in-flight backup.
+        _remove_files_quietly(tmp_path, compressed_path)
 
 
 _as_utc = as_utc
@@ -479,6 +567,26 @@ async def sqlite_backup_loop() -> None:
         log.info("backup.skipped", db_url=db_url, backend=settings.storage_backend)
         await asyncio.Event().wait()
 
+    startup_delay = max(
+        0,
+        int(
+            getattr(
+                settings,
+                "sqlite_backup_startup_delay_seconds",
+                SQLITE_BACKUP_STARTUP_DELAY_SECONDS,
+            )
+            or 0
+        ),
+    )
+    log.info(
+        "backup.loop_start",
+        startup_delay_seconds=startup_delay,
+        interval_seconds=SQLITE_BACKUP_INTERVAL_SECONDS,
+    )
+    if startup_delay:
+        # Do not start a multi-GB VACUUM/gzip in the same window the freshly
+        # booted worker is being health-checked (or a rollback may stop it).
+        await asyncio.sleep(startup_delay)
     while True:
         try:
             await _run_one_backup(settings, db_path)

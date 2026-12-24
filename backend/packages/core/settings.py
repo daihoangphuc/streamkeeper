@@ -410,6 +410,9 @@ class Settings(BaseSettings):
     # Snapshot SQLite duoc upload moi 6h; tu xoa ban cu sau N ngay (luon giu
     # it nhat ban moi nhat). 0 = khong tu xoa.
     sqlite_backup_retention_days: int = 7
+    # Delay the first SQLite backup after worker boot so a deploy/rollback does
+    # not stop the worker while a multi-GB VACUUM/gzip occupies the executor.
+    sqlite_backup_startup_delay_seconds: int = 300
     # TTL pruning (<= 0 disables) so SQLite never grows unbounded over months/years.
     db_prune_deleted_objects_days: int = 30
     db_prune_webhook_events_days: int = 30

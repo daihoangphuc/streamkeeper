@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -47,28 +48,53 @@ is_prod = settings.env == "production"
 async def lifespan(_app: FastAPI):
     from packages.db.session import ensure_schema_compatibility
 
+    startup_started = time.perf_counter()
+
     # Do not serve requests against a schema we failed to verify. The deploy
     # workflow applies Alembic first; this compatibility check is a final
     # fail-closed guard for older SQLite files.
+    schema_started = time.perf_counter()
     await ensure_schema_compatibility()
+    log.info(
+        "api.startup.schema_ready",
+        elapsed_ms=round((time.perf_counter() - schema_started) * 1000, 1),
+    )
 
     try:
         from apps.api.export_jobs import cleanup_orphan_export_dirs
+
+        cleanup_started = time.perf_counter()
         count = await asyncio.to_thread(cleanup_orphan_export_dirs)
-        log.info("export.orphan_cleanup", deleted_count=count)
+        log.info(
+            "export.orphan_cleanup",
+            deleted_count=count,
+            elapsed_ms=round((time.perf_counter() - cleanup_started) * 1000, 1),
+        )
     except OSError as exc:
         log.error("export.orphan_cleanup_failed", error=str(exc))
 
-    # Áp ngân sách cache NGAY khi đổi TELEGRAM_CACHE_MAX_GB / restart. Trước đây
-    # eviction chỉ chạy sau lần GHI cache đầu tiên, nên từ lúc deploy đến lúc có
-    # người xem một segment MỚI thì cache vẫn vượt budget (và _evict_counter chưa
-    # seed sau restart). Chạy 1 pass ở đây để seed bộ đếm + dọn phần thừa.
+    # Áp ngân sách cache NGAY khi đổi TELEGRAM_CACHE_MAX_GB / restart. Chạy NỀN:
+    # baseline scan đi toàn bộ tg_cache (hàng trăm nghìn file) và không được
+    # chặn readiness. cache_accounting merge race register/unregister trong lúc
+    # walk; eviction pass chạy ngay khi scan xong.
+    cache_task: asyncio.Task | None = None
     try:
         from apps.api.routers._telegram_media import _evict_cache_if_needed
-        from packages.core.settings import get_settings
 
-        _settings = get_settings()
-        await _evict_cache_if_needed(_settings.telegram_cache_dir, _settings.telegram_cache_max_gb)
+        async def _warm_cache() -> None:
+            started = time.perf_counter()
+            try:
+                await _evict_cache_if_needed(
+                    settings.telegram_cache_dir, settings.telegram_cache_max_gb
+                )
+                log.info(
+                    "cache.startup_eviction_done",
+                    elapsed_ms=round((time.perf_counter() - started) * 1000, 1),
+                )
+            except Exception as exc:  # pragma: no cover - best effort, không chặn startup
+                log.warning("cache.startup_eviction_failed", error=str(exc))
+
+        cache_task = asyncio.create_task(_warm_cache())
     except Exception as exc:  # pragma: no cover - best effort, không chặn startup
         log.warning("cache.startup_eviction_failed", error=str(exc))
 
@@ -85,12 +111,18 @@ async def lifespan(_app: FastAPI):
     if is_prod:
         gc.collect()
         gc.freeze()
+    log.info(
+        "api.startup.ready",
+        elapsed_ms=round((time.perf_counter() - startup_started) * 1000, 1),
+    )
 
     try:
         yield
     finally:
-        gc_task.cancel()
-        await asyncio.gather(gc_task, return_exceptions=True)
+        background_tasks = [gc_task] + ([cache_task] if cache_task is not None else [])
+        for task in background_tasks:
+            task.cancel()
+        await asyncio.gather(*background_tasks, return_exceptions=True)
 
         try:
             from packages.storage.r2_offload import close_shared_r2_http_client

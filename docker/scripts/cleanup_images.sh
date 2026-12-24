@@ -16,6 +16,10 @@ set -euo pipefail
 
 APP_DIR="${APP_DIR:-$HOME/streamkeeper}"
 PROJECT_NAME="${PROJECT_NAME:-streamkeeper}"
+# Deploy gọi script này mỗi lần swap: chỉ cần dọn image dự án cũ. Prune toàn
+# cục (dangling + image bên thứ ba >24h) để cron hằng ngày làm (CLEANUP_GLOBAL=1),
+# tránh quét Docker daemon nhiều lần trên VPS 1 GiB RAM.
+CLEANUP_GLOBAL="${CLEANUP_GLOBAL:-1}"
 ENV_FILE="$APP_DIR/docker/.env"
 LAST_GOOD_FILE="$APP_DIR/docker/.last_good_tag"
 
@@ -84,14 +88,19 @@ else
   echo "WARN: thiếu IMAGE_REPO/IMAGE_TAG trong docker/.env — bỏ qua cleanup image dự án."
 fi
 
-# --- 2. Dangling layer (image không tag) — an toàn, không đụng image đang dùng.
-docker image prune -f >/dev/null 2>&1 || true
+# --- 2. Prune toàn cục: chỉ chạy ở cron hằng ngày (CLEANUP_GLOBAL=1). ---
+if [[ "$CLEANUP_GLOBAL" = "1" ]]; then
+  # --- 2. Dangling layer (image không tag) — an toàn, không đụng image đang dùng.
+  docker image prune -f >/dev/null 2>&1 || true
 
-# --- 3. Image bên thứ ba không dùng >24h.
-#     Loại trừ image do CI build để không mất bản rollback.
-docker image prune -af \
-  --filter "until=24h" \
-  --filter "label!=org.opencontainers.image.revision" >/dev/null 2>&1 || true
+  # --- 3. Image bên thứ ba không dùng >24h.
+  #     Loại trừ image do CI build để không mất bản rollback.
+  docker image prune -af \
+    --filter "until=24h" \
+    --filter "label!=org.opencontainers.image.revision" >/dev/null 2>&1 || true
+else
+  echo "Bỏ qua prune toàn cục (CLEANUP_GLOBAL=0); cron hằng ngày sẽ dọn dangling/third-party."
+fi
 
 echo "Disk sau:"; df -h / | tail -n 1
 echo "=== Cleanup xong ==="

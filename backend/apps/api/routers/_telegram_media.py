@@ -7,6 +7,7 @@ import math
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 import weakref
@@ -60,6 +61,7 @@ _DB_PERSIST_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.S
 )
 _evict_counter = 0
 _evict_lock = asyncio.Lock()
+_evict_busy = False
 # Cache byte accounting lives in a shared, thread-safe module so both the media
 # routes (writes/eviction) and storage.delete() (record deletion) update it.
 # A full os.walk is only done once per process to seed from existing files.
@@ -745,7 +747,11 @@ async def _session_still_recording(key: str) -> bool:
     return status in ("pending", "claimed", "recording", "finalizing", "processing")
 
 
-def _evict_cache_sync(cache_dir: str, max_gb: float):
+def _evict_cache_sync(
+    cache_dir: str,
+    max_gb: float,
+    cancel_event: threading.Event | None = None,
+):
     """Evict oldest segments when the running counter says we are over budget.
 
     A full walk is only performed here (and only when over budget) to read
@@ -755,8 +761,10 @@ def _evict_cache_sync(cache_dir: str, max_gb: float):
     """
     file_sizes, cache_bytes, ready, baseline_dir = cache_accounting.snapshot()
     if not ready or baseline_dir != cache_dir:
-        cache_accounting.scan_baseline(cache_dir)
-        file_sizes, cache_bytes, _, _ = cache_accounting.snapshot()
+        cache_accounting.scan_baseline(cache_dir, cancel_event)
+        file_sizes, cache_bytes, ready, baseline_dir = cache_accounting.snapshot()
+        if not ready or baseline_dir != cache_dir:
+            return
     limit_bytes = max_gb * 1024 * 1024 * 1024
     if cache_bytes <= limit_bytes:
         return
@@ -768,6 +776,8 @@ def _evict_cache_sync(cache_dir: str, max_gb: float):
     now_ts = time.time()
     files = []
     for path, size in list(file_sizes.items()):
+        if cancel_event is not None and cancel_event.is_set():
+            return
         try:
             st = os.stat(path)
             recency = max(st.st_atime, st.st_mtime)
@@ -788,6 +798,8 @@ def _evict_cache_sync(cache_dir: str, max_gb: float):
     target_size = limit_bytes * 0.8
 
     for path, _atime, size in files:
+        if cancel_event is not None and cancel_event.is_set():
+            return
         if cache_accounting.snapshot()[1] <= target_size:
             break
         try:
@@ -799,22 +811,41 @@ def _evict_cache_sync(cache_dir: str, max_gb: float):
 
 
 async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
-    global _evict_counter, _last_evict_at
+    global _evict_counter, _last_evict_at, _evict_busy
     async with _evict_lock:
         _evict_counter += 1
         if _evict_counter % 50 != 0 and _evict_counter != 1:
             return
         if time.monotonic() - _last_evict_at < _EVICTION_MIN_INTERVAL_SECONDS:
             return
+        if _evict_busy:
+            # A startup/lazy baseline walk or eviction pass is already running.
+            # Request paths must not wait behind a multi-second directory walk.
+            return
+        _evict_busy = True
         _last_evict_at = time.monotonic()
+    cancel_event = threading.Event()
+    try:
         # Seed once per cache dir (files left by a previous process are on disk
         # but not yet in the counter), then use ONLY the counter for the check.
         _, _, ready, baseline_dir = cache_accounting.snapshot()
         if not ready or baseline_dir != cache_dir:
-            await asyncio.to_thread(cache_accounting.scan_baseline, cache_dir)
-        if cache_accounting.snapshot()[1] <= max_gb * 1024 * 1024 * 1024:
+            await asyncio.to_thread(
+                cache_accounting.scan_baseline, cache_dir, cancel_event
+            )
+        _, cache_bytes, ready, _ = cache_accounting.snapshot()
+        if not ready or cache_bytes <= max_gb * 1024 * 1024 * 1024:
             return  # common case: no full-tree walk at all
-        await asyncio.to_thread(_evict_cache_sync, cache_dir, max_gb)
+        await asyncio.to_thread(
+            _evict_cache_sync, cache_dir, max_gb, cancel_event
+        )
+    except asyncio.CancelledError:
+        # Tell the worker thread to stop walking/evicting so API shutdown
+        # does not wait on the default executor past stop_grace_period.
+        cancel_event.set()
+        raise
+    finally:
+        _evict_busy = False
 
 
 class _FileIdLock:

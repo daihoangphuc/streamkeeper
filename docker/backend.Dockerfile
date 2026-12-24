@@ -70,6 +70,12 @@ RUN rm -rf /opt/venv/lib/python3.13/site-packages/pip \
 # Copy application source after installing locked third-party dependencies.
 COPY backend/ ./
 
+# Bake the Alembic head into the image so the stdlib-only runtime probe
+# (`apps.migration_status`) never needs to import Alembic/SQLAlchemy on the VPS.
+# Derived from the migrations directory here, never hardcoded in application code.
+RUN python -c "from alembic.config import Config; from alembic.script import ScriptDirectory; cfg = Config('/app/alembic.ini'); cfg.set_main_option('script_location', '/app/packages/db/migrations'); print(ScriptDirectory.from_config(cfg).get_current_head())" > /app/.alembic_head \
+    && test -s /app/.alembic_head
+
 # Precompile bytecode to optimize container startup time
 RUN python -m compileall -q /opt/venv /app
 

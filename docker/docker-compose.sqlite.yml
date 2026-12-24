@@ -188,6 +188,7 @@ services:
       # Snapshot SQLite được upload mỗi 6h. Tự xoá bản cũ sau N ngày (luôn giữ
       # ít nhất bản mới nhất). Đặt 0 để TẮT tự xoá, hoặc số rất lớn để giữ mãi.
       SQLITE_BACKUP_RETENTION_DAYS: ${SQLITE_BACKUP_RETENTION_DAYS:-7}
+      SQLITE_BACKUP_STARTUP_DELAY_SECONDS: ${SQLITE_BACKUP_STARTUP_DELAY_SECONDS:-300}
       DB_PRUNE_DELETED_OBJECTS_DAYS: ${DB_PRUNE_DELETED_OBJECTS_DAYS:-30}
       DB_PRUNE_WEBHOOK_EVENTS_DAYS: ${DB_PRUNE_WEBHOOK_EVENTS_DAYS:-30}
       DB_PRUNE_AUDIT_LOGS_DAYS: ${DB_PRUNE_AUDIT_LOGS_DAYS:-180}
