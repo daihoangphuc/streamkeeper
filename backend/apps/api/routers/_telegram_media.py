@@ -493,7 +493,7 @@ def _iter_telegram_stream(
     return stream_fn(file_path, chunk_size=chunk_size)
 
 
-_HLS_STREAM_CHUNK_BYTES = 65536  # 64 KiB first/live chunks for fast TTFB on cold seek
+_HLS_STREAM_CHUNK_BYTES = 131072  # 128 KiB MPEG-TS chunks for fast TTFB on cold seek
 _FMP4_STREAM_CHUNK_BYTES = 131072  # 128 KiB for ~1 MB .m4s segments (faster first frame)
 _INFLIGHT_LIVE_FLUSH_BYTES = 131072  # 128 KiB flush cadence when live readers are attached
 _INFLIGHT_HEAD_BYTES = 512 * 1024  # Flush first 512 KiB rapidly so first keyframe lands fast
@@ -2795,7 +2795,7 @@ async def _serve_cold_hls_cut_through(
                                     )
                                 await asyncio.sleep(0.02)
                             if inflight.writer_done:
-                                if inflight.bytes_written > offset and eof_retries == 0:
+                                if inflight.bytes_written > offset:
                                     continue
                                 if inflight.error is not None:
                                     raise inflight.error

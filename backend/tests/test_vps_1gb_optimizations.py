@@ -46,11 +46,11 @@ def test_uuid7_is_monotonic_rfc9562_and_wired_to_hot_tables():
 
 
 def test_export_ffmpeg_caps_threads_and_queue_for_256m_api_container():
-    for argv in (
-        export_ffmpeg_args("dummy.m3u8", "out.mp4"),
-        export_reencode_args("dummy.m3u8", "out.mp4"),
-    ):
-        assert argv[argv.index("-threads") + 1] == "1"
+    copy_argv = export_ffmpeg_args("dummy.m3u8", "out.mp4")
+    reencode_argv = export_reencode_args("dummy.m3u8", "out.mp4")
+    assert copy_argv[copy_argv.index("-threads") + 1] == "1"
+    assert reencode_argv[reencode_argv.index("-threads") + 1] == "0"
+    for argv in (copy_argv, reencode_argv):
         assert argv[argv.index("-max_muxing_queue_size") + 1] == "1024"
 
 

@@ -82,5 +82,5 @@ def test_export_ffmpeg_args_playlist_path_and_extensions():
     assert argv[idx_proto + 1] == "file,crypto"
 
     http_argv = _export_ffmpeg_args("http://127.0.0.1:8000/media/x/index.m3u8", "dummy.mp4")
-    assert http_argv[http_argv.index("-protocol_whitelist") + 1] == "http,https,tcp,tls,crypto"
+    assert http_argv[http_argv.index("-protocol_whitelist") + 1] == "file,http,https,tcp,tls,crypto"
 

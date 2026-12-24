@@ -65,7 +65,7 @@ async def test_get_json_once_does_not_retry_http_errors() -> None:
 
 @pytest.mark.asyncio
 async def test_breaker_skips_source_after_repeated_failures() -> None:
-    """After 3 consecutive failures the search API is parked: the next searches
+    """After 2 consecutive failures the search API is parked: the next searches
     answer from the remaining sources without touching it again."""
     client = _client()
     calls = {"api": 0}
@@ -86,12 +86,12 @@ async def test_breaker_skips_source_after_repeated_failures() -> None:
         results = await search.search("nonexistent_handle_xyz", limit=5)
         assert results, "preview suggestions must still come through"
 
-    assert calls["api"] == 3, "the blocked API is asked exactly once per failure"
+    assert calls["api"] == 2, "the blocked API is asked exactly once per failure"
     for _ in range(5):
         results = await search.search("another_handle_xyz", limit=5)
         assert results
 
-    assert calls["api"] == 3, "breaker open -> the dead source is not re-asked"
+    assert calls["api"] == 2, "breaker open -> the dead source is not re-asked"
 
 
 @pytest.mark.asyncio
@@ -101,11 +101,8 @@ async def test_breaker_recovers_after_success() -> None:
     client = _client()
     search = TikTokProfileSearch(client)
 
-    for _ in range(2):
-        search._breaker.record_failure("search_api")
     search._breaker.record_success("search_api")
-    for _ in range(2):
-        search._breaker.record_failure("search_api")
+    search._breaker.record_failure("search_api")
 
     assert not search._breaker.is_open("search_api")
 

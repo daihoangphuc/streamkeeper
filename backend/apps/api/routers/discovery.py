@@ -342,7 +342,6 @@ async def search_profiles(
     from_cache = False
     adapter_results: list[ProfileSuggestionOut] = []
     db_results: list[ProfileSuggestionOut] = []
-    confirm_timed_out = False
 
     if cached is not None:
         # Cached entries hold ONLY public adapter suggestions (never user-scoped
@@ -412,7 +411,6 @@ async def search_profiles(
                     timeout=min(float(settings.discovery_confirm_timeout_seconds), 2.0),
                 )
             except (TimeoutError, asyncio.TimeoutError):
-                confirm_timed_out = True
                 log.info("discovery.confirm_timeout", platform=platform, query=query)
 
         if search_ok and adapter_results:
@@ -462,7 +460,6 @@ async def search_profiles(
                     timeout=settings.discovery_confirm_timeout_seconds,
                 )
             except (TimeoutError, asyncio.TimeoutError):
-                confirm_timed_out = True
                 log.info("discovery.confirm_timeout", platform=platform, query=query)
 
     # Final sort with confirmed is_live, then cut:

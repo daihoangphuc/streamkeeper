@@ -131,8 +131,6 @@ class TikTokProfileSearch:
             items = _parse_search_payload(payload, limit)
             if items:
                 self._breaker.record_success("search_api")
-            else:
-                self._breaker.record_failure("search_api")
             return items
 
         async def _fetch_profile() -> ProfileSuggestion | None:
@@ -271,8 +269,10 @@ class TikTokProfileSearch:
                         ),
                     )
                     worker_sug.is_live = bool(worker_data.get("is_live"))
-                    # Avoid falling back to datacenter VPS IP (403 tiktok.blocked) when Worker already responded.
-                    return worker_sug
+                    # A Worker live-only result can still be enriched from the
+                    # profile page/API for avatar and display name.
+                    if worker_sug.avatar_url:
+                        return worker_sug
             except Exception as exc:  # noqa: BLE001
                 log.info("search.worker_profile_miss", username=handle, err=str(exc))
 

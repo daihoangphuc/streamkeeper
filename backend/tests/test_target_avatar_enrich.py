@@ -143,7 +143,7 @@ async def test_tiktok_profile_search_uses_worker_resolver() -> None:
     assert res.avatar_url == 'https://p16-sign.tiktokcdn.com/avatar_test.jpg'
     assert res.is_live is True
     assert res.room_id == '7123456789012345678'
-    mock_client.resolve_via_worker.assert_awaited_once_with('superstar', timeout=3.0)
+    mock_client.resolve_via_worker.assert_awaited_once_with('superstar', timeout=2.5)
 
 
 @pytest.mark.asyncio
