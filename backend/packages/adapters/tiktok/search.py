@@ -64,7 +64,7 @@ def _parse_search_payload(payload: dict, limit: int) -> list[ProfileSuggestion]:
 class TikTokProfileSearch:
     """Search + exact-profile lookup over a shared :class:`TikTokClient`."""
 
-    _SOURCE_BREAKER_THRESHOLD = 3
+    _SOURCE_BREAKER_THRESHOLD = 2
     _SOURCE_BREAKER_COOLDOWN_SECONDS = 90.0
 
     def __init__(self, client: TikTokClient) -> None:
