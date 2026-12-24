@@ -68,6 +68,7 @@ interface ResolveResult {
   checked_from_region: string;
   timestamp: string;
   cached: boolean;
+  stale?: boolean;
   error?: string;
   diagnostics?: ResolveDiagnostics;
 }
@@ -83,6 +84,12 @@ const MAX_HTML_BYTES = 512 * 1024;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_BATCH_BODY_BYTES = 16 * 1024;
 const MAX_BATCH_SIZE = 10;
+// Stale-if-error + edge circuit-breaker: when TikTok throttles the shared edge
+// IP during poller bursts, serve the last-good result instead of success:false
+// and skip upstream for a short cooldown so the IP can recover.
+const STALE_STORE_TTL_SECONDS = 300;
+const STALE_MAX_AGE_SECONDS = 120;
+const DEGRADED_TTL_SECONDS = 15;
 
 const QUALITY_MAP: Record<string, string> = {
   FULL_HD1: "source",
@@ -574,6 +581,23 @@ async function resolveTikTokUser(
   };
 }
 
+async function readFreshStale(
+  edgeCache: Cache,
+  staleKey: Request,
+): Promise<ResolveResult | null> {
+  try {
+    const hit = await edgeCache.match(staleKey);
+    if (!hit) return null;
+    const data = (await hit.json()) as ResolveResult;
+    if (!data || data.success !== true) return null;
+    const ageMs = Date.now() - Date.parse(data.timestamp);
+    if (!Number.isFinite(ageMs) || ageMs > STALE_MAX_AGE_SECONDS * 1000) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveWithEdgeCache(
   username: string,
   hintRoomId: string | null,
@@ -591,6 +615,13 @@ async function resolveWithEdgeCache(
   if (hintRoomId) cacheUrl.searchParams.set("r", hintRoomId);
   const cacheKey = new Request(cacheUrl.toString(), { method: "GET" });
 
+  const staleUrl = new URL("/__cache/v2/stale", origin);
+  staleUrl.searchParams.set("u", username.toLowerCase());
+  const staleKey = new Request(staleUrl.toString(), { method: "GET" });
+  const degradedKey = new Request(new URL("/__cache/v2/degraded", origin).toString(), {
+    method: "GET",
+  });
+
   if (!bypassCache && edgeCache) {
     try {
       const hit = await edgeCache.match(cacheKey);
@@ -600,6 +631,18 @@ async function resolveWithEdgeCache(
       }
     } catch {
       // Ignore cache read error and proceed to live fetch
+    }
+
+    // Edge circuit-breaker: upstream recently failed (throttle) -> serve the
+    // last-good result immediately instead of hammering the blocked edge IP.
+    try {
+      const degraded = await edgeCache.match(degradedKey);
+      if (degraded) {
+        const stale = await readFreshStale(edgeCache, staleKey);
+        if (stale) return { ...stale, cached: true, stale: true };
+      }
+    } catch {
+      // Ignore and proceed to live fetch
     }
   }
 
@@ -616,12 +659,46 @@ async function resolveWithEdgeCache(
         "Cache-Control": `public, max-age=${ttl}`,
       },
     });
+    const staleStore = new Response(JSON.stringify(fresh), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": `public, max-age=${STALE_STORE_TTL_SECONDS}`,
+      },
+    });
     const putPromise = edgeCache.put(cacheKey, toStore).catch(() => {});
+    const stalePut = edgeCache.put(staleKey, staleStore).catch(() => {});
     if (ctx) {
-      ctx.waitUntil(putPromise);
+      ctx.waitUntil(Promise.all([putPromise, stalePut]));
     } else {
-      await putPromise;
+      await Promise.all([putPromise, stalePut]);
     }
+    return fresh;
+  }
+
+  // Upstream unusable (likely TikTok throttling the shared edge IP). Record a
+  // short cooldown and fall back to the last-good result when available.
+  if (edgeCache && !bypassCache) {
+    const diag = fresh.diagnostics;
+    const throttleLike =
+      !!diag && (diag.api_live_status === null || diag.api_live_status === 19881007);
+    if (throttleLike) {
+      const marker = new Response(JSON.stringify({ ts: Date.now() }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": `public, max-age=${DEGRADED_TTL_SECONDS}`,
+        },
+      });
+      const mp = edgeCache.put(degradedKey, marker).catch(() => {});
+      if (ctx) {
+        ctx.waitUntil(mp);
+      } else {
+        await mp;
+      }
+    }
+    const stale = await readFreshStale(edgeCache, staleKey);
+    if (stale) return { ...stale, cached: true, stale: true };
   }
 
   return fresh;
@@ -639,7 +716,7 @@ export default {
     if (url.pathname === "/health" && request.method === "GET") {
       return jsonResponse({
         status: "ok",
-        version: "2.0.0",
+        version: "2.1.0",
         region,
       });
     }
