@@ -437,7 +437,7 @@ class Settings(BaseSettings):
     # /system/status rebuilds host/CPU/disk/cgroup + 8 DB COUNTs on every poll
     # (~10s from the dashboard). Cache the snapshot briefly; generated_at is the
     # time of the underlying sample. 0 disables the cache.
-    system_status_cache_ttl_seconds: float = 5.0
+    system_status_cache_ttl_seconds: float = 10.0
     # Nhip poll cua SSE broadcaster khi khong co phien nao active.
     # Giu 10s: vi khi khong co session, broadcaster LA nguoi duy nhat phat
     # target.went_live / session.started; tang len 20s lam tre thong bao live

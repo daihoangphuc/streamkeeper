@@ -44,6 +44,11 @@ from apps.api.export_engine import (
     write_cached_export_playlist,
 )
 from apps.api.export_jobs import export_jobs
+from apps.api.routers._node_scheduler import (
+    TIER_PRIMARY_VPS,
+    classify_node_tier,
+    is_active_claimer,
+)
 from apps.api.schemas import (
     ExportJobOut,
     MediaUrlOut,
@@ -74,6 +79,7 @@ from packages.db.models import (
     User,
     UserRecording,
     UserTarget,
+    WorkerNode,
 )
 from packages.db.session import get_session
 from packages.storage import get_storage
@@ -86,6 +92,9 @@ _THUMB_PREWARM_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asynci
 )
 _THUMB_PREWARM_INFLIGHT: set[str] = set()
 _THUMB_PREWARM_CONCURRENCY = 4
+_RECORDING_COUNT_CACHE_TTL_SECONDS = 15.0
+_RECORDING_COUNT_CACHE_MAX = 512
+_RECORDING_COUNT_CACHE: dict[tuple[object, ...], tuple[float, int]] = {}
 
 
 def _get_thumb_prewarm_semaphore() -> asyncio.Semaphore:
@@ -97,7 +106,7 @@ def _get_thumb_prewarm_semaphore() -> asyncio.Semaphore:
     return sem
 
 
-def _collect_missing_thumb_keys(candidates: list[tuple[str, str]], limit: int = 8) -> list[str]:
+def _collect_missing_thumb_keys(candidates: list[tuple[str, str]], limit: int = 4) -> list[str]:
     missing: list[str] = []
     for key, c_path in candidates:
         if not os.path.exists(c_path):
@@ -179,6 +188,48 @@ async def _run_export_job(
         get_settings(),
         seg_range=seg_range,
     )
+
+
+async def _run_export_job_after_node_grace(
+    job_id: str,
+    recording_id: UUID,
+    storage_key: str,
+    file_size_bytes: int | None,
+    seg_range: tuple[int, int] | None,
+    *,
+    grace_seconds: float = 8.0,
+) -> None:
+    """Give an active primary VPS node first chance, then export locally."""
+    job = export_jobs.get(job_id)
+    if job is None:
+        return
+    await asyncio.sleep(max(0.0, grace_seconds))
+    was_claimed = bool(job.worker_id)
+    if was_claimed:
+        while job.worker_id and job.state == "running":
+            if time.monotonic() - job.updated_at > 120.0:
+                log.warning("export.node_progress_stalled", job_id=job_id)
+                job.worker_id = None
+                job.state = "queued"
+                job.phase = "queued"
+                job.percent = 0.0
+                job.out_time_seconds = 0.0
+                job.downloaded = 0
+                job.download_total = 0
+                job.error = None
+                job.updated_at = time.monotonic()
+                break
+            await asyncio.sleep(2.0)
+        if job.state != "queued" or job.worker_id:
+            return
+        # A failed node explicitly schedules local fallback in fail_export_job.
+        # Only this monitor's stale-progress path leaves a queued job for us.
+        if job.task is not asyncio.current_task():
+            return
+    if job.state != "queued":
+        return
+    job.playlist_url = None
+    await _run_export_job(job_id, recording_id, storage_key, file_size_bytes, seg_range)
 
 
 def _owned_stmt(user: User, *, scope: str = "mine"):
@@ -288,6 +339,22 @@ def _owned_stmt(user: User, *, scope: str = "mine"):
                 ),
             ),
         )
+    )
+
+
+async def _has_active_primary_export_node(session: AsyncSession) -> bool:
+    """Return whether a tier 1 node is online and polling in this API process."""
+    nodes = (
+        await session.execute(
+            select(WorkerNode.node_name, WorkerNode.hostname, WorkerNode.system_info).where(
+                WorkerNode.status == "online"
+            )
+        )
+    ).all()
+    return any(
+        classify_node_tier(node_name, hostname, system_info) == TIER_PRIMARY_VPS
+        and is_active_claimer(node_name, TIER_PRIMARY_VPS)
+        for node_name, hostname, system_info in nodes
     )
 
 
@@ -512,13 +579,42 @@ async def list_recordings(
     rows = (await session.execute(stmt)).scalars().all()
     has_more = len(rows) > l_val
     rows = rows[:l_val]
+    count_key = (
+        str(user.id),
+        is_admin_user(user),
+        is_configured_super_admin(user),
+        str(inspect_uid or ""),
+        str(target_id or ""),
+        scope_val,
+        q_str.strip().lower() if q_str else "",
+        d_from or "",
+        d_to or "",
+        tz_off,
+    )
+    cached_count = _RECORDING_COUNT_CACHE.get(count_key)
+    if cached_count is not None and cached_count[0] <= time.monotonic():
+        _RECORDING_COUNT_CACHE.pop(count_key, None)
+        cached_count = None
     if not has_more and (o_val == 0 or len(rows) > 0):
         total_count = o_val + len(rows)
+    elif cached_count is not None:
+        total_count = cached_count[1]
     else:
         count_stmt = select(func.count()).select_from(
             base_stmt.with_only_columns(RecordingFile.id).subquery()
         )
         total_count = int((await session.execute(count_stmt)).scalar() or 0)
+    now_mono = time.monotonic()
+    if len(_RECORDING_COUNT_CACHE) >= _RECORDING_COUNT_CACHE_MAX:
+        expired = [key for key, (expires_at, _) in _RECORDING_COUNT_CACHE.items() if expires_at <= now_mono]
+        for key in expired:
+            _RECORDING_COUNT_CACHE.pop(key, None)
+        while len(_RECORDING_COUNT_CACHE) >= _RECORDING_COUNT_CACHE_MAX:
+            _RECORDING_COUNT_CACHE.pop(next(iter(_RECORDING_COUNT_CACHE)), None)
+    _RECORDING_COUNT_CACHE[count_key] = (
+        now_mono + _RECORDING_COUNT_CACHE_TTL_SECONDS,
+        total_count,
+    )
     response.headers["X-Has-More"] = "1" if has_more else "0"
     response.headers["X-Total-Count"] = str(total_count)
     response.headers["Access-Control-Expose-Headers"] = "X-Has-More, X-Total-Count"
@@ -556,7 +652,7 @@ async def list_recordings(
             thumb_candidates.append((tkey, c_path))
 
         if thumb_candidates:
-            missing_keys = await asyncio.to_thread(_collect_missing_thumb_keys, thumb_candidates, 8)
+            missing_keys = await asyncio.to_thread(_collect_missing_thumb_keys, thumb_candidates, 4)
             for key in missing_keys:
                 if key not in _THUMB_PREWARM_INFLIGHT:
                     _THUMB_PREWARM_INFLIGHT.add(key)
@@ -1064,15 +1160,49 @@ async def create_export_job(
     seg_end = getattr(row, "end_seg_idx", None)
     seg_range = (int(seg_start), int(seg_end)) if seg_start is not None and seg_end is not None else None
     job = export_jobs.create(recording_id, user.id, row.duration_seconds)
-    task = asyncio.create_task(
-        _run_export_job(
-            job.job_id,
-            recording_id,
-            row.storage_key,
-            row.file_size_bytes,
-            seg_range=seg_range,
+    use_edge_node = False
+    settings = get_settings()
+    if getattr(settings, "r2_offload_exports", True):
+        try:
+            from packages.storage.r2_offload import is_r2_configured
+
+            storage = get_storage()
+            if (
+                is_r2_configured(settings)
+                and hasattr(storage, "presign_prefix")
+                and await _has_active_primary_export_node(session)
+            ):
+                job.playlist_url = (
+                    await storage.presign_prefix(row.storage_key, seg_range=seg_range)
+                    if seg_range is not None
+                    else await storage.presign_prefix(row.storage_key)
+                )
+                use_edge_node = True
+                log.info("export.node_dispatch_started", job_id=job.job_id)
+        except Exception as exc:  # noqa: BLE001 - local export remains available
+            job.playlist_url = None
+            log.warning("export.node_dispatch_unavailable", job_id=job.job_id, error=str(exc))
+
+    if use_edge_node:
+        task = asyncio.create_task(
+            _run_export_job_after_node_grace(
+                job.job_id,
+                recording_id,
+                row.storage_key,
+                row.file_size_bytes,
+                seg_range,
+            )
         )
-    )
+    else:
+        task = asyncio.create_task(
+            _run_export_job(
+                job.job_id,
+                recording_id,
+                row.storage_key,
+                row.file_size_bytes,
+                seg_range=seg_range,
+            )
+        )
     job.task = task
     _ACTIVE_EXPORT_TASKS.add(task)
     task.add_done_callback(_ACTIVE_EXPORT_TASKS.discard)

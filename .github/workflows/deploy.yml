@@ -872,8 +872,18 @@ jobs:
 
             else
               echo "Smoke test FAILED for tag ${IMAGE_TAG}"
-              docker inspect "${PROJECT_NAME}-api-1" --format '{{json .State.Health}}' || true
-              $COMPOSE logs --tail=150 api worker caddy sqlite-bootstrap ${EXTRA_SERVICES} || true
+              echo "=== Failed deployment container state ==="
+              $COMPOSE ps -a || true
+              docker inspect "${PROJECT_NAME}-api-1" --format 'status={{.State.Status}} restarting={{.State.Restarting}} oom_killed={{.State.OOMKilled}} exit_code={{.State.ExitCode}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} restarts={{.RestartCount}}' || true
+              docker inspect "${PROJECT_NAME}-api-1" --format '{{range .State.Health.Log}}{{.Start}} exit={{.ExitCode}} {{.Output}}{{end}}' || true
+              docker stats --no-stream "${PROJECT_NAME}-api-1" "${PROJECT_NAME}-worker-1" || true
+              echo "=== Failed deployment service logs ==="
+              $COMPOSE logs --timestamps --tail=200 api worker caddy sqlite-bootstrap ${EXTRA_SERVICES} || true
+              echo "=== Recent Docker lifecycle events ==="
+              docker events --since 15m --until "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                --filter "label=com.docker.compose.project=${PROJECT_NAME}" \
+                --format '{{.Time}} {{.Type}} {{.Action}} {{.Actor.Attributes.name}}' \
+                | tail -n 80 || true
 
               $COMPOSE stop --timeout 30 api &
               PID_ROLLBACK_API=$!

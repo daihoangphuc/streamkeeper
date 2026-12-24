@@ -1,6 +1,7 @@
 """Consistent overview counters for live targets, capture sessions and archive storage."""
 from __future__ import annotations
 
+import time as time_module
 from datetime import datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, desc, distinct, func, literal, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, is_admin_user
+from apps.api.auth import get_current_user, is_admin_user, is_configured_super_admin
 from apps.api.routers.recordings import _owned_stmt
 from packages.core.logging import get_logger
 from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
@@ -16,6 +17,9 @@ from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/overview", tags=["overview"])
 log = get_logger("api.overview")
+_STORAGE_CACHE_TTL_SECONDS = 15.0
+_STORAGE_CACHE_MAX = 256
+_storage_cache: dict[tuple[object, ...], tuple[float, "ArchiveStorageOut"]] = {}
 
 
 class ArchiveDayOut(BaseModel):
@@ -192,6 +196,19 @@ async def overview_storage(
             status_code=422, detail="tz offsets must be between -840 and 840 minutes"
         )
 
+    cache_key = (
+        str(user.id),
+        scope,
+        safe_days,
+        tuple(offsets),
+        is_admin_user(user),
+        is_configured_super_admin(user),
+    )
+    now_mono = time_module.monotonic()
+    cached = _storage_cache.get(cache_key)
+    if cached is not None and cached[0] > now_mono:
+        return cached[1].model_copy(deep=True)
+
     today = datetime.now(timezone(timedelta(minutes=-offsets[safe_days - 1]))).date()
     first_day = today - timedelta(days=safe_days - 1)
     windows: list[tuple[str, datetime, datetime]] = []
@@ -307,4 +324,11 @@ async def overview_storage(
         count=result.storage_count,
         bytes=result.storage_bytes,
     )
+    if len(_storage_cache) >= _STORAGE_CACHE_MAX:
+        expired = [key for key, (expires_at, _) in _storage_cache.items() if expires_at <= now_mono]
+        for key in expired:
+            _storage_cache.pop(key, None)
+        while len(_storage_cache) >= _STORAGE_CACHE_MAX:
+            _storage_cache.pop(next(iter(_storage_cache)), None)
+    _storage_cache[cache_key] = (now_mono + _STORAGE_CACHE_TTL_SECONDS, result)
     return result

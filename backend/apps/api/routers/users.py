@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import and_, delete, distinct, exists, func, literal, or_, select, update
+from sqlalchemy import and_, case, delete, distinct, exists, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import (
@@ -1197,35 +1197,37 @@ async def _load_user_order_stats(
         return {}
     now = utc_now()
     cutoff_24h = now - timedelta(hours=24)
+    abandoned = or_(
+        (PaymentOrder.status.in_(("cancelled", "expired")) & (PaymentOrder.created_at >= cutoff_24h)),
+        (
+            (PaymentOrder.status == "pending")
+            & PaymentOrder.expires_at.is_not(None)
+            & (PaymentOrder.expires_at <= now)
+            & (PaymentOrder.created_at >= cutoff_24h)
+        ),
+    )
     rows = (
         await db.execute(
             select(
                 PaymentOrder.user_id,
-                PaymentOrder.status,
-                PaymentOrder.expires_at,
-                PaymentOrder.created_at,
-            ).where(PaymentOrder.user_id.in_(user_ids))
+                func.sum(case((PaymentOrder.status == "paid", 1), else_=0)),
+                func.sum(case((PaymentOrder.status == "refunded", 1), else_=0)),
+                func.sum(case((abandoned, 1), else_=0)),
+            )
+            .where(
+                PaymentOrder.user_id.in_(user_ids),
+                or_(
+                    PaymentOrder.status.in_(("paid", "refunded")),
+                    abandoned,
+                ),
+            )
+            .group_by(PaymentOrder.user_id)
         )
     ).all()
-    stats: dict[uuid.UUID, list[int]] = {uid: [0, 0, 0] for uid in user_ids}
-    for uid, st, exp_at, created_at in rows:
-        bucket = stats.get(uid)
-        if bucket is None:
-            continue
-        eff = st
-        if eff == "pending":
-            exp = as_utc(exp_at)
-            if exp is not None and exp <= now:
-                eff = "expired"
-        if eff == "paid":
-            bucket[0] += 1
-        elif eff == "refunded":
-            bucket[1] += 1
-        elif eff in ("cancelled", "expired"):
-            c_ts = as_utc(created_at)
-            if c_ts is not None and c_ts >= cutoff_24h:
-                bucket[2] += 1
-    return {uid: (vals[0], vals[1], vals[2]) for uid, vals in stats.items()}
+    return {
+        uid: (int(paid or 0), int(refunded or 0), int(abandoned_count or 0))
+        for uid, paid, refunded, abandoned_count in rows
+    } | {uid: (0, 0, 0) for uid in user_ids if uid not in {row[0] for row in rows}}
 
 
 def _to_user_admin_out(

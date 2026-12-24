@@ -49,7 +49,9 @@ from apps.api.routers._node_scheduler import (
 )
 from apps.api.routers._node_scheduler import (
     TIER_LABELS,
+    TIER_PRIMARY_VPS,
     build_node_scheduling_state,
+    classify_node_tier,
     compute_tier_share_map,
     evaluate_claim_fairness,
     is_active_claimer,
@@ -94,6 +96,7 @@ from packages.core.timeutil import as_utc, utc_now
 from packages.db.models import (
     EdgeNodeToken,
     Platform,
+    RecordingFile,
     RecordingSession,
     Target,
     TelegramObject,
@@ -1363,6 +1366,15 @@ async def claim_export_job(
     node = auth.node
     if node.status in ("paused", "draining", "offline"):
         return {"has_job": False, "reason": f"node is {node.status}"}
+    if (
+        classify_node_tier(
+            node.node_name,
+            getattr(node, "hostname", None),
+            getattr(node, "system_info", None),
+        )
+        != TIER_PRIMARY_VPS
+    ):
+        return {"has_job": False, "reason": "exports are reserved for tier 1 nodes"}
 
     job = export_jobs.get_pending_export()
     if not job or not job.playlist_url:
@@ -1534,14 +1546,57 @@ async def complete_export_job(
 async def fail_export_job(
     req: ExportFailRequest,
     auth: AuthenticatedNode = Depends(require_node_auth),
+    db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     job = export_jobs.get(req.job_id)
     if not job or job.worker_id != auth.node.node_name:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     if job.state != "running":
         raise HTTPException(status_code=409, detail=f"Export job is {job.state}")
-    export_jobs.set_failed(req.job_id, req.error)
-    return {"status": "ok"}
+    recording = await db.get(RecordingFile, job.recording_id)
+    if recording is None or recording.state == "deleted":
+        export_jobs.set_failed(req.job_id, "recording is no longer available")
+        return {"status": "failed"}
+
+    from apps.api.export_engine import _ACTIVE_EXPORT_TASKS, run_export_job
+
+    seg_start = getattr(recording, "start_seg_idx", None)
+    seg_end = getattr(recording, "end_seg_idx", None)
+    seg_range = (
+        (int(seg_start), int(seg_end))
+        if seg_start is not None and seg_end is not None
+        else None
+    )
+    job.worker_id = None
+    job.playlist_url = None
+    job.state = "queued"
+    job.phase = "queued"
+    job.percent = 0.0
+    job.out_time_seconds = 0.0
+    job.downloaded = 0
+    job.download_total = 0
+    job.error = None
+    job.updated_at = time.monotonic()
+    task = asyncio.create_task(
+        run_export_job(
+            req.job_id,
+            job.recording_id,
+            recording.storage_key,
+            recording.file_size_bytes,
+            get_settings(),
+            seg_range=seg_range,
+        )
+    )
+    job.task = task
+    _ACTIVE_EXPORT_TASKS.add(task)
+    task.add_done_callback(_ACTIVE_EXPORT_TASKS.discard)
+    log.warning(
+        "export.node_failed_local_fallback",
+        job_id=req.job_id,
+        node_name=auth.node.node_name,
+        error=req.error[:300],
+    )
+    return {"status": "fallback_started"}
 
 
 @router.post("/{node_id}/revoke", response_model=dict[str, Any])

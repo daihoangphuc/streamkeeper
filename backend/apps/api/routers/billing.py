@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, func, or_, select, update
+from sqlalchemy import case, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1198,7 +1198,6 @@ async def get_admin_billing_summary(
     """Admin-only revenue, MRR, user-tier distribution, risk signals, and recent orders."""
     now = utc_now()
     cutoff_30d = now - timedelta(days=30)
-    cutoff_31d = cutoff_30d - timedelta(days=1)
     cutoff_24h = now - timedelta(hours=24)
     cutoff_25h = cutoff_24h - timedelta(hours=1)
 
@@ -1240,22 +1239,16 @@ async def get_admin_billing_summary(
             cancelled_orders_count += cnt_i
 
     # 2. Trailing 30-day USD revenue (bounded window + exact UTC check).
-    paid_30d_rows = (
+    paid_30d_amount = (
         await db.execute(
-            select(PaymentOrder.amount_vnd, PaymentOrder.paid_at, PaymentOrder.created_at).where(
+            select(func.coalesce(func.sum(PaymentOrder.amount_vnd), 0)).where(
                 PaymentOrder.status == "paid",
                 func.upper(func.coalesce(PaymentOrder.currency, "")) == "USD",
-                or_(
-                    PaymentOrder.paid_at >= cutoff_31d,
-                    PaymentOrder.created_at >= cutoff_31d,
-                ),
+                func.coalesce(PaymentOrder.paid_at, PaymentOrder.created_at) >= cutoff_30d,
             )
         )
-    ).all()
-    for amt, paid_at, created_at in paid_30d_rows:
-        paid_ts = as_utc(paid_at) or as_utc(created_at)
-        if paid_ts is not None and paid_ts >= cutoff_30d:
-            revenue_30d_usd_cents += int(amt or 0)
+    ).scalar_one()
+    revenue_30d_usd_cents = int(paid_30d_amount or 0)
 
     # 3. Refunded order counts per user (SQL GROUP BY).
     refund_rows = (
@@ -1270,13 +1263,24 @@ async def get_admin_billing_summary(
     }
 
     # 4. Pending orders & recent 24h abandoned orders (bounded slice).
+    active_pending = (PaymentOrder.status == "pending") & or_(
+        PaymentOrder.expires_at.is_(None), PaymentOrder.expires_at > now
+    )
+    abandoned_recent = or_(
+        (PaymentOrder.status.in_(("cancelled", "expired")) & (PaymentOrder.created_at >= cutoff_24h)),
+        (
+            (PaymentOrder.status == "pending")
+            & PaymentOrder.expires_at.is_not(None)
+            & (PaymentOrder.expires_at <= now)
+            & (PaymentOrder.created_at >= cutoff_24h)
+        ),
+    )
     pending_or_abandoned_rows = (
         await db.execute(
             select(
                 PaymentOrder.user_id,
-                PaymentOrder.status,
-                PaymentOrder.expires_at,
-                PaymentOrder.created_at,
+                func.sum(case((active_pending, 1), else_=0)),
+                func.sum(case((abandoned_recent, 1), else_=0)),
             ).where(
                 or_(
                     PaymentOrder.status == "pending",
@@ -1285,22 +1289,14 @@ async def get_admin_billing_summary(
                         & (PaymentOrder.created_at >= cutoff_25h)
                     ),
                 )
-            )
+            ).group_by(PaymentOrder.user_id)
         )
     ).all()
     abandoned_24h_by_user: dict[uuid.UUID, int] = {}
-    for uid, st, exp_at, created_at in pending_or_abandoned_rows:
-        eff_status = st
-        if eff_status == "pending":
-            exp = as_utc(exp_at)
-            if exp is not None and exp <= now:
-                eff_status = "expired"
-        if eff_status == "pending":
-            pending_orders_count += 1
-        elif eff_status in ("cancelled", "expired"):
-            created_ts = as_utc(created_at)
-            if created_ts is not None and created_ts >= cutoff_24h:
-                abandoned_24h_by_user[uid] = abandoned_24h_by_user.get(uid, 0) + 1
+    for uid, pending_count, abandoned_count in pending_or_abandoned_rows:
+        pending_orders_count += int(pending_count or 0)
+        if abandoned_count:
+            abandoned_24h_by_user[uid] = int(abandoned_count)
 
     gross_revenue_usd_cents = net_revenue_usd_cents + refunded_usd_cents
 
