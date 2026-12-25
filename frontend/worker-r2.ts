@@ -1,7 +1,8 @@
 /**
  * Optional Cloudflare R2 Edge direct-serve helper for signed media assets:
  *  1. Thumbnails & storyboards (`<session>/thumb.webp`, `storyboard.jpg`)
- *  2. Hot-tier early HLS segments (`hot/<session>/seg_00000..00009.ts`, lifecycle-expired in 5d)
+ *  2. Hot-tier early HLS segments (`hot/<session>/seg_00000..00001.ts` by default,
+ *     configurable via R2_HOT_EARLY_SEGMENTS; lifecycle-expired in 5d)
  *  3. Direct-to-R2 distributed MP4 exports (`exports/<job_id>.mp4`, lifecycle-expired in 24h)
  *
  * When both `R2_ASSETS` (R2 bucket binding) and `MEDIA_SIGNING_SECRET` (= VPS `SECRET_KEY`)
@@ -39,6 +40,7 @@ export interface R2BucketLike {
 export interface R2AssetsEnv {
   R2_ASSETS?: R2BucketLike;
   MEDIA_SIGNING_SECRET?: string;
+  R2_HOT_EARLY_SEGMENTS?: string;
 }
 
 const R2_THUMB_ASSET_RE = /(?:^|\/)(?:thumb\.(?:webp|jpg|jpeg|png)|storyboard\.jpg)$/i;
@@ -306,6 +308,19 @@ export async function tryServeSignedR2Asset(
         "X-Content-Type-Options": "nosniff",
       },
     });
+  }
+
+  // Only the first N early segments are mirrored to R2 by the uploader
+  // (backend `r2_offload_early_segments`, default 2). Validly-signed requests
+  // for later segments skip the pointless R2 lookup and fall back to the VPS
+  // origin (finding 18). Invalid signatures were already rejected above.
+  if (lookup.kind === "hot_segment") {
+    const segIdx = parseSegmentIndex(cleanKey);
+    if (segIdx !== null) {
+      const parsedLimit = Number.parseInt(env.R2_HOT_EARLY_SEGMENTS ?? "2", 10);
+      const hotLimit = Number.isSafeInteger(parsedLimit) && parsedLimit >= 0 ? parsedLimit : 2;
+      if (segIdx >= hotLimit) return null;
+    }
   }
 
   const rangeHeader = request.headers.get("range");

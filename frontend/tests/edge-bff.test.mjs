@@ -2016,6 +2016,39 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       );
       assert.equal(dlPrefixRes?.status, 403);
 
+      // Finding 18: validly-signed segments beyond the mirrored early window
+      // (default 2) must skip R2 entirely (null -> origin), not probe it.
+      const beyondSig = signMsg(`prefix:sess1:${futureExp}:0-9`);
+      let beyondProbes = 0;
+      const countingR2 = {
+        async head(key) {
+          beyondProbes += 1;
+          return mockR2.get(key);
+        },
+        async get(key, opts) {
+          beyondProbes += 1;
+          return mockR2.get(key, opts);
+        },
+      };
+      const beyondUrl = new URL(
+        `https://streamkeeper.loc.cc/media/sess1/seg_00005.ts?exp=${futureExp}&sig=${beyondSig}&p=1&r=0-9`,
+      );
+      const beyondRes = await r2Mod.tryServeSignedR2Asset(new Request(beyondUrl), beyondUrl, {
+        R2_ASSETS: countingR2,
+        MEDIA_SIGNING_SECRET: mediaSecret,
+      });
+      assert.equal(beyondRes, null);
+      assert.equal(beyondProbes, 0);
+      // With a raised mirror window the same segment IS served from R2 when present.
+      blobs.set("hot/sess1/seg_00005.ts", new Uint8Array([0x47, 0x40, 0x00, 0x11]));
+      const raisedRes = await r2Mod.tryServeSignedR2Asset(new Request(beyondUrl), beyondUrl, {
+        R2_ASSETS: countingR2,
+        MEDIA_SIGNING_SECRET: mediaSecret,
+        R2_HOT_EARLY_SEGMENTS: "10",
+      });
+      assert.equal(raisedRes?.status, 200);
+      assert.equal(raisedRes?.headers.get("x-streamkeeper-media-source"), "r2-hot-edge");
+
       // Direct R2 export MP4 with HTTP Range 206 + Content-Disposition
       const expSig = signMsg(`exports/job12345678.mp4:${futureExp}:1`);
       const expUrl = new URL(

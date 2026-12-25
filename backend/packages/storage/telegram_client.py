@@ -26,6 +26,9 @@ _RETRY_BACKOFF = (1, 2, 5, 10, 30)
 # A modest global cap keeps a first-resolve getFile near one RTT instead.
 _GETFILE_SEM: asyncio.Semaphore | None = None
 _GETFILE_SEM_LOOP: object = None
+# Ceiling for the remembered-owner getFile fast path. Applied AFTER the
+# concurrency slot is acquired so queue time never eats the budget (finding 10).
+_OWNER_GETFILE_CEILING_SECONDS = 4.0
 
 
 def _getfile_semaphore() -> asyncio.Semaphore:
@@ -892,22 +895,29 @@ class TelegramClient:
         elif self._bot_id_from_path(file_path):
             self._remember_lru(self._file_path_tokens, file_path, token, self._max_token_cache)
 
-    async def _get_file_path_one(self, token: str, file_id: str) -> tuple[str, str, int | None]:
+    async def _get_file_path_one(
+        self, token: str, file_id: str, *, resolve_timeout: float | None = None
+    ) -> tuple[str, str, int | None]:
         # Interactive playback path: keep retry budget tight (<1.5s) so a transient
         # 5xx/429 on one bot never freezes the player past hls.js's 15s TTFB budget.
         # Global getFile concurrency cap: never let fan-out/prefetch/retries saturate
         # the Bot API worker pool (root cause of ConnectTimeout seek stalls).
         async with _getfile_semaphore():
-            response = await self._request_with_retry(
-                "POST",
-                f"/bot{token}/getFile",
-                rate_limit_key=token,
-                max_attempts=2,
-                backoff=(0.25, 0.75),
-                max_retry_after=3.0,
-                http_client=self._get_download_client(),
-                json={"file_id": file_id},
-                timeout=self._get_file_timeout,
+            # The resolve ceiling starts here - AFTER the concurrency slot is
+            # acquired - so semaphore queue time never consumes it (finding 10).
+            response = await asyncio.wait_for(
+                self._request_with_retry(
+                    "POST",
+                    f"/bot{token}/getFile",
+                    rate_limit_key=token,
+                    max_attempts=2,
+                    backoff=(0.25, 0.75),
+                    max_retry_after=3.0,
+                    http_client=self._get_download_client(),
+                    json={"file_id": file_id},
+                    timeout=self._get_file_timeout,
+                ),
+                timeout=resolve_timeout,
             )
             result = response.json()
             if not result.get("ok"):
@@ -983,9 +993,8 @@ class TelegramClient:
         remembered = self._file_id_tokens.get(file_id)
         if remembered and candidates and candidates[0] == remembered:
             try:
-                token, file_path, file_size = await asyncio.wait_for(
-                    self._get_file_path_one(candidates[0], file_id),
-                    timeout=4.0,
+                token, file_path, file_size = await self._get_file_path_one(
+                    candidates[0], file_id, resolve_timeout=_OWNER_GETFILE_CEILING_SECONDS
                 )
                 self._remember_resolved_file_path(file_id, token, file_path, file_size=file_size)
                 return file_path
@@ -993,7 +1002,17 @@ class TelegramClient:
                 raise
             except (httpx.HTTPStatusError, ValueError, httpx.TransportError, TimeoutError) as exc:
                 log.debug("telegram.get_file_token_miss", pool_index=0, error_type=type(exc).__name__)
-                return await self._probe_get_file_parallel(candidates[1:], file_id, base_index=1)
+                deterministic_miss = isinstance(exc, ValueError) or (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code in (400, 401, 403, 404)
+                )
+                if deterministic_miss:
+                    return await self._probe_get_file_parallel(
+                        candidates[1:], file_id, base_index=1
+                    )
+                # Transient owner failure (timeout/transport/5xx/429): keep the
+                # owner in the probe - it is still the most likely bot (finding 10).
+                return await self._probe_get_file_parallel(candidates, file_id, base_index=0)
 
         # Unknown owning bot across a multi-bot pool: probe all candidate bots
         # concurrently so resolution finishes in 1 RTT instead of N sequential RTTs.

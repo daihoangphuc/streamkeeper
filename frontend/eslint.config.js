@@ -7,7 +7,14 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["dist", ".output", ".vinxi", "src/lib/api-schema.gen.ts", "**/__*_probe.mjs"],
+    ignores: [
+      "dist",
+      ".output",
+      ".vinxi",
+      "src/lib/api-schema.gen.ts",
+      "**/__*_probe.mjs",
+      "public/hls.worker.js",
+    ],
   },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],

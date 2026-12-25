@@ -235,6 +235,26 @@ function RecordingDetail() {
     };
   }, []);
 
+  // Switching recordings in-app keeps this route component mounted (public
+  // shell); reset per-recording export/action state so it never carries over
+  // to the next recording (finding 12).
+  useEffect(() => {
+    clientExportAbortRef.current?.abort();
+    clientExportAbortRef.current = null;
+    if (clientBlobUrlRef.current) {
+      URL.revokeObjectURL(clientBlobUrlRef.current);
+      clientBlobUrlRef.current = null;
+    }
+    downloadedJobRef.current = null;
+    exportStartedAtRef.current = null;
+    setExportJob(null);
+    setExportDurationMs(null);
+    setExportGateAction(null);
+    setBusy(null);
+    setActionError(null);
+    setConfirmOpen(false);
+  }, [id]);
+
   const recording = recordingQuery.data ?? null;
   const displayDurationSeconds =
     recording &&

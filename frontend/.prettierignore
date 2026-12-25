@@ -7,3 +7,4 @@ routeTree.gen.ts
 src/lib/api-schema.gen.ts
 openapi.json
 **/__*_probe.mjs
+public/hls.worker.js

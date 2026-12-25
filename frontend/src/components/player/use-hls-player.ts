@@ -166,6 +166,8 @@ export function useHlsPlayer({
   const onDurationResolvedRef = useRef(onDurationResolved);
   const loadedRecordingIdRef = useRef<string | null>(null);
   const hasLoadedSourceRef = useRef(false);
+  const sourceRecordingIdRef = useRef<string | null>(null);
+  const resolvedSourceRef = useRef<{ url: string; format: string } | null>(null);
   const hasStartedRef = useRef(false);
   const activeSeekTargetRef = useRef<number | null>(null);
   const lastKeySeekAtRef = useRef(0);
@@ -215,6 +217,8 @@ export function useHlsPlayer({
     setRetrying(false);
     setError(null);
     setSource(null);
+    sourceRecordingIdRef.current = null;
+    resolvedSourceRef.current = null;
     setPosterUrl(poster ? apiUrl(poster) : null);
     setHasStarted(false);
     setIsPlaying(false);
@@ -276,7 +280,13 @@ export function useHlsPlayer({
           preloadHlsModule();
         }
         hasLoadedSourceRef.current = true;
-        setSource({ url: apiUrl(initialSource.url), format: initialSource.format ?? "mp4" });
+        sourceRecordingIdRef.current = recordingId;
+        const nextSource = {
+          url: apiUrl(initialSource.url),
+          format: initialSource.format ?? "mp4",
+        };
+        resolvedSourceRef.current = nextSource;
+        setSource(nextSource);
         setLoading(false);
         return;
       }
@@ -301,7 +311,10 @@ export function useHlsPlayer({
           return;
         }
         hasLoadedSourceRef.current = true;
-        setSource({ url: apiUrl(res.data.url), format: res.data.format ?? "mp4" });
+        sourceRecordingIdRef.current = recordingId;
+        const nextSource = { url: apiUrl(res.data.url), format: res.data.format ?? "mp4" };
+        resolvedSourceRef.current = nextSource;
+        setSource(nextSource);
       } catch (err) {
         if (cancelled) return;
         const described = describeApiError(err);
@@ -369,6 +382,12 @@ export function useHlsPlayer({
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !source) return;
+    // On an in-app recording switch this effect re-runs with the OLD source
+    // before the new playback URL resolves; mounting it would consume the new
+    // recording's resume position (finding 12). Only mount the source that was
+    // resolved for the current recording (object identity + recording id).
+    if (source !== resolvedSourceRef.current || sourceRecordingIdRef.current !== recordingId)
+      return;
 
     let destroyed = false;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1449,10 +1468,12 @@ export function useHlsPlayer({
                       .get<PlaybackSource>(refreshUrl)
                       .then((res) => {
                         if (destroyed || !mountedRef.current || !res.data?.url) return;
-                        setSource({
+                        const nextSource = {
                           url: apiUrl(res.data.url),
                           format: res.data.format ?? "hls",
-                        });
+                        };
+                        resolvedSourceRef.current = nextSource;
+                        setSource(nextSource);
                       })
                       .catch(() => {
                         if (destroyed || !mountedRef.current) return;
@@ -2119,7 +2140,7 @@ export function useHlsPlayer({
           targetStart !== null && targetStart > 0 ? { startSeconds: targetStart } : undefined,
         )
         .then((pb) => {
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || loadedRecordingIdRef.current !== recordingId) return;
           const url = (pb as { url?: string })?.url;
           if (!url) {
             setError(
@@ -2134,10 +2155,12 @@ export function useHlsPlayer({
           retryPositionRef.current = null;
           failedSegmentEndRef.current = null;
           setCanSkipFailedSegment(false);
-          setSource({
+          const nextSource = {
             url: apiUrl(url),
             format: (pb as { format?: string }).format ?? "mp4",
-          });
+          };
+          resolvedSourceRef.current = nextSource;
+          setSource(nextSource);
         })
         .catch((err) => {
           if (!mountedRef.current) return;

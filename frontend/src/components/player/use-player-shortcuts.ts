@@ -6,6 +6,18 @@ import { PLAYER_PLAYBACK_RATES } from "@/lib/player-prefs";
 const DIGIT_CODE_RE = /^Digit([0-9])$/;
 const INTERACTIVE_OUTSIDE_SELECTOR =
   'a[href], button, [role="button"], [role="checkbox"], [role="combobox"], [role="slider"], [role="tab"], [role="menuitem"], summary';
+// Keys a focused player form control (volume range / speed select) uses
+// natively; every other shortcut keeps working while it stays focused.
+const PLAYER_FORM_NATIVE_KEYS = [
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+];
 
 export function usePlayerShortcuts({
   playerRef,
@@ -59,6 +71,7 @@ export function usePlayerShortcuts({
       const targetEl = e.target as HTMLElement | null;
       const activeTag = activeEl?.tagName;
       const targetTag = targetEl?.tagName;
+      const focusInsidePlayer = Boolean(activeEl && playerRef.current?.contains(activeEl));
       const isFormTarget =
         activeTag === "INPUT" ||
         activeTag === "TEXTAREA" ||
@@ -68,9 +81,25 @@ export function usePlayerShortcuts({
         targetTag === "TEXTAREA" ||
         targetTag === "SELECT" ||
         targetEl?.isContentEditable;
-      if (isFormTarget) return;
-
-      const focusInsidePlayer = Boolean(activeEl && playerRef.current?.contains(activeEl));
+      if (isFormTarget) {
+        // Player-internal controls (volume range, speed select) must not disable
+        // global shortcuts (finding 15). Only keys the control uses natively
+        // pass through; text inputs/editable areas keep their native behavior.
+        const formEl =
+          activeTag === "INPUT" ||
+          activeTag === "TEXTAREA" ||
+          activeTag === "SELECT" ||
+          activeEl?.isContentEditable
+            ? activeEl
+            : targetEl;
+        const formInsidePlayer = Boolean(formEl && playerRef.current?.contains(formEl));
+        const isRange =
+          formEl?.tagName === "INPUT" && (formEl as HTMLInputElement).type === "range";
+        const isSelect = formEl?.tagName === "SELECT";
+        if (!formInsidePlayer || (!isRange && !isSelect)) return;
+        if (PLAYER_FORM_NATIVE_KEYS.includes(e.code)) return;
+        if (isSelect && (e.code === "Space" || e.code === "Enter")) return;
+      }
       const interactiveOutside =
         !focusInsidePlayer &&
         Boolean(
@@ -80,6 +109,19 @@ export function usePlayerShortcuts({
             targetEl.closest(INTERACTIVE_OUTSIDE_SELECTOR)),
         );
       if (interactiveOutside) return;
+
+      // Space on a focused player button must activate that button (native
+      // click), not toggle play (finding 15). The timeline slider is excluded
+      // so Space there still toggles play, like YouTube.
+      if (
+        e.code === "Space" &&
+        focusInsidePlayer &&
+        activeEl?.closest(
+          'button, [role="button"], a[href], [role="checkbox"], [role="menuitem"], summary',
+        )
+      ) {
+        return;
+      }
 
       const video = videoRef.current;
       if (!video) return;

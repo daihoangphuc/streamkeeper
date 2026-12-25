@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/i18n-retry.test.mjs && node tests/overview-and-logs.test.mjs && node tests/hls-track-mode.test.mjs && node tests/player-and-recordings.test.mjs && node tests/design-and-a11y.test.mjs && node tests/edge-bff.test.mjs && node tests/node-deploy-commands.test.mjs && node tests/client-mp4-remuxer.test.mjs && node tests/granular-updates.test.mjs",
+    "test": "node tests/i18n-retry.test.mjs && node tests/overview-and-logs.test.mjs && node tests/hls-track-mode.test.mjs && node tests/player-and-recordings.test.mjs && node tests/design-and-a11y.test.mjs && node tests/edge-bff.test.mjs && node tests/node-deploy-commands.test.mjs && node tests/client-mp4-remuxer.test.mjs && node tests/granular-updates.test.mjs && node tests/smooth-playback.test.mjs",
     "format": "prettier --write .",
     "generate:api": "openapi-typescript openapi.json -o src/lib/api-schema.gen.ts"
   },
