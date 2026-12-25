@@ -1146,6 +1146,7 @@ export function useHlsPlayer({
                 },
               },
               enableWorker: true,
+              workerPath: import.meta.env.BASE_URL + "hls.worker.js",
               lowLatencyMode: false,
               progressive: true,
               // Cold segments come from a remote origin fetch (20s chunks). Keep
