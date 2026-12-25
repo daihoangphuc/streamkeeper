@@ -1030,3 +1030,110 @@ async def test_cut_through_raises_on_midstream_disconnect_instead_of_clean_eof()
         await _settle_bg_tasks()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_cut_through_direct_download_is_joinable_by_second_progressive_request():
+    """Finding 3: a second progressive request for the SAME cold key must JOIN the
+    first request's in-flight direct download (tail-read .partial) instead of
+    blocking on _KeyLock for the full segment. Only ONE Telegram stream happens."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    it1 = it2 = None
+    allow_chunk2 = asyncio.Event()
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = TelegramStorage(_settings(tmpdir))
+            await store.ensure_bucket()
+
+            key = "twitch/qoe/join-direct/seg_00031.ts"
+            chunk1 = b"A" * 131072
+            chunk2 = b"B" * 131072
+            payload = chunk1 + chunk2
+            await _seed_object(
+                storage_key=key,
+                file_id="tg_qoe_join_direct_31",
+                state="uploaded",
+                size_bytes=len(payload),
+                content_type="video/mp2t",
+                file_path_cache="/nonexistent/bot-api/documents/file_join_direct_31.ts",
+                file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+
+            stream_calls = 0
+
+            async def staggered_stream(_file_path, chunk_size=131072):
+                nonlocal stream_calls
+                stream_calls += 1
+                yield chunk1
+                await allow_chunk2.wait()
+                yield chunk2
+
+            store.client.stream_file = staggered_stream
+
+            def _prog_req():
+                return Request(
+                    scope={
+                        "type": "http",
+                        "method": "GET",
+                        "headers": [(b"x-sk-progressive", b"1")],
+                        "query_string": b"",
+                    }
+                )
+
+            resp1 = await tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=_prog_req())
+            assert isinstance(resp1, StreamingResponse)
+            it1 = resp1.body_iterator
+            got1_first = await asyncio.wait_for(anext(it1), timeout=2.0)
+            assert got1_first == chunk1
+
+            deadline = time.monotonic() + 2.0
+            while (
+                key not in tm._INFLIGHT_SEGMENTS
+                or tm._INFLIGHT_SEGMENTS[key].bytes_written < len(chunk1)
+            ) and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            assert key in tm._INFLIGHT_SEGMENTS
+            assert tm._INFLIGHT_SEGMENTS[key].first_chunk_ready.is_set()
+
+            resp2 = await asyncio.wait_for(
+                tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=_prog_req()),
+                timeout=2.0,
+            )
+            assert isinstance(resp2, StreamingResponse)
+            it2 = resp2.body_iterator
+            got2_first = await asyncio.wait_for(anext(it2), timeout=2.0)
+            assert got2_first == chunk1
+            assert stream_calls == 1, "second progressive request must JOIN, not re-download"
+
+            allow_chunk2.set()
+
+            async def _drain(it):
+                return b"".join([ch async for ch in it])
+
+            rest1, rest2 = await asyncio.gather(_drain(it1), _drain(it2))
+            assert got1_first + rest1 == payload
+            assert got2_first + rest2 == payload
+
+            deadline = time.monotonic() + 2.0
+            while not os.path.exists(store.cache_path_for(key)) and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            assert os.path.exists(store.cache_path_for(key))
+            with open(store.cache_path_for(key), "rb") as fh:
+                assert fh.read() == payload
+            assert stream_calls == 1
+            assert tm._foreground_media_inflight == 0
+            assert tm._key_lock_waiter_count(key) == 0
+            assert key not in tm._INFLIGHT_SEGMENTS
+    finally:
+        allow_chunk2.set()
+        for it in (it1, it2):
+            if it is not None:
+                try:
+                    await it.aclose()
+                except Exception:
+                    pass
+        await _settle_bg_tasks()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)

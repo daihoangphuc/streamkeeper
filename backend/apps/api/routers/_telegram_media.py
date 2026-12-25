@@ -3123,6 +3123,20 @@ async def _serve_cold_hls_cut_through(
         partial_path = f"{cache_path}.{uuid.uuid4().hex}.partial"
         fh = None
         released = False
+        # Finding 3: publish this direct download as an _InFlightSegment so a
+        # concurrent progressive request for the SAME key tail-reads it live via
+        # the join-path above instead of blocking on _KeyLock for the full segment.
+        inflight = _InFlightSegment(
+            key=key,
+            partial_path=partial_path,
+            cache_path=cache_path,
+            store=store,
+            settings=settings,
+            expected_size=obj.size_bytes or 0,
+            has_bg_owner=False,
+            owner_task=asyncio.current_task(),
+        )
+        _INFLIGHT_SEGMENTS[key] = inflight
 
         async def _release_stream_resources() -> None:
             nonlocal released, fh
@@ -3145,11 +3159,16 @@ async def _serve_cold_hls_cut_through(
                         except Exception:  # noqa: BLE001
                             pass
                         fh = None
-                    if await asyncio.to_thread(os.path.exists, partial_path):
-                        try:
-                            await asyncio.to_thread(os.remove, partial_path)
-                        except OSError:
-                            pass
+                    try:
+                        await _settle_inflight_partial(inflight)
+                    except Exception:  # noqa: BLE001
+                        if await asyncio.to_thread(os.path.exists, partial_path):
+                            try:
+                                await asyncio.to_thread(os.remove, partial_path)
+                            except OSError:
+                                pass
+                    if _INFLIGHT_SEGMENTS.get(key) is inflight and inflight.readers <= 0:
+                        _INFLIGHT_SEGMENTS.pop(key, None)
                 finally:
                     await key_lock.__aexit__(None, None, None)
                     await fg_guard.__aexit__(None, None, None)
@@ -3201,7 +3220,7 @@ async def _serve_cold_hls_cut_through(
                     payload_batch = bytes(write_buf)
                     write_buf.clear()
                     try:
-                        await asyncio.to_thread(fh.write, payload_batch)
+                        await asyncio.to_thread(_write_and_flush_sync, fh, payload_batch)
                     except OSError as err:
                         log.warning("telegram.cache_write_failed", path=partial_path, error=str(err))
                         write_failed = True
@@ -3210,14 +3229,19 @@ async def _serve_cold_hls_cut_through(
                         except Exception:  # noqa: BLE001
                             pass
                         fh = None
+                        return
+                    async with inflight.cond:
+                        inflight.bytes_written += len(payload_batch)
+                        if inflight.bytes_written > 0 and not inflight.first_chunk_ready.is_set():
+                            inflight.first_chunk_ready.set()
+                        inflight.cond.notify_all()
 
                 if first_chunk:
-                    yield first_chunk
                     total_bytes += len(first_chunk)
                     if not write_failed and fh is not None:
                         write_buf.extend(first_chunk)
-                        if len(write_buf) >= _DISK_WRITE_BATCH_BYTES:
-                            await _flush_buf()
+                        await _flush_buf()
+                    yield first_chunk
 
                 async for chunk in stream_iter:
                     if not chunk:
@@ -3231,12 +3255,18 @@ async def _serve_cold_hls_cut_through(
                         raise _ClientDisconnectedError(
                             "client disconnected during cut-through stream"
                         )
-                    yield chunk
                     total_bytes += len(chunk)
                     if not write_failed and fh is not None:
                         write_buf.extend(chunk)
-                        if len(write_buf) >= _DISK_WRITE_BATCH_BYTES:
+                        live_threshold = max(_INFLIGHT_LIVE_FLUSH_BYTES, _hls_chunk_size_for_key(key))
+                        threshold = (
+                            live_threshold
+                            if (inflight.readers > 0 or inflight.bytes_written < _INFLIGHT_HEAD_BYTES)
+                            else _DISK_WRITE_BATCH_BYTES
+                        )
+                        if len(write_buf) >= threshold:
                             await _flush_buf()
+                    yield chunk
 
                 await _flush_buf()
                 if fh is not None:
@@ -3263,8 +3293,7 @@ async def _serve_cold_hls_cut_through(
                             f"incomplete cut-through segment ({total_bytes}/{obj.size_bytes} bytes)"
                         )
 
-                if not write_failed and await asyncio.to_thread(os.path.exists, partial_path):
-                    await _finalize_cache_file(partial_path, cache_path, store, settings)
+                if not write_failed:
                     log.info(
                         "playback.cache_fill_complete",
                         key=key,
@@ -3272,8 +3301,19 @@ async def _serve_cold_hls_cut_through(
                         size_bytes=total_bytes,
                         duration_ms=round((time.perf_counter() - started) * 1000, 1),
                     )
-                completed_cleanly = True
+                completed_cleanly = not write_failed
             finally:
+                # Finding 3: hand finalization to _settle_inflight_partial so it is
+                # deferred until every joining reader closed the partial (avoids a
+                # Windows rename race) and the inflight entry is removed cleanly.
+                async with inflight.cond:
+                    inflight.writer_done = True
+                    if not completed_cleanly and inflight.error is None:
+                        inflight.error = _ClientDisconnectedError(
+                            "direct cut-through ended before completion"
+                        )
+                    inflight.first_chunk_ready.set()
+                    inflight.cond.notify_all()
                 await _release_stream_resources()
                 if completed_cleanly:
                     _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
