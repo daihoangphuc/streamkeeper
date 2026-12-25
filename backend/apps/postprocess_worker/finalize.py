@@ -216,6 +216,27 @@ async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
     return {key.rsplit("/", 1)[-1]: (int(size or 0), state) for key, size, state in rows}
 
 
+def _reapply_split_sidecars(sdir: str, playlist: str) -> None:
+    """Finding 17b: re-apply persisted split mappings to the playlist at finalize
+    (recorder stopped). Idempotent: if the playlist already lists the parts, the
+    original name is absent and each rewrite is a no-op. Guarantees the uploaded
+    manifest references the parts that actually have storage file_ids (no 404 hole)."""
+    import glob
+    import json
+
+    from packages.storage.telegram import _rewrite_manifest_on_split
+
+    for sidecar in sorted(glob.glob(os.path.join(sdir, "*.sk_parts.json"))):
+        try:
+            with open(sidecar, encoding="utf-8") as fh:
+                data = json.load(fh)
+            orig = data["orig"]
+            parts = [(n, float(d)) for n, d in data["parts"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        _rewrite_manifest_on_split(playlist, orig, parts)
+
+
 def close_playlist(
     playlist: str,
     *,
@@ -494,6 +515,9 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 name for name, (_size, state) in remote_objects.items() if state == "uploaded"
             }
             merged_sizes = {**remote_sizes, **disk_sizes}
+            # Finding 17b: restore part-renames the recorder may have clobbered
+            # mid-recording BEFORE closing/sanitizing the playlist for upload.
+            await asyncio.to_thread(_reapply_split_sidecars, sdir, playlist)
             duration = int(
                 await asyncio.to_thread(
                     close_playlist,

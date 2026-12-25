@@ -82,6 +82,17 @@ async def _run_ffmpeg_split(
     return sorted(glob.glob(split_template.replace("%02d", "*")))
 
 
+def _write_split_sidecar(path: str, orig: str, parts: list[tuple[str, float]]) -> None:
+    """Persist a split mapping (Finding 17b) so finalize can re-apply it after the
+    recorder clobbers the live playlist (ffmpeg's hls muxer is a black box)."""
+    import json
+
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"orig": orig, "parts": [[n, float(d)] for n, d in parts]}, fh)
+    os.replace(tmp, path)
+
+
 async def split_oversized_segment(
     path: str,
     key: str,
@@ -156,6 +167,10 @@ async def split_oversized_segment(
 
         manifest_path = os.path.join(dir_name, "index.m3u8")
         await asyncio.to_thread(rewrite_manifest_fn, manifest_path, base_name, parts)
+        # Finding 17b: persist the mapping so finalize re-applies it even if the
+        # recorder later clobbers the part-renames in the live playlist.
+        sidecar = os.path.join(dir_name, f"{base_name}.sk_parts.json")
+        await asyncio.to_thread(_write_split_sidecar, sidecar, base_name, parts)
 
         log.warning(
             "telegram.segment_split",
