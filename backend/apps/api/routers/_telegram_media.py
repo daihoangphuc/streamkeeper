@@ -169,6 +169,27 @@ def _cancel_task_if_safe(task: asyncio.Task | None, current: asyncio.Task | None
     return True
 
 
+def _task_owns_target_inflight(
+    task: asyncio.Task | None, prefix: str, target_segment: int
+) -> bool:
+    """True if ``task`` is the writer of an in-flight download of the seek target.
+
+    A seek-warm must not cancel-and-restart a download of its OWN destination
+    just because no foreground reader has attached yet (finding 6).
+    """
+    if task is None:
+        return False
+    needle = f"{prefix}/seg_{target_segment:05d}"
+    for inflight in _INFLIGHT_SEGMENTS.values():
+        if (
+            inflight.owner_task is task
+            and not inflight.writer_done
+            and inflight.key.startswith(needle)
+        ):
+            return True
+    return False
+
+
 def _note_viewer_activity(prefix: str) -> None:
     if prefix:
         _ACTIVE_VIEWER_AT[prefix] = time.monotonic()
@@ -188,16 +209,29 @@ def _cancel_stale_background_tasks(
     active_prefix: str,
     *,
     cancel_same_prefix_prefetch: bool = False,
+    protect_target: tuple[str, int] | None = None,
 ) -> None:
-    """Cancel background work that no active viewer needs (concurrent-safe)."""
+    """Cancel background work that no active viewer needs (concurrent-safe).
+
+    ``protect_target`` shields an in-flight download of a seek destination from
+    being cancelled-and-restarted by its own seek-warm (finding 6).
+    """
     if not active_prefix:
         return
     current = asyncio.current_task()
+
+    def _cancel(task: asyncio.Task | None) -> bool:
+        if protect_target is not None and _task_owns_target_inflight(
+            task, protect_target[0], protect_target[1]
+        ):
+            return False
+        return _cancel_task_if_safe(task, current)
+
     for pfx in list(_PLAYBACK_WARM_TASKS.keys()):
         if pfx != active_prefix and not _prefix_has_active_viewer(pfx):
             task = _PLAYBACK_WARM_TASKS.pop(pfx, None)
             _PLAYBACK_WARM_TARGETS.pop(pfx, None)
-            _cancel_task_if_safe(task, current)
+            _cancel(task)
     active_seek_prefix = f"{active_prefix}:seek:"
     for task_key in list(_SEEK_WARM_TASKS.keys()):
         if not task_key.startswith(active_seek_prefix):
@@ -205,7 +239,7 @@ def _cancel_stale_background_tasks(
             if _prefix_has_active_viewer(pfx):
                 continue
             task = _SEEK_WARM_TASKS.pop(task_key, None)
-            _cancel_task_if_safe(task, current)
+            _cancel(task)
     for pfx in list(_AHEAD_WARM_TASKS.keys()):
         if pfx == active_prefix:
             if not cancel_same_prefix_prefetch:
@@ -215,7 +249,7 @@ def _cancel_stale_background_tasks(
         entry = _AHEAD_WARM_TASKS.pop(pfx, None)
         if entry is not None:
             _ahead_idx, ahead_task = entry
-            _cancel_task_if_safe(ahead_task, current)
+            _cancel(ahead_task)
     for pfx in list(_PREFETCH_TASKS_BY_PREFIX.keys()):
         if pfx == active_prefix:
             if not cancel_same_prefix_prefetch:
@@ -224,7 +258,7 @@ def _cancel_stale_background_tasks(
             continue
         tasks = list(_PREFETCH_TASKS_BY_PREFIX.pop(pfx, ()))
         for task in tasks:
-            _cancel_task_if_safe(task, current)
+            _cancel(task)
 
 
 def _parse_seek_task_index(prefix: str, task_key: str) -> int | None:
@@ -1834,15 +1868,21 @@ async def warm_seek_cache(
 
     current_task = asyncio.current_task()
     if window > 0:
-        _cancel_stale_background_tasks(prefix, cancel_same_prefix_prefetch=True)
+        _cancel_stale_background_tasks(
+            prefix,
+            cancel_same_prefix_prefetch=True,
+            protect_target=(prefix, target_segment),
+        )
         pb_task = _PLAYBACK_WARM_TASKS.pop(prefix, None)
         _PLAYBACK_WARM_TARGETS.pop(prefix, None)
-        _cancel_task_if_safe(pb_task, current_task)
+        if not _task_owns_target_inflight(pb_task, prefix, target_segment):
+            _cancel_task_if_safe(pb_task, current_task)
         same_hover = f"{prefix}:seek:{target_segment}:hover"
         for active_key in list(_SEEK_WARM_TASKS.keys()):
             if active_key not in (task_key, same_hover) and active_key.startswith(f"{prefix}:seek:"):
                 stale_task = _SEEK_WARM_TASKS.pop(active_key, None)
-                _cancel_task_if_safe(stale_task, current_task)
+                if not _task_owns_target_inflight(stale_task, prefix, target_segment):
+                    _cancel_task_if_safe(stale_task, current_task)
     else:
         for active_key in list(_SEEK_WARM_TASKS.keys()):
             if (
