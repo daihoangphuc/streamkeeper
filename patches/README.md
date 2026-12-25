@@ -44,4 +44,4 @@ có thể `git reset` sau đó để bỏ stage file patch.)
 
 ## Số đo before/after
 
-CHƯA CÓ — sẽ điền sau khi chạy harness (bước B). Không bịa số.
+Xem [docs/playback-smooth-perf.md](../docs/playback-smooth-perf.md) — bảng số đo thật (harness mô phỏng, HTTP + browser). Số production VPS sẽ bổ sung ở bước D.
