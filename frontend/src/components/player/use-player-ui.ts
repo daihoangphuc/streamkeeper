@@ -298,27 +298,29 @@ export function usePlayerUi({
         return;
       }
       if (lastPointerTypeRef.current === "touch") {
-        if (controlsHiddenOnTouchDownRef.current) {
-          controlsHiddenOnTouchDownRef.current = false;
-          revealControls();
-          return;
-        }
         const rect = event.currentTarget.getBoundingClientRect();
         const relX = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5;
         const zone: "left" | "center" | "right" =
           relX < 0.33 ? "left" : relX > 0.67 ? "right" : "center";
         const now = Date.now();
         const prevTap = lastTouchTapRef.current;
+        const wasHidden = controlsHiddenOnTouchDownRef.current;
+        controlsHiddenOnTouchDownRef.current = false;
         if (prevTap && now - prevTap.at <= 280 && prevTap.zone === zone && zone !== "center") {
-          lastTouchTapRef.current = null;
+          lastTouchTapRef.current = { at: now, zone };
           if (clickTimerRef.current !== null) {
             window.clearTimeout(clickTimerRef.current);
             clickTimerRef.current = null;
           }
+          revealControls();
           onSeekBy(zone === "left" ? -10 : 10);
           return;
         }
         lastTouchTapRef.current = { at: now, zone };
+        if (wasHidden) {
+          revealControls();
+          return;
+        }
         if (clickTimerRef.current !== null) window.clearTimeout(clickTimerRef.current);
         if (!isPlaying) {
           revealControls();
@@ -332,7 +334,7 @@ export function usePlayerUi({
             hideTimerRef.current = null;
           }
           setControlsVisible(false);
-        }, 220);
+        }, 300);
         return;
       }
       revealControls();

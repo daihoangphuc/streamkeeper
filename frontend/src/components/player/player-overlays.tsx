@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { AlertTriangle, Play, RotateCcw, Volume2 } from "lucide-react";
 
 import type { PlayerLabels } from "@/components/player/player-types";
@@ -50,6 +50,15 @@ export const PlayerOverlays = memo(function PlayerOverlays({
   onSkipFailedSegment: () => void;
   labels: PlayerLabels;
 }) {
+  const [bufferingShown, setBufferingShown] = useState(false);
+  useEffect(() => {
+    if (!isBuffering) {
+      setBufferingShown(false);
+      return;
+    }
+    const t = window.setTimeout(() => setBufferingShown(true), 250);
+    return () => window.clearTimeout(t);
+  }, [isBuffering]);
   return (
     <>
       {isAudioOnly && !loading && !error ? (
@@ -121,7 +130,7 @@ export const PlayerOverlays = memo(function PlayerOverlays({
         </div>
       ) : null}
 
-      {isBuffering && !loading && hasStarted ? (
+      {isBuffering && !loading && hasStarted && bufferingShown ? (
         <div
           role="status"
           aria-label={labels.bufferingAria}
