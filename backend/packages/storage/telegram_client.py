@@ -20,6 +20,26 @@ _HTTP2_AVAILABLE = importlib.util.find_spec("h2") is not None
 # Shared retry schedule for bot API calls (read-only in every caller).
 _RETRY_BACKOFF = (1, 2, 5, 10, 30)
 
+# Global ceiling on concurrent getFile RPCs to the local Bot API server. Its HTTP
+# worker pool is small; 4-bot fan-out x prefetch x retries used to saturate it,
+# starving accept() and producing ConnectTimeout storms (multi-second seek TTFB).
+# A modest global cap keeps a first-resolve getFile near one RTT instead.
+_GETFILE_SEM: asyncio.Semaphore | None = None
+_GETFILE_SEM_LOOP: object = None
+
+
+def _getfile_semaphore() -> asyncio.Semaphore:
+    global _GETFILE_SEM, _GETFILE_SEM_LOOP
+    loop = asyncio.get_running_loop()
+    if _GETFILE_SEM is None or _GETFILE_SEM_LOOP is not loop:
+        try:
+            cap = int(os.environ.get("TELEGRAM_GETFILE_CONCURRENCY", "3"))
+        except ValueError:
+            cap = 3
+        _GETFILE_SEM = asyncio.Semaphore(max(1, cap))
+        _GETFILE_SEM_LOOP = loop
+    return _GETFILE_SEM
+
 
 def _retry_backoff_delay(attempt: int, backoff: tuple[int, ...] = _RETRY_BACKOFF) -> float:
     """Jitter fixed backoff so parallel failures do not retry in lockstep.
@@ -875,24 +895,27 @@ class TelegramClient:
     async def _get_file_path_one(self, token: str, file_id: str) -> tuple[str, str, int | None]:
         # Interactive playback path: keep retry budget tight (<1.5s) so a transient
         # 5xx/429 on one bot never freezes the player past hls.js's 15s TTFB budget.
-        response = await self._request_with_retry(
-            "POST",
-            f"/bot{token}/getFile",
-            rate_limit_key=token,
-            max_attempts=2,
-            backoff=(0.25, 0.75),
-            max_retry_after=3.0,
-            http_client=self._get_download_client(),
-            json={"file_id": file_id},
-            timeout=self._get_file_timeout,
-        )
-        result = response.json()
-        if not result.get("ok"):
-            raise ValueError(f"Telegram getFile failed: {result.get('description')}")
-        file_obj = result["result"]
-        raw_size = file_obj.get("file_size")
-        file_size = int(raw_size) if isinstance(raw_size, int) and raw_size > 0 else None
-        return token, file_obj["file_path"], file_size
+        # Global getFile concurrency cap: never let fan-out/prefetch/retries saturate
+        # the Bot API worker pool (root cause of ConnectTimeout seek stalls).
+        async with _getfile_semaphore():
+            response = await self._request_with_retry(
+                "POST",
+                f"/bot{token}/getFile",
+                rate_limit_key=token,
+                max_attempts=2,
+                backoff=(0.25, 0.75),
+                max_retry_after=3.0,
+                http_client=self._get_download_client(),
+                json={"file_id": file_id},
+                timeout=self._get_file_timeout,
+            )
+            result = response.json()
+            if not result.get("ok"):
+                raise ValueError(f"Telegram getFile failed: {result.get('description')}")
+            file_obj = result["result"]
+            raw_size = file_obj.get("file_size")
+            file_size = int(raw_size) if isinstance(raw_size, int) and raw_size > 0 else None
+            return token, file_obj["file_path"], file_size
 
     async def _probe_get_file_parallel(
         self, tokens: list[str], file_id: str, *, base_index: int = 0

@@ -2942,6 +2942,12 @@ async def _serve_cold_hls_cut_through(
                     )
                     and not file_path_refresh_used
                     and not is_resolve_err
+                ) or (
+                    # Resolve-stage 400 ('wrong file_id / temporarily unavailable') is often
+                    # transient: force ONE fresh getFile instead of aborting to HTTP 502.
+                    is_resolve_err
+                    and upstream_status == 400
+                    and not file_path_refresh_used
                 ):
                     refresh_file_path = True
                     file_path_refresh_used = True
@@ -2952,6 +2958,7 @@ async def _serve_cold_hls_cut_through(
                         or isinstance(
                             raw_exc, (httpx.TransportError, OSError, TimeoutError, RuntimeError)
                         )
+                        or refresh_file_path
                     )
                 )
                 retry_delay = 0.05 if refresh_file_path else min(0.5 * (2**attempt), 2.0)
@@ -3399,6 +3406,12 @@ async def serve_media_telegram(
                         )
                         and not file_path_refresh_used
                         and not is_resolve_err
+                    ) or (
+                        # Resolve-stage 400 ('wrong file_id / temporarily unavailable') is often
+                        # transient: force ONE fresh getFile instead of aborting to HTTP 502.
+                        is_resolve_err
+                        and upstream_status == 400
+                        and not file_path_refresh_used
                     ):
                         refresh_file_path = True
                         file_path_refresh_used = True
@@ -3409,6 +3422,7 @@ async def serve_media_telegram(
                             or isinstance(
                                 raw_exc, (httpx.TransportError, OSError, TimeoutError, RuntimeError)
                             )
+                            or refresh_file_path
                         )
                     )
                     retry_delay = 0.05 if refresh_file_path else min(0.5 * (2**attempt), 2.0)
