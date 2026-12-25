@@ -160,7 +160,7 @@ export const PlayerTimeline = memo(function PlayerTimeline({
       aria-valuenow={Math.round(effectivePlayedPct)}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuetext={`${Math.round(effectivePlayedPct)}% / ${Math.round(bufferedPct)}%`}
+      aria-valuetext={`${formatPlayerTime((effectivePlayedPct / 100) * duration)} / ${formatPlayerTime(duration)}`}
       onKeyDown={(e) => {
         const video = videoRef.current;
         if (!video) return;
@@ -195,6 +195,7 @@ export const PlayerTimeline = memo(function PlayerTimeline({
         if (!isScrubbing) scheduleHoverPreview(null);
       }}
       onPointerDown={(e) => {
+        if (e.pointerType === "mouse" && e.button !== 0) return;
         const video = videoRef.current;
         if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -241,8 +242,9 @@ export const PlayerTimeline = memo(function PlayerTimeline({
       onPointerUp={(e) => {
         const video = videoRef.current;
         const ratio = getTrackRatio(e.clientX, e.currentTarget);
+        const wasScrubbing = isScrubbingRef.current || pendingSeekRef.current !== null;
         isScrubbingRef.current = false;
-        if (video && Number.isFinite(video.duration) && video.duration > 0) {
+        if (wasScrubbing && video && Number.isFinite(video.duration) && video.duration > 0) {
           const target = pendingSeekRef.current ?? ratio * video.duration;
           paintPlayheadRatio(target / video.duration);
           seekToSecondsRef.current(target);
