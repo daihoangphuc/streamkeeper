@@ -1327,7 +1327,7 @@ async def test_playback_recording_warms_resume_segment_when_start_seconds_given(
     seek_calls: list[tuple[int, int]] = []
     playback_calls: list[int | None] = []
 
-    async def fake_seg_index(_store, _key, _settings, t_sec: float):
+    async def fake_seg_index(_store, _key, _settings, t_sec: float, **kwargs):
         assert t_sec == pytest.approx(125.5)
         return 6
 
@@ -1356,7 +1356,7 @@ async def test_playback_recording_warms_resume_segment_when_start_seconds_given(
         )
         if spawned:
             await asyncio.gather(*spawned)
-        assert seek_calls == [(6, 1), (6, 3)]
+        assert seek_calls == [(6, 0), (6, 3)]
         assert playback_calls == []
     finally:
         await storage.client.close()
