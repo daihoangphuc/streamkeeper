@@ -420,7 +420,7 @@ services:
     # mirrors the public /media/<key> URL space: Pingora Gateway verifies
     # HMAC-SHA256 in-process and serves cached media bytes directly off disk.
     volumes:
-      - tg_cache:/srv/media:ro
+      - tg_cache:/srv/media:rw
     read_only: true
     mem_reservation: ${CADDY_MEM_RESERVATION:-16m}
     mem_limit: ${CADDY_MEM_LIMIT:-32m}

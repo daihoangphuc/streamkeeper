@@ -239,7 +239,10 @@ pub fn apply_security_headers(header: &mut ResponseHeader, strict_csp: bool) -> 
             "default-src 'self'; script-src 'self' 'sha256-45bz6PLH4lg2bQ4R1jojU3+ajHeI4X9B+7tHixF44AM=' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://cloudflareinsights.com; font-src 'self' data:; frame-src 'self' https://challenges.cloudflare.com https://ad.a-ads.com https://acceptable.a-ads.com https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         )?;
     }
-    header.insert_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")?;
+    header.insert_header(
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains",
+    )?;
     Ok(())
 }
 
@@ -404,6 +407,13 @@ fn etag_matches(if_none_match: &str, etag: &str) -> bool {
     })
 }
 
+/// Finding 9: a cache HIT must refresh recency so the API's LRU eviction
+/// (max(atime, mtime)) never evicts a hot segment. atime ONLY - mtime stays
+/// untouched so the ETag ("mtime-len") remains stable. Best-effort.
+fn refresh_cache_recency(file: &std::fs::File) {
+    let times = std::fs::FileTimes::new().set_accessed(std::time::SystemTime::now());
+    let _ = file.set_times(times);
+}
 /// Serve a local file cleanly (GET/HEAD, precompressed .br/.zst/.gz, ETag 304, Range 206).
 /// Opens the file descriptor first and reads `fstat` from it so concurrent cache evictions
 /// fall back cleanly (`Ok(false)`) instead of failing with a TOCTOU 502 error.
@@ -454,6 +464,11 @@ pub async fn serve_file(
             None => return Ok(false),
         },
     };
+    // Finding 9: refresh atime on every cache hit (200/206/304/HEAD) so the
+    // API LRU (max(atime, mtime)) keeps hot segments. mtime is untouched.
+    if let Ok(dup) = file.try_clone().await {
+        refresh_cache_recency(&dup.into_std().await);
+    }
 
     let total_len = chosen_meta.len();
     let mtime_secs = chosen_meta
@@ -644,6 +659,27 @@ mod tests {
         assert!(!etag_matches("\"other\"", etag));
     }
 
+    #[test]
+    fn test_cache_hit_refreshes_atime_not_mtime() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path().join("seg_00000.ts");
+        std::fs::write(&p, b"payload").expect("write");
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&p)
+            .expect("open");
+        let old = UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let old_times = std::fs::FileTimes::new()
+            .set_accessed(old)
+            .set_modified(old);
+        f.set_times(old_times).expect("set old times");
+        let mtime_before = f.metadata().expect("meta").modified().expect("mtime");
+        refresh_cache_recency(&f);
+        let meta = f.metadata().expect("meta2");
+        assert!(meta.accessed().expect("atime") > old);
+        assert_eq!(meta.modified().expect("mtime2"), mtime_before);
+    }
     #[test]
     fn test_webmanifest_mime_type() {
         assert_eq!(
