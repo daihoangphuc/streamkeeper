@@ -110,7 +110,6 @@ async def lifespan(_app: FastAPI):
     # Gen2 GC traversals in production to lower CPU pauses and keep memory pages clean.
     if is_prod:
         gc.collect()
-        gc.freeze()
     log.info(
         "api.startup.ready",
         elapsed_ms=round((time.perf_counter() - startup_started) * 1000, 1),
