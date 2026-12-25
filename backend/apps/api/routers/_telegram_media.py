@@ -2807,6 +2807,22 @@ def _build_media_headers(key: str, dl: int, source_label: str) -> dict[str, str]
     return headers
 
 
+_COLD_SERVE_SLOW_MS = 1500.0
+
+
+def _log_cold_serve(key: str, source: str, t0: float, **phases: float) -> None:
+    """F19: server-side cold-segment TTFB breakdown. total_ms ~= time until the
+    response headers are produced (the function awaits first_chunk before returning).
+    Logged at WARNING when slow so it stays visible even at LOG_LEVEL=WARNING."""
+    total_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    fields = {"key": key, "source": source, "total_ms": total_ms}
+    fields.update({name: round(val, 1) for name, val in phases.items()})
+    if total_ms >= _COLD_SERVE_SLOW_MS:
+        log.warning("playback.cold_serve_slow", **fields)
+    else:
+        log.info("playback.cold_serve", **fields)
+
+
 def _spawn_prefetch_next(
     key: str,
     store: TelegramStorage,
@@ -2846,6 +2862,10 @@ async def _serve_cold_hls_cut_through(
     Awaits `first_chunk` BEFORE returning HTTP 200 headers so upstream resolve/403/404
     failures still retry cleanly and surface as HTTP 502 instead of truncated 200s.
     """
+    _serve_t0 = time.perf_counter()
+    _lock_wait_ms = 0.0
+    _resolve_ms = 0.0
+    _first_chunk_ms = 0.0
     # Fast path: if `warm_seek_cache` / `hover` / prefetch already started downloading
     # this exact segment into `_INFLIGHT_SEGMENTS[key]`, join it as a live tail-reader
     # instead of blocking on `_KeyLock` for the full 15-18 MB store-and-forward download!
@@ -2854,7 +2874,9 @@ async def _serve_cold_hls_cut_through(
         inflight.readers += 1
         handed_off_join = False
         try:
+            _join_t0 = time.perf_counter()
             await inflight.first_chunk_ready.wait()
+            _join_wait_ms = (time.perf_counter() - _join_t0) * 1000.0
             if inflight.bytes_written > 0 and inflight.error is None:
                 fg_guard = _ForegroundMediaGuard()
                 await fg_guard.__aenter__()
@@ -2965,6 +2987,9 @@ async def _serve_cold_hls_cut_through(
                     finally:
                         await _release_join_resources()
 
+                _log_cold_serve(
+                    key, "origin-cut-through-join", _serve_t0, join_wait_ms=_join_wait_ms
+                )
                 handed_off_join = True
                 headers = _build_media_headers(key, dl, "origin-cut-through")
                 headers.pop("Accept-Ranges", None)
@@ -2987,11 +3012,14 @@ async def _serve_cold_hls_cut_through(
                 await _settle_inflight_partial(inflight)
 
     key_lock = _KeyLock(key)
+    _lock_t0 = time.perf_counter()
     await key_lock.__aenter__()
+    _lock_wait_ms = (time.perf_counter() - _lock_t0) * 1000.0
     locks_handed_off = False
     try:
         if await asyncio.to_thread(os.path.exists, cache_path):
             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
+            _log_cold_serve(key, "local-cache", _serve_t0, lock_wait_ms=_lock_wait_ms)
             headers = _build_media_headers(key, dl, "local-cache")
             return FileResponse(cache_path, headers=headers, media_type=media_type)
 
@@ -3015,12 +3043,14 @@ async def _serve_cold_hls_cut_through(
             candidate_iter = None
             try:
                 try:
+                    _resolve_t0 = time.perf_counter()
                     resolved_path = await get_or_refresh_file_path(
                         obj,
                         store.client,
                         settings,
                         force_refresh=force_refresh_this_attempt,
                     )
+                    _resolve_ms = (time.perf_counter() - _resolve_t0) * 1000.0
                 except Exception as resolve_exc:
                     raise _FilePathResolveError(resolve_exc) from resolve_exc
 
@@ -3037,6 +3067,10 @@ async def _serve_cold_hls_cut_through(
                             )
                     _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                     _schedule_cache_copy(key, resolved_path, store)
+                    _log_cold_serve(
+                        key, "origin-volume", _serve_t0,
+                        lock_wait_ms=_lock_wait_ms, resolve_ms=_resolve_ms,
+                    )
                     headers = _build_media_headers(key, dl, "origin-volume")
                     return FileResponse(resolved_path, headers=headers, media_type=media_type)
 
@@ -3054,7 +3088,9 @@ async def _serve_cold_hls_cut_through(
                     file_id=obj.file_id,
                     expected_size=obj.size_bytes,
                 ).__aiter__()
+                _fc_t0 = time.perf_counter()
                 first_chunk = await anext(candidate_iter, b"")
+                _first_chunk_ms = (time.perf_counter() - _fc_t0) * 1000.0
                 if not first_chunk and (obj.size_bytes or 0) > 0:
                     raise _SegmentSizeMismatchError("empty cold segment stream")
                 stream_iter = candidate_iter
@@ -3357,6 +3393,11 @@ async def _serve_cold_hls_cut_through(
                 if completed_cleanly:
                     _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
 
+        _log_cold_serve(
+            key, "origin-cut-through", _serve_t0,
+            lock_wait_ms=_lock_wait_ms, resolve_ms=_resolve_ms,
+            first_chunk_ms=_first_chunk_ms,
+        )
         return StreamingResponse(
             _cut_through_body(),
             headers=headers,
