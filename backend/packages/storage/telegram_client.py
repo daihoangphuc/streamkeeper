@@ -976,8 +976,12 @@ class TelegramClient:
         finally:
             for remaining in pending:
                 remaining.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
+            # F21: asyncio.wait can hand back several DONE tasks at once; returning on
+            # the winner (or raising on 5xx/too-big) left the other done losers'
+            # exceptions unretrieved -> "Task exception was never retrieved" storms.
+            # Gather EVERY task (winner included - idempotent) so all outcomes are
+            # retrieved and cancelled stragglers are awaited.
+            await asyncio.gather(*tasks, return_exceptions=True)
         assert last_exc is not None
         raise last_exc
 

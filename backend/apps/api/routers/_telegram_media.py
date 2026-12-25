@@ -5,6 +5,7 @@ import asyncio
 import bisect
 import math
 import os
+import random
 import re
 import shutil
 import threading
@@ -79,6 +80,8 @@ _ACTIVE_VIEWER_AT: dict[str, float] = {}
 _ACTIVE_VIEWER_TTL_SECONDS = 30.0
 _DB_PERSIST_TASKS: set[asyncio.Task] = set()
 _DB_PERSIST_TASKS_MAX = 32
+# F19a: jittered backoff schedule for background file_path persist retries.
+_DB_PERSIST_RETRY_DELAYS = (0.5, 1.5, 3.0)
 _PREFETCH_RE = re.compile(r"^seg_(\d{5,8})(?:_(?:part|p)(\d+))?\.(?:ts|m4s)$", re.IGNORECASE)
 _HLS_SEG_EXTS = (".ts", ".m4s")
 
@@ -1096,7 +1099,22 @@ async def get_or_refresh_file_path(
             if preferred_token and hasattr(client, "note_candidate_token"):
                 client.note_candidate_token(preferred_token, file_id=obj.file_id)
 
-        file_path = await client.get_file_path(obj.file_id)
+        _gf_t0 = time.perf_counter()
+        try:
+            file_path = await client.get_file_path(obj.file_id)
+        except Exception as gf_exc:
+            log.warning(
+                "telegram.get_file_path_failed",
+                key=storage_key,
+                duration_ms=round((time.perf_counter() - _gf_t0) * 1000.0, 1),
+                error_type=type(gf_exc).__name__,
+            )
+            raise
+        log.info(
+            "telegram.get_file_path_resolved",
+            key=storage_key,
+            duration_ms=round((time.perf_counter() - _gf_t0) * 1000.0, 1),
+        )
         # Resolve onto the shared volume BEFORE caching: with TELEGRAM_LOCAL=true
         # bot-api returns a path relative to its data dir, and the same volume is
         # mounted here -- reading those bytes from disk skips an entire HTTP hop.
@@ -1146,14 +1164,35 @@ async def get_or_refresh_file_path(
                             .values(**values)
                         )
 
-                try:
-                    async with _get_db_persist_semaphore():
-                        await asyncio.wait_for(_do_update(), timeout=1.0)
-                except Exception as db_exc:  # noqa: BLE001
+                # F19a: one 1s attempt dropped the fresh path whenever the worker/edge
+                # held the SQLite write lock, forcing a new getFile RPC after every RAM
+                # evict/restart. Retry with jittered backoff OUTSIDE the 1-slot gate so
+                # sleeping never blocks other persists; still fire-and-forget.
+                last_db_exc: Exception | None = None
+                for attempt in range(len(_DB_PERSIST_RETRY_DELAYS) + 1):
+                    try:
+                        async with _get_db_persist_semaphore():
+                            await asyncio.wait_for(_do_update(), timeout=1.0)
+                        last_db_exc = None
+                        break
+                    except Exception as db_exc:  # noqa: BLE001
+                        last_db_exc = db_exc
+                        if attempt < len(_DB_PERSIST_RETRY_DELAYS):
+                            await asyncio.sleep(
+                                _DB_PERSIST_RETRY_DELAYS[attempt] * random.uniform(0.8, 1.2)
+                            )
+                if last_db_exc is not None:
                     log.warning(
                         "telegram.file_path_cache_persist_failed",
                         key=target_key,
-                        error_type=type(db_exc).__name__,
+                        error_type=type(last_db_exc).__name__,
+                        attempts=len(_DB_PERSIST_RETRY_DELAYS) + 1,
+                    )
+                elif attempt > 0:
+                    log.info(
+                        "telegram.file_path_cache_persist_recovered",
+                        key=target_key,
+                        attempts=attempt + 1,
                     )
 
             persist_task = asyncio.create_task(_persist_file_path_bg())
