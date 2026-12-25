@@ -104,6 +104,22 @@ export const PlayerTimeline = memo(function PlayerTimeline({
     };
   }, []);
 
+  // Finding 14d: preload storyboard sprite sheet(s) once story data is available
+  // so the FIRST hover preview renders instantly instead of waiting on a cold
+  // image fetch. No-op when storyboard is disabled (story is null).
+  useEffect(() => {
+    if (!story?.isSprite) return;
+    const urls = new Set<string>();
+    for (const cue of story.cues) {
+      if (cue.x !== null && cue.baseUrl) urls.add(cue.baseUrl);
+    }
+    urls.forEach((url) => {
+      const img = new Image();
+      img.decoding = "async";
+      img.src = url;
+    });
+  }, [story]);
+
   // Sync playhead position from React state when paused/seeking/idle; when
   // actively playing with controls shown, the 60 FPS rAF loop owns the transform.
   useEffect(() => {

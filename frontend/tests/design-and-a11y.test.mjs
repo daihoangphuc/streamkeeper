@@ -455,6 +455,11 @@ await test("design system, a11y and modularity regressions", async () => {
     /requestAnimationFrame[\s\S]*scaleX\(/,
     "player-timeline.tsx must drive the playhead via rAF and GPU-composited scaleX",
   );
+  assert.match(
+    timelineSrc,
+    /Finding 14d[\s\S]*new Image\(\)/,
+    "player-timeline.tsx must preload storyboard sprite sheets so the first hover preview is instant",
+  );
 
   const stylesSrc = fs.readFileSync(path.resolve(srcDir, "styles.css"), "utf8");
   assert.match(
