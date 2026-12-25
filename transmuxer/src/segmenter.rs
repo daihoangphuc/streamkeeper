@@ -116,6 +116,9 @@ struct PlaylistState {
     last_emitted_map_uri: Option<String>,
     seen_any_segment: bool,
     target_duration: u32,
+    /// (len, mtime) of the last playlist write performed by THIS segmenter.
+    /// Used to detect external rewrites (telegram_splitter part-renames).
+    last_written: Option<(u64, std::time::SystemTime)>,
 }
 
 fn extract_map_uri(line: &str) -> Option<&str> {
@@ -137,9 +140,13 @@ impl PlaylistState {
         let mut last_body_was_discontinuity = false;
         let mut last_emitted_map_uri: Option<String> = None;
         let mut target_duration = min_target_duration.max(1);
+        let mut last_written: Option<(u64, std::time::SystemTime)> = None;
 
         if path.exists() {
             let existing = fs::read_to_string(&path)?;
+            if let Ok(meta) = fs::metadata(&path) {
+                last_written = Some((meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH)));
+            }
             for raw in existing.lines() {
                 let line = raw.trim();
                 if line.is_empty() || line == "#EXT-X-ENDLIST" {
@@ -187,6 +194,7 @@ impl PlaylistState {
             last_emitted_map_uri,
             seen_any_segment,
             target_duration,
+            last_written,
         })
     }
 
@@ -204,6 +212,20 @@ impl PlaylistState {
         discontinuity: bool,
         map_uri: Option<&str>,
     ) -> Result<()> {
+        // Finding 17: an external uploader (telegram_splitter) may have rewritten
+        // index.m3u8 on disk (oversized segment -> _pNN parts). If the file changed
+        // since OUR last write, reload it so this rotation never clobbers the parts.
+        let externally_changed = match (self.last_written, fs::metadata(&self.path)) {
+            (Some((len, mtime)), Ok(meta)) => {
+                meta.len() != len || meta.modified().ok() != Some(mtime)
+            }
+            (None, Ok(_)) => true,
+            (_, Err(_)) => false,
+        };
+        if externally_changed {
+            let reloaded = Self::load(self.path.clone(), self.target_duration, self.container)?;
+            *self = reloaded;
+        }
         let seg_target = duration_sec.ceil().max(1.0) as u32;
         self.target_duration = self.target_duration.max(seg_target);
 
@@ -263,6 +285,9 @@ impl PlaylistState {
             f.flush()?;
         }
         fs::rename(&tmp_playlist, &self.path)?;
+        self.last_written = fs::metadata(&self.path)
+            .ok()
+            .map(|m| (m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH)));
         Ok(())
     }
 }
@@ -947,6 +972,44 @@ impl HlsSegmenter {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn append_entry_preserves_external_part_rewrite() {
+        // Finding 17 repro: telegram_splitter rewrites an oversized segment into
+        // _pNN parts on disk mid-recording. The next rotation must NOT clobber them.
+        let dir = tempdir().expect("tempdir");
+        let cfg = SegmenterConfig::new(dir.path().to_path_buf(), 0, false, 2);
+        let mut seg = HlsSegmenter::new(cfg).expect("init segmenter");
+        let mut idr = vec![
+            0x00, 0x00, 0x00, 0x01, 0x09, 0xF0, 0x00, 0x00, 0x00, 0x01, 0x65,
+        ];
+        idr.resize(2500, 0xAA);
+        // frame 60 is a keyframe -> rotation finalizes seg_00000.ts, opens seg_00001.
+        for frame in 0..=60i64 {
+            let dts = frame * 3000;
+            seg.push_video(VideoCodec::H264, &idr, dts, dts, frame % 60 == 0)
+                .expect("push_video");
+        }
+        let pl = dir.path().join("index.m3u8");
+        let body = fs::read_to_string(&pl).expect("read playlist");
+        assert!(body.contains("seg_00000.ts"));
+        let rewritten = body.replace(
+            "seg_00000.ts",
+            "seg_00000_p00.ts\n#EXTINF:1.000000,\nseg_00000_p01.ts",
+        );
+        fs::write(&pl, rewritten).expect("external rewrite");
+        for frame in 61..120i64 {
+            let dts = frame * 3000;
+            seg.push_video(VideoCodec::H264, &idr, dts, dts, false)
+                .expect("push_video 2");
+        }
+        seg.finish().expect("finish");
+        let m3u8 = fs::read_to_string(&pl).expect("read final playlist");
+        assert!(m3u8.contains("seg_00000_p00.ts"), "part names must survive rotation");
+        assert!(m3u8.contains("seg_00000_p01.ts"));
+        assert!(m3u8.contains("seg_00001.ts"));
+        assert!(!m3u8.contains("\nseg_00000.ts\n"), "oversized original must not resurrect");
+    }
 
     #[test]
     fn segmenter_rotates_on_keyframes_and_appends_discontinuity_on_respawn() {
