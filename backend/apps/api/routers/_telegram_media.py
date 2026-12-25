@@ -67,12 +67,16 @@ _evict_busy = False
 # A full os.walk is only done once per process to seed from existing files.
 _EVICTION_MIN_INTERVAL_SECONDS = 300.0
 _last_evict_at = 0.0
+_last_baseline_at = 0.0
+_BASELINE_REFRESH_SECONDS = 600.0
 _PREFETCH_TASKS: set[asyncio.Task] = set()
 _PREFETCH_TASKS_BY_PREFIX: dict[str, set[asyncio.Task]] = {}
 _PLAYBACK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _PLAYBACK_WARM_TARGETS: dict[str, int] = {}
 _SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _AHEAD_WARM_TASKS: dict[str, tuple[int, asyncio.Task]] = {}
+_ACTIVE_VIEWER_AT: dict[str, float] = {}
+_ACTIVE_VIEWER_TTL_SECONDS = 30.0
 _DB_PERSIST_TASKS: set[asyncio.Task] = set()
 _DB_PERSIST_TASKS_MAX = 32
 _PREFETCH_RE = re.compile(r"^seg_(\d{5,8})(?:_(?:part|p)(\d+))?\.(?:ts|m4s)$", re.IGNORECASE)
@@ -165,36 +169,62 @@ def _cancel_task_if_safe(task: asyncio.Task | None, current: asyncio.Task | None
     return True
 
 
+def _note_viewer_activity(prefix: str) -> None:
+    if prefix:
+        _ACTIVE_VIEWER_AT[prefix] = time.monotonic()
+
+
+def _prefix_has_active_viewer(prefix: str) -> bool:
+    ts = _ACTIVE_VIEWER_AT.get(prefix)
+    if ts is None:
+        return False
+    if time.monotonic() - ts > _ACTIVE_VIEWER_TTL_SECONDS:
+        _ACTIVE_VIEWER_AT.pop(prefix, None)
+        return False
+    return True
+
+
 def _cancel_stale_background_tasks(
     active_prefix: str,
     *,
     cancel_same_prefix_prefetch: bool = False,
 ) -> None:
-    """Cancel background warm/seek/prefetch tasks from previously viewed videos."""
+    """Cancel background work that no active viewer needs (concurrent-safe)."""
     if not active_prefix:
         return
     current = asyncio.current_task()
     for pfx in list(_PLAYBACK_WARM_TASKS.keys()):
-        if pfx != active_prefix:
+        if pfx != active_prefix and not _prefix_has_active_viewer(pfx):
             task = _PLAYBACK_WARM_TASKS.pop(pfx, None)
             _PLAYBACK_WARM_TARGETS.pop(pfx, None)
             _cancel_task_if_safe(task, current)
     active_seek_prefix = f"{active_prefix}:seek:"
     for task_key in list(_SEEK_WARM_TASKS.keys()):
         if not task_key.startswith(active_seek_prefix):
+            pfx = task_key.split(":seek:", 1)[0]
+            if _prefix_has_active_viewer(pfx):
+                continue
             task = _SEEK_WARM_TASKS.pop(task_key, None)
             _cancel_task_if_safe(task, current)
     for pfx in list(_AHEAD_WARM_TASKS.keys()):
-        if pfx != active_prefix or cancel_same_prefix_prefetch:
-            entry = _AHEAD_WARM_TASKS.pop(pfx, None)
-            if entry is not None:
-                _ahead_idx, ahead_task = entry
-                _cancel_task_if_safe(ahead_task, current)
+        if pfx == active_prefix:
+            if not cancel_same_prefix_prefetch:
+                continue
+        elif _prefix_has_active_viewer(pfx):
+            continue
+        entry = _AHEAD_WARM_TASKS.pop(pfx, None)
+        if entry is not None:
+            _ahead_idx, ahead_task = entry
+            _cancel_task_if_safe(ahead_task, current)
     for pfx in list(_PREFETCH_TASKS_BY_PREFIX.keys()):
-        if pfx != active_prefix or cancel_same_prefix_prefetch:
-            tasks = list(_PREFETCH_TASKS_BY_PREFIX.pop(pfx, ()))
-            for task in tasks:
-                _cancel_task_if_safe(task, current)
+        if pfx == active_prefix:
+            if not cancel_same_prefix_prefetch:
+                continue
+        elif _prefix_has_active_viewer(pfx):
+            continue
+        tasks = list(_PREFETCH_TASKS_BY_PREFIX.pop(pfx, ()))
+        for task in tasks:
+            _cancel_task_if_safe(task, current)
 
 
 def _parse_seek_task_index(prefix: str, task_key: str) -> int | None:
@@ -569,26 +599,27 @@ def _inflight_reader_count(key: str) -> int:
 
 
 async def _settle_inflight_partial(inflight: _InFlightSegment) -> None:
-    """Atomically finalize or unlink `inflight.partial_path` once writer AND all readers exit."""
+    """Finalize/unlink partial; remove inflight entry only AFTER cache exists."""
     if not inflight.writer_done or inflight.readers > 0:
         return
     if inflight.error is None:
-        if inflight.finalized or inflight.cleaned:
-            return
-        inflight.finalized = True
-        if await asyncio.to_thread(os.path.exists, inflight.partial_path):
-            await _finalize_cache_file(
-                inflight.partial_path, inflight.cache_path, inflight.store, inflight.settings
-            )
+        if not (inflight.finalized or inflight.cleaned):
+            inflight.finalized = True
+            if await asyncio.to_thread(os.path.exists, inflight.partial_path):
+                await _finalize_cache_file(
+                    inflight.partial_path, inflight.cache_path, inflight.store, inflight.settings
+                )
     else:
-        if inflight.cleaned:
-            return
-        inflight.cleaned = True
-        if await asyncio.to_thread(os.path.exists, inflight.partial_path):
-            try:
-                await asyncio.to_thread(os.remove, inflight.partial_path)
-            except OSError:
-                pass
+        if not inflight.cleaned:
+            inflight.cleaned = True
+            if await asyncio.to_thread(os.path.exists, inflight.partial_path):
+                try:
+                    await asyncio.to_thread(os.remove, inflight.partial_path)
+                except OSError:
+                    pass
+    if inflight.finalized or inflight.cleaned:
+        if _INFLIGHT_SEGMENTS.get(inflight.key) is inflight:
+            _INFLIGHT_SEGMENTS.pop(inflight.key, None)
 
 
 def _write_and_flush_sync(fh, payload: bytes) -> None:  # noqa: ANN001
@@ -807,28 +838,32 @@ def _evict_cache_sync(
 
 
 async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
-    global _evict_counter, _last_evict_at, _evict_busy
+    global _evict_counter, _last_evict_at, _evict_busy, _last_baseline_at
     async with _evict_lock:
         _evict_counter += 1
-        if _evict_counter % 50 != 0 and _evict_counter != 1:
-            return
-        if time.monotonic() - _last_evict_at < _EVICTION_MIN_INTERVAL_SECONDS:
+        now_mono = time.monotonic()
+        if _evict_counter != 1 and now_mono - _last_evict_at < _EVICTION_MIN_INTERVAL_SECONDS:
             return
         if _evict_busy:
             # A startup/lazy baseline walk or eviction pass is already running.
             # Request paths must not wait behind a multi-second directory walk.
             return
         _evict_busy = True
-        _last_evict_at = time.monotonic()
+        _last_evict_at = now_mono
     cancel_event = threading.Event()
     try:
         # Seed once per cache dir (files left by a previous process are on disk
         # but not yet in the counter), then use ONLY the counter for the check.
         _, _, ready, baseline_dir = cache_accounting.snapshot()
-        if not ready or baseline_dir != cache_dir:
+        if (
+            not ready
+            or baseline_dir != cache_dir
+            or time.monotonic() - _last_baseline_at > _BASELINE_REFRESH_SECONDS
+        ):
             await asyncio.to_thread(
                 cache_accounting.scan_baseline, cache_dir, cancel_event
             )
+            _last_baseline_at = time.monotonic()
         _, cache_bytes, ready, _ = cache_accounting.snapshot()
         if not ready or cache_bytes <= max_gb * 1024 * 1024 * 1024:
             return  # common case: no full-tree walk at all
@@ -1369,8 +1404,6 @@ async def _prefetch_next(
             await _wait_for_active_seeks(prefix)
             await _wait_for_foreground_idle()
             async with bg_sem, _KeyLock(target_key):
-                await _wait_for_active_seeks(prefix)
-                await _wait_for_foreground_idle()
                 target_c_path = store.cache_path_for(target_key)
                 if await asyncio.to_thread(os.path.exists, target_c_path):
                     return
@@ -1417,8 +1450,6 @@ async def _prefetch_next(
                             raise _SegmentSizeMismatchError(
                                 f"incomplete prefetched segment ({prefetched_size}/{obj.size_bytes} bytes)"
                             )
-                    if _INFLIGHT_SEGMENTS.get(target_key) is inflight:
-                        _INFLIGHT_SEGMENTS.pop(target_key, None)
                     async with inflight.cond:
                         inflight.writer_done = True
                         inflight.first_chunk_ready.set()
@@ -1426,8 +1457,6 @@ async def _prefetch_next(
                     await _settle_inflight_partial(inflight)
                 except asyncio.CancelledError as cancel_exc:
                     if inflight is not None:
-                        if _INFLIGHT_SEGMENTS.get(target_key) is inflight:
-                            _INFLIGHT_SEGMENTS.pop(target_key, None)
                         async with inflight.cond:
                             inflight.error = cancel_exc
                             inflight.writer_done = True
@@ -1443,8 +1472,6 @@ async def _prefetch_next(
                 except Exception as ex:
                     log.warning("telegram.prefetch_failed", key=target_key, error=_mask_string(str(ex)))
                     if inflight is not None:
-                        if _INFLIGHT_SEGMENTS.get(target_key) is inflight:
-                            _INFLIGHT_SEGMENTS.pop(target_key, None)
                         async with inflight.cond:
                             inflight.error = ex
                             inflight.writer_done = True
@@ -1588,8 +1615,6 @@ async def _download_key_to_cache(
                             f"incomplete segment ({partial_size}/{obj.size_bytes} bytes)"
                         )
             if inflight is not None:
-                if _INFLIGHT_SEGMENTS.get(key) is inflight:
-                    _INFLIGHT_SEGMENTS.pop(key, None)
                 async with inflight.cond:
                     inflight.writer_done = True
                     inflight.first_chunk_ready.set()
@@ -1599,8 +1624,6 @@ async def _download_key_to_cache(
                 await _finalize_cache_file(partial_path, cache_path, store, settings)
         except BaseException as exc:
             if inflight is not None:
-                if _INFLIGHT_SEGMENTS.get(key) is inflight:
-                    _INFLIGHT_SEGMENTS.pop(key, None)
                 async with inflight.cond:
                     inflight.error = exc
                     inflight.writer_done = True
@@ -1950,7 +1973,7 @@ async def warm_ahead_cache(
                 return
             if start_idx < active_start or start_idx > active_start + 4:
                 _AHEAD_WARM_TASKS.pop(prefix, None)
-                active_task.cancel()
+                _cancel_task_if_safe(active_task, asyncio.current_task())
         else:
             _AHEAD_WARM_TASKS.pop(prefix, None)
 
@@ -2568,14 +2591,34 @@ async def _load_clean_manifest_body(
 
 
 async def segment_index_for_time(
-    store: TelegramStorage, manifest_key: str, settings: Settings, time_seconds: float
+    store: TelegramStorage,
+    manifest_key: str,
+    settings: Settings,
+    time_seconds: float,
+    *,
+    seg_start: int | None = None,
+    seg_end: int | None = None,
 ) -> int | None:
-    """Segment index (seg_%05d) chứa giây ``time_seconds`` trên timeline.
+    """Map player time to segment index; clip-relative time is offset by the
+    cumulative duration of segments before seg_start, then clamped to the clip."""
+    clip_lo = int(seg_start) if seg_start is not None else None
+    clip_hi = int(seg_end) if seg_end is not None else None
 
-    Cộng dồn #EXTINF của manifest thật thay vì đoán theo độ dài segment cố định
-    (10s/20s/30s tuỳ bản ghi và tuỳ node). Không parse được duration nào thì quay
-    về ước lượng theo duration của RecordingFile. Trả None khi không xác định được.
-    """
+    def _clamp(idx):
+        if idx is None:
+            return None
+        if clip_lo is not None:
+            idx = max(clip_lo, idx)
+        if clip_hi is not None:
+            idx = min(clip_hi, idx)
+        return idx
+
+    def _clip_offset(ends, indices):
+        if clip_lo is None or clip_lo <= 0 or not indices:
+            return 0.0
+        pos = bisect.bisect_left(indices, clip_lo)
+        return ends[pos - 1] if pos > 0 else 0.0
+
     cache_path = store.cache_path_for(manifest_key)
     mem_key = await asyncio.to_thread(_stat_manifest_key_sync, cache_path)
     if mem_key is not None:
@@ -2584,30 +2627,37 @@ async def segment_index_for_time(
             _VOD_MANIFEST_MEM_CACHE.move_to_end(mem_key)
             _cached_body, ends, indices = cached_entry
             if indices:
-                pos = bisect.bisect_right(ends, time_seconds)
-                return indices[-1] if pos >= len(indices) else indices[pos]
+                target = time_seconds + _clip_offset(ends, indices)
+                pos = bisect.bisect_right(ends, target)
+                idx = indices[-1] if pos >= len(indices) else indices[pos]
+                return _clamp(idx)
 
     try:
         body = await _load_clean_manifest_body(store, manifest_key, settings)
     except Exception:  # noqa: BLE001
         return None
 
+    ends = []
+    indices = []
     elapsed = 0.0
-    last_index: int | None = None
+    last_index = None
     if "#EXTINF:" in body:
         for line_uri, dur in parse_extinf_segments(body):
             filename = line_uri.rsplit("/", 1)[-1].split("?")[0]
             parsed = _parse_segment_index(filename)
-            if parsed and elapsed + dur > time_seconds:
-                return parsed[0]
             elapsed += dur
             if parsed:
+                ends.append(elapsed)
+                indices.append(parsed[0])
                 last_index = parsed[0]
-
+    if indices:
+        target = time_seconds + _clip_offset(ends, indices)
+        pos = bisect.bisect_right(ends, target)
+        idx = indices[-1] if pos >= len(indices) else indices[pos]
+        return _clamp(idx)
     if last_index is not None:
-        return last_index
+        return _clamp(last_index)
 
-    # Fallback: manifest không có #EXTINF nào parse được (hiếm) -> ước lượng đều.
     try:
         prefix = store.prefix_of(manifest_key)
         sid = _session_uuid_from_key(manifest_key)
@@ -2655,7 +2705,7 @@ async def segment_index_for_time(
                 base_idx = 0
         if n_segs > 0 and duration > 0:
             offset = max(0, min(int(n_segs) - 1, int(time_seconds / duration * n_segs)))
-            return base_idx + offset
+            return _clamp(base_idx + offset)
     except Exception:  # noqa: BLE001
         pass
     return None
@@ -2721,7 +2771,7 @@ async def _serve_cold_hls_cut_through(
     # this exact segment into `_INFLIGHT_SEGMENTS[key]`, join it as a live tail-reader
     # instead of blocking on `_KeyLock` for the full 15-18 MB store-and-forward download!
     inflight = _INFLIGHT_SEGMENTS.get(key)
-    if inflight is not None and not inflight.writer_done:
+    if inflight is not None and not inflight.finalized and not inflight.cleaned:
         inflight.readers += 1
         handed_off_join = False
         try:
@@ -2738,24 +2788,37 @@ async def _serve_cold_hls_cut_through(
                     if released_join:
                         return
                     released_join = True
-                    if fh_read is not None:
+
+                    async def _cleanup() -> None:
+                        nonlocal fh_read
                         try:
-                            await asyncio.to_thread(fh_read.close)
-                        except Exception:  # noqa: BLE001
-                            pass
-                        fh_read = None
-                    inflight.readers = max(0, inflight.readers - 1)
+                            if fh_read is not None:
+                                try:
+                                    await asyncio.to_thread(fh_read.close)
+                                except Exception:  # noqa: BLE001
+                                    pass
+                                fh_read = None
+                            inflight.readers = max(0, inflight.readers - 1)
+                            try:
+                                await _settle_inflight_partial(inflight)
+                            except Exception as settle_exc:  # noqa: BLE001
+                                log.warning(
+                                    "telegram.inflight_join_settle_failed",
+                                    key=key,
+                                    error=str(settle_exc),
+                                )
+                        finally:
+                            await fg_guard.__aexit__(None, None, None)
+                            if completed_cleanly:
+                                _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
+
+                    task = asyncio.create_task(_cleanup())
+                    _DB_PERSIST_TASKS.add(task)
+                    task.add_done_callback(_DB_PERSIST_TASKS.discard)
                     try:
-                        await _settle_inflight_partial(inflight)
-                    except Exception as settle_exc:  # noqa: BLE001
-                        log.warning(
-                            "telegram.inflight_join_settle_failed",
-                            key=key,
-                            error=str(settle_exc),
-                        )
-                    await fg_guard.__aexit__(None, None, None)
-                    if completed_cleanly:
-                        _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
+                        await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        raise
 
                 last_reader_abort_check = 0.0
 
@@ -3026,25 +3089,38 @@ async def _serve_cold_hls_cut_through(
             if released:
                 return
             released = True
-            aclose = getattr(stream_iter, "aclose", None)
-            if aclose is not None:
+
+            async def _cleanup() -> None:
+                nonlocal fh
                 try:
-                    await aclose()
-                except Exception:  # noqa: BLE001
-                    pass
-            if fh is not None:
-                try:
-                    await asyncio.to_thread(fh.close)
-                except Exception:  # noqa: BLE001
-                    pass
-                fh = None
-            if await asyncio.to_thread(os.path.exists, partial_path):
-                try:
-                    await asyncio.to_thread(os.remove, partial_path)
-                except OSError:
-                    pass
-            await key_lock.__aexit__(None, None, None)
-            await fg_guard.__aexit__(None, None, None)
+                    aclose = getattr(stream_iter, "aclose", None)
+                    if aclose is not None:
+                        try:
+                            await aclose()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    if fh is not None:
+                        try:
+                            await asyncio.to_thread(fh.close)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        fh = None
+                    if await asyncio.to_thread(os.path.exists, partial_path):
+                        try:
+                            await asyncio.to_thread(os.remove, partial_path)
+                        except OSError:
+                            pass
+                finally:
+                    await key_lock.__aexit__(None, None, None)
+                    await fg_guard.__aexit__(None, None, None)
+
+            task = asyncio.create_task(_cleanup())
+            _DB_PERSIST_TASKS.add(task)
+            task.add_done_callback(_DB_PERSIST_TASKS.discard)
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                raise
 
         locks_handed_off = True
         headers = _build_media_headers(key, dl, "origin-cut-through")
@@ -3184,6 +3260,7 @@ async def serve_media_telegram(
     ext = os.path.splitext(key)[1].lower()
     media_type = MIME.get(ext)
     prefix = store.prefix_of(key)
+    _note_viewer_activity(prefix)
 
     if ext == ".m3u8":
         _cancel_stale_background_tasks(prefix)

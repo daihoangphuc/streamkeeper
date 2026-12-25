@@ -748,6 +748,7 @@ async def playback_recording(
         if getattr(storage, "cache_dir", None):
             from apps.api.routers._telegram_media import (
                 _cancel_stale_background_tasks,
+                _note_viewer_activity,
                 segment_index_for_time,
                 warm_playback_cache,
                 warm_seek_cache,
@@ -755,6 +756,7 @@ async def playback_recording(
 
             is_prefetch = prefetch is True
             if not is_prefetch and hasattr(storage, "prefix_of"):
+                _note_viewer_activity(storage.prefix_of(row.storage_key))
                 _cancel_stale_background_tasks(storage.prefix_of(row.storage_key))
             resume_at = (
                 float(start_seconds)
@@ -769,7 +771,12 @@ async def playback_recording(
 
                 async def _warm_from_resume() -> None:
                     resolved = await segment_index_for_time(
-                        storage, row.storage_key, storage.settings, resume_at
+                        storage,
+                        row.storage_key,
+                        storage.settings,
+                        resume_at,
+                        seg_start=seg_start,
+                        seg_end=seg_end,
                     )
                     if resolved is not None and resolved > 0:
                         await warm_seek_cache(
@@ -777,7 +784,7 @@ async def playback_recording(
                             row.storage_key,
                             storage.settings,
                             resolved,
-                            window=1 if is_prefetch else 3,
+                            window=0 if is_prefetch else 3,
                         )
                     elif seg_start is not None and seg_start > 0:
                         await warm_seek_cache(
@@ -785,7 +792,7 @@ async def playback_recording(
                             row.storage_key,
                             storage.settings,
                             seg_start,
-                            window=1 if is_prefetch else 3,
+                            window=0 if is_prefetch else 3,
                         )
                     else:
                         await warm_playback_cache(
@@ -803,7 +810,7 @@ async def playback_recording(
                         row.storage_key,
                         storage.settings,
                         seg_start,
-                        window=1 if is_prefetch else 3,
+                        window=0 if is_prefetch else 3,
                     )
                 )
             else:
@@ -853,7 +860,12 @@ async def seek_hint(
         from apps.api.routers._telegram_media import segment_index_for_time
 
         resolved = await segment_index_for_time(
-            storage, row.storage_key, storage.settings, time_seconds
+            storage,
+            row.storage_key,
+            storage.settings,
+            time_seconds,
+            seg_start=seg_start,
+            seg_end=seg_end,
         )
         if resolved is None:
             return Response(status_code=204)

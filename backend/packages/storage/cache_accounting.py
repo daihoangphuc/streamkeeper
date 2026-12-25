@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 
 # Thumbnails/manifests are never evicted (tiny but essential for browsing).
 _SKIP_SUFFIXES = (".partial", ".jpg", ".jpeg", ".webp", ".png", ".m3u8")
@@ -64,9 +65,16 @@ def scan_baseline(
                         and cancel_event.is_set()
                     ):
                         return
+                    path = os.path.join(root, name)
+                    if name.endswith(".partial"):
+                        try:
+                            if time.time() - os.stat(path).st_mtime > 600:
+                                os.remove(path)
+                        except OSError:
+                            pass
+                        continue
                     if not is_evictable(name):
                         continue
-                    path = os.path.join(root, name)
                     try:
                         size = os.stat(path).st_size
                     except OSError:
