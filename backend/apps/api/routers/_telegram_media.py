@@ -104,7 +104,7 @@ def _get_bg_media_semaphore() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
     sem = _BG_MEDIA_SEMS.get(loop)
     if sem is None:
-        sem = asyncio.Semaphore(1)
+        sem = asyncio.Semaphore(2)
         _BG_MEDIA_SEMS[loop] = sem
     return sem
 
@@ -114,7 +114,7 @@ def _get_seek_warm_semaphore() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
     sem = _SEEK_WARM_SEMS.get(loop)
     if sem is None:
-        sem = asyncio.Semaphore(1)
+        sem = asyncio.Semaphore(2)
         _SEEK_WARM_SEMS[loop] = sem
     return sem
 
@@ -423,7 +423,7 @@ class _GuardedFileResponse(FileResponse):
             await super().__call__(scope, receive, send)
 
 
-async def _wait_for_foreground_idle(timeout: float = 15.0) -> None:
+async def _wait_for_foreground_idle(timeout: float = 5.0) -> None:
     if _foreground_media_inflight <= 0:
         return
     ev = _get_foreground_idle_event()
