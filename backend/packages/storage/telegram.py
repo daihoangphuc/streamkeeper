@@ -6,7 +6,7 @@ import hashlib
 import os
 import shutil
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
 from sqlalchemy import func, select, update
@@ -24,6 +24,57 @@ from packages.storage.telegram_client import TelegramClient
 from packages.storage.telegram_splitter import split_oversized_segment
 
 log = get_logger(__name__)
+
+
+_UPLOAD_RESOLVE_TASKS: set[asyncio.Task[None]] = set()
+_UPLOAD_RESOLVE_SEM = asyncio.Semaphore(2)
+
+
+async def _resolve_after_upload(
+    client: TelegramClient, key: str, file_id: str, size: int
+) -> None:
+    """Persist file_path for a freshly uploaded object, off the playback path.
+
+    Prod measurement: the first view of an archived segment spends
+    resolve_ms=2292.9 of total_ms=2296.0 with lock_wait_ms=0 -- the whole cost is the
+    getFile round trip, not disk or locking. With a local Bot API server the resolved
+    path is permanent (is_permanent_local), so paying it once here turns every later
+    seek into a ~5ms local read instead of a ~2.3s round trip.
+    """
+    async with _UPLOAD_RESOLVE_SEM:
+        try:
+            file_path = await client.get_file_path(file_id)
+            if not file_path:
+                return
+            token = client.known_token_for_file(file_id=file_id)
+            if token:
+                client._remember_resolved_file_path(
+                    file_id, token, file_path, file_size=size
+                )
+            expires = datetime.now(UTC) + timedelta(hours=1)
+            async with session_scope() as session:
+                res = await session.execute(
+                    select(TelegramObject).where(TelegramObject.storage_key == key)
+                )
+                obj = res.scalar_one_or_none()
+                if obj is not None and not obj.file_path_cache:
+                    obj.file_path_cache = file_path
+                    obj.file_path_expires_at = expires
+                    session.add(obj)
+        except Exception as exc:  # noqa: BLE001 - warming must never break upload
+            log.debug("telegram.upload_resolve_skipped", key=key, error=str(exc))
+
+
+def _schedule_upload_resolve(
+    client: TelegramClient, key: str, file_id: str, size: int
+) -> None:
+    """Bounded fire-and-forget so a slow getFile can never stall the upload pipeline."""
+    if len(_UPLOAD_RESOLVE_TASKS) >= 64:
+        log.warning("telegram.upload_resolve_saturated", key=key)
+        return
+    task = asyncio.create_task(_resolve_after_upload(client, key, file_id, size))
+    _UPLOAD_RESOLVE_TASKS.add(task)
+    task.add_done_callback(_UPLOAD_RESOLVE_TASKS.discard)
 
 
 async def _get_duration(path: str, *, timeout: float = 60.0) -> float:
@@ -251,6 +302,13 @@ class TelegramStorage(SignedUrlMixin):
                     obj.bot_id = str(uploaded_bot_id)
                 obj.state = "uploaded"
                 session.add(obj)
+
+            # Resolve file_path once, here at upload time, so playback never pays for
+            # it. Kill switch: TELEGRAM_RESOLVE_ON_UPLOAD=0.
+            if os.environ.get("TELEGRAM_RESOLVE_ON_UPLOAD", "1").lower() not in (
+                "0", "false", "no",
+            ):
+                _schedule_upload_resolve(self.client, key, res_dict["file_id"], size)
 
             early_limit = max(
                 0, int(getattr(self.settings, "telegram_early_cache_segments", 3))
