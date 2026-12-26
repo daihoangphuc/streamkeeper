@@ -20,6 +20,11 @@ _HTTP2_AVAILABLE = importlib.util.find_spec("h2") is not None
 # Shared retry schedule for bot API calls (read-only in every caller).
 _RETRY_BACKOFF = (1, 2, 5, 10, 30)
 
+# Local Bot API transport faults (DNS EAI_AGAIN / connect refused) are LAN-local and
+# transient. The WAN/429 ladder above (1+2+5+10 = 18s) turned a single Docker DNS
+# blip into a ~20s cold-seek stall. Retry those in milliseconds instead.
+_TRANSPORT_BACKOFF = (0.15, 0.35, 0.8, 1.5, 2.0)
+
 # Global ceiling on concurrent getFile RPCs to the local Bot API server. Its HTTP
 # worker pool is small; 4-bot fan-out x prefetch x retries used to saturate it,
 # starving accept() and producing ConnectTimeout storms (multi-second seek TTFB).
@@ -36,12 +41,41 @@ def _getfile_semaphore() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
     if _GETFILE_SEM is None or _GETFILE_SEM_LOOP is not loop:
         try:
-            cap = int(os.environ.get("TELEGRAM_GETFILE_CONCURRENCY", "3"))
+            cap = int(os.environ.get("TELEGRAM_GETFILE_CONCURRENCY", "6"))
         except ValueError:
-            cap = 3
+            cap = 6
         _GETFILE_SEM = asyncio.Semaphore(max(1, cap))
         _GETFILE_SEM_LOOP = loop
     return _GETFILE_SEM
+
+
+_RUNTIME_TUNED = False
+
+
+def _tune_runtime_once() -> None:
+    """Widen the blocking-IO pools so getaddrinfo never queues behind disk writes.
+
+    A saturated default executor surfaces as EAI_AGAIN ("Temporary failure in name
+    resolution") for the local Bot API hostname, which then triggers the retry ladder.
+    """
+    global _RUNTIME_TUNED
+    if _RUNTIME_TUNED:
+        return
+    _RUNTIME_TUNED = True
+    try:
+        import concurrent.futures
+
+        asyncio.get_running_loop().set_default_executor(
+            concurrent.futures.ThreadPoolExecutor(max_workers=32, thread_name_prefix="sk-io")
+        )
+    except Exception:  # noqa: BLE001 - tuning must never break startup
+        pass
+    try:
+        import anyio.to_thread
+
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 64
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _retry_backoff_delay(attempt: int, backoff: tuple[int, ...] = _RETRY_BACKOFF) -> float:
@@ -198,8 +232,8 @@ class TelegramClient:
         )
         limits = httpx.Limits(
             max_connections=32,
-            max_keepalive_connections=16,
-            keepalive_expiry=30.0,
+            max_keepalive_connections=32,
+            keepalive_expiry=300.0,
         )
         timeout = httpx.Timeout(self._request_timeout, connect=15.0, pool=15.0)
         self._client = httpx.AsyncClient(timeout=timeout, limits=limits, http2=use_http2)
@@ -585,6 +619,7 @@ class TelegramClient:
         **kwargs,
     ) -> httpx.Response:
         url = f"{self._api_base}{url_path}"
+        _tune_runtime_once()
         attempts = 0
         limit_attempts = max(1, int(max_attempts if max_attempts is not None else self._max_retries))
         is_heavy = any(x in url_path for x in ("sendDocument", "sendPhoto"))
@@ -649,7 +684,7 @@ class TelegramClient:
                     attempt=attempts,
                 )
                 if attempts < limit_attempts:
-                    await asyncio.sleep(_retry_backoff_delay(attempts, backoff))
+                    await asyncio.sleep(_retry_backoff_delay(attempts, _TRANSPORT_BACKOFF))
                     continue
                 raise
 
@@ -788,7 +823,7 @@ class TelegramClient:
                 )
                 last_exc = exc
                 if attempt < self._max_retries:
-                    await asyncio.sleep(_retry_backoff_delay(attempt, _RETRY_BACKOFF))
+                    await asyncio.sleep(_retry_backoff_delay(attempt, _TRANSPORT_BACKOFF))
                 continue
             finally:
                 await asyncio.to_thread(fh.close)

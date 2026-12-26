@@ -21,8 +21,8 @@ class Settings(BaseSettings):
     trusted_hosts: str = "streamkeeper.loc.cc,origin.streamkeeper.loc.cc,localhost,127.0.0.1,api"
     secret_key: str = "change-me"
     database_url: str | None = None
-    db_pool_size: int = 1
-    db_max_overflow: int = 1
+    db_pool_size: int = 4
+    db_max_overflow: int = 4
     sqlite_cache_size_kb: int = 4096
     sqlite_mmap_size_mb: int = 32
     default_language: str = "en"
