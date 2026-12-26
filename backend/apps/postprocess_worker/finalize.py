@@ -41,7 +41,7 @@ from packages.core.hls import (
     sanitize_vod_manifest,
     total_hls_duration_seconds,
 )
-from packages.core.logging import get_logger
+from packages.core.logging import _mask_string, get_logger
 from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
 from packages.core.settings import get_settings
 from packages.db.models import (
@@ -384,6 +384,44 @@ def schedule_finalize_retry(session_id: uuid.UUID, delay_seconds: float, attempt
     task = asyncio.create_task(_requeue_later())
     _retry_tasks.add(task)
     task.add_done_callback(_retry_tasks.discard)
+
+
+async def prewarm_finalized_recording(
+    storage: object,
+    video_key: str,
+    settings: object,
+    *,
+    session_id: str | uuid.UUID | None = None,
+) -> None:
+    """Best-effort prewarm of a finalized HLS recording's opening window.
+
+    Uses the same playback warm path as a player open so downloaded segments
+    are registered in cache accounting and evicted under the shared
+    ``telegram_cache_max_gb`` budget. Only runs for Telegram-backed HLS
+    recordings; failures are logged and never fail finalize.
+    """
+    if (getattr(settings, "storage_backend", "") or "").strip().lower() != "telegram":
+        return
+    if not getattr(settings, "telegram_post_finalize_prewarm", True):
+        return
+    if not str(video_key).endswith("/index.m3u8"):
+        return
+    try:
+        from apps.api.routers._telegram_media import warm_playback_cache
+
+        await warm_playback_cache(storage, video_key, settings)
+        log.info(
+            "finalize.prewarm_scheduled",
+            session_id=str(session_id) if session_id is not None else None,
+            key=video_key,
+        )
+    except Exception as exc:  # noqa: BLE001 - prewarm must never break finalize
+        log.warning(
+            "finalize.prewarm_failed",
+            session_id=str(session_id) if session_id is not None else None,
+            key=video_key,
+            err=_mask_string(str(exc)),
+        )
 
 
 # --- Luong finalize chinh -----------------------------------------------------
@@ -958,6 +996,14 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             await asyncio.to_thread(shutil.rmtree, sdir, True)
         else:
             log.warning("finalize.scratch_retained", session_id=str(session_id), reason="archive_incomplete")
+
+        # Best-effort post-finalize prewarm: warm the opening HLS window into
+        # tg_cache under the shared cache accounting/eviction budget so the
+        # first playback after finalize doesn't pay cold Telegram fetches.
+        if is_hls:
+            await prewarm_finalized_recording(
+                storage, video_key, settings, session_id=session_id
+            )
     except TelegramFloodWaitError as exc:
         # Telegram dang flood-limit tai khoan bot (co the keo dai hang gio):
         # day la TAM DUNG, khong phai mot lan thu that bai — khong tang attempt,

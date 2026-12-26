@@ -239,8 +239,9 @@ services:
       TELEGRAM_USERBOT_SESSION: ${TELEGRAM_USERBOT_SESSION:-}
       TELEGRAM_CACHE_DIR: /data/tg-cache
       # Keep the disk-backed playback cache bounded, but allow operators to
-      # size it for the actual free SSD capacity instead of hard-coding 2 GiB.
-      TELEGRAM_CACHE_MAX_GB: ${TELEGRAM_CACHE_MAX_GB:-2.0}
+      # size it for the actual free SSD capacity instead of hard-coding 20 GiB.
+      TELEGRAM_CACHE_MAX_GB: ${TELEGRAM_CACHE_MAX_GB:-20.0}
+      TELEGRAM_POST_FINALIZE_PREWARM: ${TELEGRAM_POST_FINALIZE_PREWARM:-true}
       TELEGRAM_EARLY_CACHE_SEGMENTS: ${TELEGRAM_EARLY_CACHE_SEGMENTS:-3}
       # Local Bot API orphan-file GC (dry-run mac dinh). Khai bao o day de bien
       # tu docker/.env toi duoc container -- neu chi dat trong ENV_BACKEND ma

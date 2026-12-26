@@ -20,11 +20,15 @@ On the Master, inspect the structured worker/API logs for
 removing old files. Never print the full environment or bot token while checking
 the effective `TELEGRAM_API_BASE` value.
 
-`TELEGRAM_CACHE_MAX_GB` can raise the hot-cache ceiling without a code build.
-Set it only within the VPS's free disk budget; the cache is disposable, but a
-limit larger than available disk can still fill the volume. Playback look-ahead
-defaults to three segments to cover the player's 12–24 second buffer without
-pulling six segments ahead on every cache miss.
+`TELEGRAM_CACHE_MAX_GB` can raise or lower the hot-cache ceiling without a code
+build (default 20 GiB). Set it only within the VPS's free disk budget; the cache
+is disposable, but a limit larger than available disk can still fill the volume.
+After a Telegram HLS recording finalizes, the worker prewarms its opening window
+into `tg_cache` through the bounded warm path (up to 60 segments or 60% of the
+cache budget) so first playback hits disk; set
+`TELEGRAM_POST_FINALIZE_PREWARM=false` to disable that background copy. Playback
+look-ahead defaults to three segments to cover the player's 12–24 second buffer
+without pulling six segments ahead on every cache miss.
 
 ## Local Bot API volume growth (tg_bot_api_data)
 

@@ -99,7 +99,7 @@ Kiến trúc StreamKeeper chạy trong ngân sách cực chặt trên một VPS 
 1. **Giữ nguyên `HLS_SEGMENT_SECONDS=20`** trên VPS dùng kho lưu trữ Telegram để bảo vệ hạn mức upload đồng thời và tránh Telegram FloodWait; độ mượt seek đã được bù bằng pre-warm `pointerdown` + hover 180 ms + hủy tải zombie + bộ đệm 50–90s.
 2. **Tận dụng tối đa Cloudflare R2 Early-Segment Offload (`R2_OFFLOAD_ENABLED`)**: Đẩy 3–4 phân đoạn đầu (`seg_00000..seg_00003`) và `index.m3u8` lên R2 giúp TTFF (Time-To-First-Frame) đạt < 300 ms trực tiếp tại Cloudflare Edge mà không chạm vào VPS 1 GB RAM. Nhờ bản vá `MANIFEST_PARSED → dispatchAheadWarm(0.5)`, kể cả khi đầu video hit 100% Cloudflare Edge/R2, backend vẫn được đánh thức đúng lúc để hủy task video cũ và kéo trước `seg_00004+` lên đĩa VPS.
 3. **Giám sát ngân sách RAM của container trên VPS 1 GB:**
-   - Giữ `TELEGRAM_CACHE_MAX_GB` phù hợp dung lượng ổ đĩa trống (khuyến nghị 4–8 GB trên SSD để hit tỷ lệ cao qua Pingora `static_files` với 0% CPU Python).
+   - Giữ `TELEGRAM_CACHE_MAX_GB` phù hợp dung lượng ổ đĩa trống (mặc định 20 GiB khi còn ~118 GB trống; hạ về 4–8 GB nếu ổ chật) để hit tỷ lệ cao qua Pingora `static_files` với 0% CPU Python.
    - Giữ `UVICORN_WORKERS=1` (không tăng lên 2 workers trên 1 GB RAM vì mỗi worker Python + `httpx` + cache tiêu tốn ~200–300 MB và nhân đôi tranh chấp SQLite).
 4. **Lộ trình dài hạn (nếu sau này nâng cấp hạ tầng lưu trữ ngoài Telegram):**
    - Chuyển sang **CMAF fMP4** kết hợp **HTTP Byte-Range / Sub-segment (2–4s chunked transfer)** theo khuyến nghị của nhóm AAU Klagenfurt / Bitmovin khi không còn bị trần rate-limit số file/phút của Telegram Bot API.

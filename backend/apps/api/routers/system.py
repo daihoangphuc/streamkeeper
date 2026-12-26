@@ -101,6 +101,7 @@ _CONFIG_SCHEMA: dict[str, tuple[str, tuple[tuple[str, str, bool], ...]]] = {
         ("telegram_archive_chat_ids", "Telegram archive chat IDs", True),
         ("telegram_cache_dir", "Playback cache dir", False),
         ("telegram_cache_max_gb", "Playback cache limit (GB)", False),
+        ("telegram_post_finalize_prewarm", "Post-finalize cache prewarm", False),
         ("telegram_early_cache_segments", "Early cache segments", False),
         ("telegram_file_path_ttl_seconds", "filePath TTL (s)", False),
         ("telegram_upload_concurrency", "Upload concurrency", False),

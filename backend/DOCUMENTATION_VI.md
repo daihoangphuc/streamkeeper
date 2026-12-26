@@ -86,7 +86,7 @@ Poller phân tầng Hot/Warm/Cold ghi trạng thái vào SQLite; unified worker 
 | `MAX_TARGETS_PER_USER` | `200` trong compose | Số target tối đa mỗi user (`<= 0` = không giới hạn). Hỗ trợ thêm hàng loạt qua `POST /api/v1/targets/bulk`. |
 | `HLS_SEGMENT_SECONDS` | `8` trong compose | Độ dài mỗi segment HLS (giây); 8s giữ segment dưới giới hạn 18 MB của Telegram kể cả bitrate cao. |
 | `RETENTION_DAYS` | `7` trong compose | Số ngày giữ trước khi maintenance dọn theo chính sách cấu hình. |
-| `TELEGRAM_CACHE_MAX_GB` | `2.0` trong compose | Giới hạn cache playback cục bộ; cache không phải archive gốc. |
+| `TELEGRAM_CACHE_MAX_GB` | `20.0` trong compose | Giới hạn cache playback cục bộ (mặc định 20 GiB; hạ theo dung lượng ổ trống thực tế); cache không phải archive gốc. |
 | `RECORDER_LOCAL_SCRATCH_DIR` | `/data/tmp` | Scratch volume cho segment tạm và reconcile. |
 | `SCRATCH_MAX_AGE_HOURS` | `6` trong compose | Tuổi dọn scratch orphan; session lỗi có thời hạn giữ riêng. |
 
@@ -155,7 +155,7 @@ API ghi yêu cầu dừng vào SQLite; worker kết thúc FFmpeg, finalize phầ
 
 ### Production: `STORAGE_BACKEND=telegram`
 
-Production upload HLS segments vào Telegram. Local Bot API Server chạy cùng stack để file lớn không phải qua cloud Bot API download cap. Volume `tg_bot_api_data` lưu file của Bot API; `tg_cache` là cache playback LRU (mặc định 2 GiB), được API và Pingora Gateway (`caddy`) mount. Cache không phải archive gốc.
+Production upload HLS segments vào Telegram. Local Bot API Server chạy cùng stack để file lớn không phải qua cloud Bot API download cap. Volume `tg_bot_api_data` lưu file của Bot API; `tg_cache` là cache playback LRU (mặc định 20 GiB), được API và Pingora Gateway (`caddy`) mount. Sau khi finalize, worker prewarm cửa sổ mở đầu HLS vào `tg_cache` (tối đa 60 segment/60% ngân sách cache, tắt bằng `TELEGRAM_POST_FINALIZE_PREWARM=false`) và dùng chung accounting/eviction. Cache không phải archive gốc.
 
 Compose đặt `TELEGRAM_LOCAL=true`, `RECORDING_FORMAT=hls` và `HLS_MAX_SEGMENT_MB=18`. Credentials được truyền qua env secrets; không đưa token vào URL hoặc log.
 

@@ -200,8 +200,15 @@ class Settings(BaseSettings):
     telegram_bot_api_gc_grace_days: int = 7
     # Hot cache for segments pulled back from Telegram. Hard ceiling: the VPS
     # disk is small, and an unbounded cache is just a slower disk-full outage.
+    # Production disk has ~118 GB free: 20 GiB keeps the opening window of
+    # recent recordings on disk without risking disk-full; override via env
+    # when free space is tighter.
     telegram_cache_dir: str = "/data/tg-cache"
-    telegram_cache_max_gb: float = 2.0
+    telegram_cache_max_gb: float = 20.0
+    # After a Telegram HLS recording finalizes, warm its opening window into
+    # tg_cache (bounded by the warm window + cache budget) so first playback
+    # and hover seeks hit disk. Disable to skip worker-side background copies.
+    telegram_post_finalize_prewarm: bool = True
     # So segment dau moi phien duoc copy san vao tg_cache ngay luc upload (3 x 20s = 60s).
     telegram_early_cache_segments: int = 3
     # How many segments after the one being served to warm in the background.
