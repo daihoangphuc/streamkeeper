@@ -1143,7 +1143,14 @@ async def get_or_refresh_file_path(
         # Fire-and-forget DB persistence: RAM cache already holds the fresh path,
         # so foreground playback never stalls up to 500ms waiting on SQLite locks
         # when the worker or an edge node is writing segments concurrently.
-        if raw_obj_id is not None and len(_DB_PERSIST_TASKS) < _DB_PERSIST_TASKS_MAX:
+        # Never drop this write. A skipped persist leaves the resolved path only in the
+        # bounded RAM cache, so an API restart loses it and every later view of the
+        # object pays a fresh ~2.3s getFile round trip (measured: resolve_ms=2292.9 of
+        # total_ms=2296.0, lock_wait_ms=0). With a local Bot API server the path is
+        # permanent (is_permanent_local), so persisting once removes that cost forever.
+        # _get_db_persist_semaphore already serialises these writes, so queueing here
+        # cannot overload SQLite.
+        if raw_obj_id is not None:
             async def _persist_file_path_bg(
                 target_id=raw_obj_id,
                 target_key=storage_key,
