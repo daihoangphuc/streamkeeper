@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import gzip
 import math
 import os
 import random
@@ -3445,8 +3446,23 @@ async def serve_media_telegram(
             if is_vod
             else {"Cache-Control": "no-store"}
         )
+        # A 2.5k-segment VOD playlist is ~300 KB of highly repetitive text and there is
+        # no GZip middleware, so it crossed the Cloudflare Tunnel uncompressed on every
+        # open. Compress manifests only, and only when the caller advertises gzip;
+        # media byte-range / 206 responses and header semantics are untouched.
+        payload = (
+            rewritten.encode("utf-8") if isinstance(rewritten, str) else bytes(rewritten)
+        )
+        accept_encoding = (
+            request.headers.get("accept-encoding", "") if request is not None else ""
+        )
+        if len(payload) >= 2048 and "gzip" in accept_encoding.lower():
+            payload = gzip.compress(payload, compresslevel=6)
+            manifest_headers["Content-Encoding"] = "gzip"
+            manifest_headers["Vary"] = "Accept-Encoding"
+        manifest_headers["Content-Length"] = str(len(payload))
         return Response(
-            content=rewritten,
+            content=payload,
             media_type=media_type,
             headers=manifest_headers,
         )

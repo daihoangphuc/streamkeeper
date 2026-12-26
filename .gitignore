@@ -40,3 +40,4 @@ edge-worker/target/
 
 # Local full FE screenshot dump (keep curated WebP showcase in docs/screenshots/)
 fe-screenshots/
+.perf-backup/
