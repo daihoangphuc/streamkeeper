@@ -58,6 +58,18 @@ class TelegramFileTooBigError(Exception):
     """Raised when Telegram Bot API getFile returns a 'file is too big' error."""
 
 
+class TelegramTransportError(httpx.TransportError):
+    """Sanitized DNS/connect failure after upload retries are exhausted.
+
+    Keeps the httpx.TransportError type for generic network error handling while
+    carrying a masked message that never exposes bot tokens from API URLs.
+    """
+
+    def __init__(self, message: str, *, attempts: int = 0) -> None:
+        self.attempts = attempts
+        super().__init__(message)
+
+
 class TelegramAPIError(httpx.HTTPStatusError):
     """Sanitized Telegram Bot API HTTP error that never leaks raw bot tokens."""
 
@@ -769,10 +781,14 @@ class TelegramClient:
                 )
             except httpx.TransportError as exc:
                 log.warning(
-                    "telegram.transport_error", url=masked_url, error=str(exc), attempt=attempt
+                    "telegram.transport_error",
+                    url=masked_url,
+                    error=_mask_string(str(exc)),
+                    attempt=attempt,
                 )
                 last_exc = exc
-                await asyncio.sleep(_retry_backoff_delay(attempt, _RETRY_BACKOFF))
+                if attempt < self._max_retries:
+                    await asyncio.sleep(_retry_backoff_delay(attempt, _RETRY_BACKOFF))
                 continue
             finally:
                 await asyncio.to_thread(fh.close)
@@ -798,7 +814,8 @@ class TelegramClient:
                         f"sendDocument flood-limited (retry_after={retry_after:.0f}s)",
                         retry_after=retry_after,
                     )
-                await asyncio.sleep(min(retry_after, 60.0))
+                if attempt < self._max_retries:
+                    await asyncio.sleep(min(retry_after, 60.0))
                 last_exc = RuntimeError(f"429 rate limited (retry_after={retry_after})")
                 continue
 
@@ -809,7 +826,8 @@ class TelegramClient:
                     status_code=response.status_code,
                     attempt=attempt,
                 )
-                await asyncio.sleep(_retry_backoff_delay(attempt, _RETRY_BACKOFF))
+                if attempt < self._max_retries:
+                    await asyncio.sleep(_retry_backoff_delay(attempt, _RETRY_BACKOFF))
                 last_exc = RuntimeError(f"telegram {response.status_code}")
                 continue
 
@@ -876,6 +894,13 @@ class TelegramClient:
                 f"sendDocument flood-limited (retry_after={last_retry_after:.0f}s)",
                 retry_after=last_retry_after,
             )
+        if isinstance(last_exc, httpx.TransportError):
+            attempts = max(1, int(self._max_retries))
+            reason = _mask_string(str(last_exc).strip() or type(last_exc).__name__)
+            raise TelegramTransportError(
+                f"Telegram sendDocument transport error after {attempts} attempt(s): {reason}",
+                attempts=attempts,
+            ) from last_exc
         raise last_exc or RuntimeError(f"sendDocument exhausted retries for {filename}")
 
     def _remember_resolved_file_path(

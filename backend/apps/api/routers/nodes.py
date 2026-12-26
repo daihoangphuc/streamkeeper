@@ -14,6 +14,7 @@ import weakref
 from datetime import timedelta
 from typing import Any
 
+import httpx
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -1069,6 +1070,18 @@ async def upload_segment(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Telegram storage error ({exc.status_code}): {exc.description or 'upstream rejected'}",
             )
+        except httpx.TransportError as exc:
+            log.warning(
+                "upload_segment.telegram_transport_error",
+                session_id=session_id,
+                filename=filename,
+                error_type=type(exc).__name__,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Telegram storage temporarily unavailable",
+                headers={"Retry-After": "2"},
+            ) from None
     finally:
         if tmp_path and await asyncio.to_thread(os.path.exists, tmp_path):
             await asyncio.to_thread(os.unlink, tmp_path)
@@ -1178,6 +1191,17 @@ async def upload_manifest(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Telegram storage error ({exc.status_code}): {exc.description or 'upstream rejected'}",
         )
+    except httpx.TransportError as exc:
+        log.warning(
+            "upload_manifest.telegram_transport_error",
+            session_id=session_id,
+            error_type=type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telegram storage temporarily unavailable",
+            headers={"Retry-After": "2"},
+        ) from None
     finally:
         if await asyncio.to_thread(os.path.exists, tmp_path):
             await asyncio.to_thread(os.unlink, tmp_path)
