@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 import { Topbar } from "@/components/app-shell";
@@ -47,12 +47,12 @@ export const Route = createFileRoute("/discovery")({
   },
   head: () => ({
     meta: [
-      { title: "Discovery — StreamKeeper" },
+      { title: "Discovery â€” StreamKeeper" },
       {
         name: "description",
         content: "Search profiles across platforms and add them to your watchlist.",
       },
-      { property: "og:title", content: "Discovery — StreamKeeper" },
+      { property: "og:title", content: "Discovery â€” StreamKeeper" },
       {
         property: "og:description",
         content: "Search profiles across platforms and add them to your watchlist.",
@@ -128,12 +128,30 @@ function DiscoveryPage() {
     },
     enabled: Boolean(activeQuery),
     // While the next keystroke batch searches, keep the previous result list on
-    // screen (with the spinner) instead of flashing skeletons — typeahead must
+    // screen (with the spinner) instead of flashing skeletons â€” typeahead must
     // feel continuous even when a fresh uncached query takes a moment.
     placeholderData: keepPreviousData,
     staleTime: 60000,
     gcTime: 300000,
   });
+
+  // Live-confirm now runs server-side in the background: the first (uncached)
+  // answer can arrive before is_live/avatar enrichment finishes. Refetch a few
+  // times until the server marks the answer cached, then stop (bounded: 3).
+  const confirmRetriesRef = useRef(0);
+  useEffect(() => {
+    confirmRetriesRef.current = 0;
+  }, [activeQuery, platform]);
+  useEffect(() => {
+    const data = searchQuery.data;
+    if (!activeQuery || !data || data.cached || confirmRetriesRef.current >= 3) return;
+    const timer = setTimeout(() => {
+      confirmRetriesRef.current += 1;
+      void searchQuery.refetch();
+    }, 1200);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery.data, activeQuery, platform]);
 
   const searchState = {
     data: searchQuery.data ?? null,
@@ -143,6 +161,7 @@ function DiscoveryPage() {
   };
 
   const result = searchState.data;
+  const awaitingConfirm = Boolean(result && !result.cached && confirmRetriesRef.current < 3);
   const enabledPlatforms = (platformsState.data ?? []).filter((p) => p.is_enabled);
   const tracked = useMemo(
     () => new Set((targetsState.data ?? []).map((t) => `${t.platform}:${t.username}`)),
@@ -272,10 +291,10 @@ function DiscoveryPage() {
                   </span>
                   <div>
                     {isAdmin && result.degraded ? (
-                      <span className="text-warn">⚠ {tr("page.discovery.degraded")}</span>
+                      <span className="text-warn">âš  {tr("page.discovery.degraded")}</span>
                     ) : null}
                     {isAdmin && result.cached ? (
-                      <span className="text-success">✓ {tr("page.discovery.cached")}</span>
+                      <span className="text-success">âœ“ {tr("page.discovery.cached")}</span>
                     ) : null}
                     {result.supported ? null : (
                       <span className="text-destructive">
@@ -294,7 +313,7 @@ function DiscoveryPage() {
             <div className="panel p-14 text-center text-sm text-muted-foreground">
               {q.trim().length === 1 ? tr("page.discovery.minChars") : tr("page.discovery.empty")}
             </div>
-          ) : searchState.loading && !result ? (
+          ) : (searchState.loading || awaitingConfirm) && (!result || (result.results?.length ?? 0) === 0) ? (
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {Array.from({ length: 4 }).map((_, i) => (
                 <div key={i} className="panel sk-shimmer h-[196px] bg-surface-2/40" />
@@ -431,7 +450,7 @@ const SuggestionCard = memo(function SuggestionCard({
           <div>
             <div className="data-label">room</div>
             <div className="truncate font-sans text-sm font-semibold tabular-nums text-foreground">
-              {p.room_id ?? "—"}
+              {p.room_id ?? "â€”"}
             </div>
           </div>
         </div>

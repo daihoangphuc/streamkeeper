@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     sqlite_mmap_size_mb: int = 32
     default_language: str = "en"
 
-    # Multi-tenant Quota & Rate Limiting (bảo vệ VPS 1GB; <= 0 = không giới hạn)
+    # Multi-tenant Quota & Rate Limiting (báº£o vá»‡ VPS 1GB; <= 0 = khÃ´ng giá»›i háº¡n)
     max_targets_per_user: int = 200
     require_byos_storage_for_free: bool = False
     rate_limit_api_requests_per_minute: int = 180
@@ -146,8 +146,8 @@ class Settings(BaseSettings):
     # nhan boi thong luong upload len Telegram va tranh Flood Wait khi scale nhieu luong.
     telegram_bot_tokens: str = ""
     telegram_chat_id: str = ""          # private channel id, e.g. "-1001234567890"
-    # Tùy chọn sharding nhiều channel lưu trữ (cách nhau bởi dấu phẩy) để chia tải
-    # khi ghi 8-10 luồng đồng thời mà không chạm trần rate-limit 1 channel.
+    # TÃ¹y chá»n sharding nhiá»u channel lÆ°u trá»¯ (cÃ¡ch nhau bá»Ÿi dáº¥u pháº©y) Ä‘á»ƒ chia táº£i
+    # khi ghi 8-10 luá»“ng Ä‘á»“ng thá»i mÃ  khÃ´ng cháº¡m tráº§n rate-limit 1 channel.
     telegram_archive_chat_ids: str = ""
     telegram_api_base: str = "https://api.telegram.org"
     telegram_api_id: str = ""
@@ -222,8 +222,8 @@ class Settings(BaseSettings):
     # de giam nghe Disk I/O khi remux; tu fallback ve tempdir neu khong co
     # hoac khong du cho trong. Tat de luon dung dia thuong.
     # Mac dinh -> false tren VPS 1GB: export MP4 lon vao /dev/shm (tmpfs) tieu
-    # thụ RAM bang kich thuoc file, canh tranh truc tiep voi recorder/ffmpeg.
-    # Doi sang dia thuong (co san trong container) de doi RAM lay I/O — lua
+    # thá»¥ RAM bang kich thuoc file, canh tranh truc tiep voi recorder/ffmpeg.
+    # Doi sang dia thuong (co san trong container) de doi RAM lay I/O â€” lua
     # chon dung cho VPS RAM be. Dat true lai neu co nhieu RAM va it disk I/O.
     export_tmp_prefer_shm: bool = False
     # Hardware acceleration cho nhanh re-encode fallback (copy_audio=False):
@@ -294,15 +294,15 @@ class Settings(BaseSettings):
     # chay (xem apps/recorder_worker/main.py::_stop_watcher) thay vi moi phien
     # tu query -> O(1) thay vi O(N).
     recorder_stop_poll_seconds: float = 3.0
-    # --- P3 việc số 1: ưu tiên ĐỘ NÉT khi chọn rendition -------------------
-    # true (mặc định): thử luồng nét nhất trước (kể cả khi nó chỉ có trên HLS),
-    #   chỉ rơi về FLV chất lượng thấp hơn khi ffprobe xác nhận luồng nét không
-    #   ra byte. Lấy lại chất lượng gốc mà KHÔNG mất lớp chống bản ghi 0 byte.
-    # false: quay lại hành vi cũ (FLV trước, chấp nhận mất độ nét cho chắc ăn).
-    # Đây là đường lùi: đổi biến môi trường + restart, không cần build lại.
+    # --- P3 viá»‡c sá»‘ 1: Æ°u tiÃªn Äá»˜ NÃ‰T khi chá»n rendition -------------------
+    # true (máº·c Ä‘á»‹nh): thá»­ luá»“ng nÃ©t nháº¥t trÆ°á»›c (ká»ƒ cáº£ khi nÃ³ chá»‰ cÃ³ trÃªn HLS),
+    #   chá»‰ rÆ¡i vá» FLV cháº¥t lÆ°á»£ng tháº¥p hÆ¡n khi ffprobe xÃ¡c nháº­n luá»“ng nÃ©t khÃ´ng
+    #   ra byte. Láº¥y láº¡i cháº¥t lÆ°á»£ng gá»‘c mÃ  KHÃ”NG máº¥t lá»›p chá»‘ng báº£n ghi 0 byte.
+    # false: quay láº¡i hÃ nh vi cÅ© (FLV trÆ°á»›c, cháº¥p nháº­n máº¥t Ä‘á»™ nÃ©t cho cháº¯c Äƒn).
+    # ÄÃ¢y lÃ  Ä‘Æ°á»ng lÃ¹i: Ä‘á»•i biáº¿n mÃ´i trÆ°á»ng + restart, khÃ´ng cáº§n build láº¡i.
     recorder_prefer_quality: bool = True
-    # Mỗi ứng viên bị loại tốn tối đa ~12s ffprobe, nên giới hạn số lần thử để
-    # không kéo dài thời điểm bắt đầu ghi quá lâu (12s x N).
+    # Má»—i á»©ng viÃªn bá»‹ loáº¡i tá»‘n tá»‘i Ä‘a ~12s ffprobe, nÃªn giá»›i háº¡n sá»‘ láº§n thá»­ Ä‘á»ƒ
+    # khÃ´ng kÃ©o dÃ i thá»i Ä‘iá»ƒm báº¯t Ä‘áº§u ghi quÃ¡ lÃ¢u (12s x N).
     recorder_max_rendition_attempts: int = 3
     # Recording output format:
     #   "hls" (default) -- ffmpeg writes MPEG-TS segments + index.m3u8 straight to
@@ -344,13 +344,13 @@ class Settings(BaseSettings):
     # archive tier has a hard per-object size limit.
     hls_max_segment_mb: int = 19
 
-    # --- P3 việc số 2: thumbnail WebP --------------------------------------
-    # "webp" (mặc định) nhẹ hơn JPG ~25-35%; "jpg" là đường lùi tức thì.
-    # Ảnh .jpg cũ KHÔNG bị chuyển đổi lại: thumbnail_key lưu nguyên trong DB nên
-    # bản ghi cũ vẫn hiện bình thường, chỉ bản ghi MỚI dùng .webp.
+    # --- P3 viá»‡c sá»‘ 2: thumbnail WebP --------------------------------------
+    # "webp" (máº·c Ä‘á»‹nh) nháº¹ hÆ¡n JPG ~25-35%; "jpg" lÃ  Ä‘Æ°á»ng lÃ¹i tá»©c thÃ¬.
+    # áº¢nh .jpg cÅ© KHÃ”NG bá»‹ chuyá»ƒn Ä‘á»•i láº¡i: thumbnail_key lÆ°u nguyÃªn trong DB nÃªn
+    # báº£n ghi cÅ© váº«n hiá»‡n bÃ¬nh thÆ°á»ng, chá»‰ báº£n ghi Má»šI dÃ¹ng .webp.
     thumbnail_format: str = "webp"
-    # Nén WebP tốn CPU ~2-3 lần JPG. compression_level 4 (thay vì mặc định 6)
-    # giữ CPU thấp trên VPS 1 core mà kích thước gần như không đổi.
+    # NÃ©n WebP tá»‘n CPU ~2-3 láº§n JPG. compression_level 4 (thay vÃ¬ máº·c Ä‘á»‹nh 6)
+    # giá»¯ CPU tháº¥p trÃªn VPS 1 core mÃ  kÃ­ch thÆ°á»›c gáº§n nhÆ° khÃ´ng Ä‘á»•i.
     thumbnail_webp_quality: int = 80
     thumbnail_webp_compression_level: int = 4
 
@@ -401,6 +401,11 @@ class Settings(BaseSettings):
     # already cap themselves, but a fleet-wide stall (DNS hang, WAF) must not
     # hold the response longer than this.
     discovery_confirm_timeout_seconds: float = 4.0
+    # Typeahead latency: tra loi sau toi da 0.7s cho search; confirm chay nen (grace 0.2s inline).
+    discovery_search_wait_seconds: float = 0.7
+    discovery_confirm_grace_seconds: float = 0.2
+    # Serve-stale-while-revalidate them 120s sau fresh TTL 45s.
+    discovery_cache_swr_seconds: int = 120
 
     # Poller (Smart Tiered Continuous Scheduler)
     poller_max_concurrency: int = 5
@@ -453,7 +458,7 @@ class Settings(BaseSettings):
     # thoi gian poll.
     sse_idle_interval_seconds: float = 10.0
 
-    # --- Do tin cậy postprocess: subprocess timeout & finalize retry ---------
+    # --- Do tin cáº­y postprocess: subprocess timeout & finalize retry ---------
     # ffprobe/thumbnail la lenh nho (doc metadata, giai ma 1 frame): 60s/120s
     # la tran rat rong. Remux "-c copy" cua mot ban ghi dai van la IO-bound
     # nhung tre theo toc do dia -> 1h, dung hang voi EXPORT_JOB_MAX_RUNTIME.
@@ -474,7 +479,7 @@ class Settings(BaseSettings):
     finalize_retry_stale_seconds: float = 300.0
     # Tran cho viec pause vo han khi Telegram flood-limit: mot session da o
     # trang thai "finalizing" qua so gio nay (tinh tu ended_at) se bi danh dau
-    # failed de nha target — neu khong, partial unique index chan poller mo
+    # failed de nha target â€” neu khong, partial unique index chan poller mo
     # session moi cho target do suot thoi gian flood (co the hang chuc gio).
     finalize_max_finalizing_hours: float = 12.0
     # Khoa dedup cua FinalizeQueue duoc "touch" moi lan progress duoc ghi; chi
@@ -572,8 +577,8 @@ class Settings(BaseSettings):
             )
         self.free_can_export_mp4 = raw_free_mp4
         backend = (self.storage_backend or "local").strip().lower()
-        # Fail-fast khi giá trị STORAGE_BACKEND không thuộc danh sách backend
-        # mà get_storage() hiểu được. Truoc day mot gia tri go sai (vi du
+        # Fail-fast khi giÃ¡ trá»‹ STORAGE_BACKEND khÃ´ng thuá»™c danh sÃ¡ch backend
+        # mÃ  get_storage() hiá»ƒu Ä‘Æ°á»£c. Truoc day mot gia tri go sai (vi du
         # "lokal") chi duoc roi vao nhanh fallback LocalStorage trong
         # packages/storage/__init__.py -- ung dung chay sai lang le: ban ghi
         # nam tren dia local trong khi nguoi van hanh tuong no da len Telegram.
