@@ -47,12 +47,12 @@ export const Route = createFileRoute("/discovery")({
   },
   head: () => ({
     meta: [
-      { title: "Discovery â€” StreamKeeper" },
+      { title: "Discovery — StreamKeeper" },
       {
         name: "description",
         content: "Search profiles across platforms and add them to your watchlist.",
       },
-      { property: "og:title", content: "Discovery â€” StreamKeeper" },
+      { property: "og:title", content: "Discovery — StreamKeeper" },
       {
         property: "og:description",
         content: "Search profiles across platforms and add them to your watchlist.",
@@ -128,7 +128,7 @@ function DiscoveryPage() {
     },
     enabled: Boolean(activeQuery),
     // While the next keystroke batch searches, keep the previous result list on
-    // screen (with the spinner) instead of flashing skeletons â€” typeahead must
+    // screen (with the spinner) instead of flashing skeletons — typeahead must
     // feel continuous even when a fresh uncached query takes a moment.
     placeholderData: keepPreviousData,
     staleTime: 60000,
@@ -291,10 +291,10 @@ function DiscoveryPage() {
                   </span>
                   <div>
                     {isAdmin && result.degraded ? (
-                      <span className="text-warn">âš  {tr("page.discovery.degraded")}</span>
+                      <span className="text-warn">⚠ {tr("page.discovery.degraded")}</span>
                     ) : null}
                     {isAdmin && result.cached ? (
-                      <span className="text-success">âœ“ {tr("page.discovery.cached")}</span>
+                      <span className="text-success">✓ {tr("page.discovery.cached")}</span>
                     ) : null}
                     {result.supported ? null : (
                       <span className="text-destructive">
@@ -313,7 +313,8 @@ function DiscoveryPage() {
             <div className="panel p-14 text-center text-sm text-muted-foreground">
               {q.trim().length === 1 ? tr("page.discovery.minChars") : tr("page.discovery.empty")}
             </div>
-          ) : (searchState.loading || awaitingConfirm) && (!result || (result.results?.length ?? 0) === 0) ? (
+          ) : (searchState.loading || awaitingConfirm) &&
+            (!result || (result.results?.length ?? 0) === 0) ? (
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {Array.from({ length: 4 }).map((_, i) => (
                 <div key={i} className="panel sk-shimmer h-[196px] bg-surface-2/40" />
@@ -450,7 +451,7 @@ const SuggestionCard = memo(function SuggestionCard({
           <div>
             <div className="data-label">room</div>
             <div className="truncate font-sans text-sm font-semibold tabular-nums text-foreground">
-              {p.room_id ?? "â€”"}
+              {p.room_id ?? "—"}
             </div>
           </div>
         </div>
