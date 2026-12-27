@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 import { Topbar } from "@/components/app-shell";
@@ -135,24 +135,6 @@ function DiscoveryPage() {
     gcTime: 300000,
   });
 
-  // Live-confirm now runs server-side in the background: the first (uncached)
-  // answer can arrive before is_live/avatar enrichment finishes. Refetch a few
-  // times until the server marks the answer cached, then stop (bounded: 3).
-  const confirmRetriesRef = useRef(0);
-  useEffect(() => {
-    confirmRetriesRef.current = 0;
-  }, [activeQuery, platform]);
-  useEffect(() => {
-    const data = searchQuery.data;
-    if (!activeQuery || !data || data.cached || confirmRetriesRef.current >= 3) return;
-    const timer = setTimeout(() => {
-      confirmRetriesRef.current += 1;
-      void searchQuery.refetch();
-    }, 1200);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery.data, activeQuery, platform]);
-
   const searchState = {
     data: searchQuery.data ?? null,
     loading: searchQuery.isFetching,
@@ -161,7 +143,6 @@ function DiscoveryPage() {
   };
 
   const result = searchState.data;
-  const awaitingConfirm = Boolean(result && !result.cached && confirmRetriesRef.current < 3);
   const enabledPlatforms = (platformsState.data ?? []).filter((p) => p.is_enabled);
   const tracked = useMemo(
     () => new Set((targetsState.data ?? []).map((t) => `${t.platform}:${t.username}`)),
@@ -313,8 +294,7 @@ function DiscoveryPage() {
             <div className="panel p-14 text-center text-sm text-muted-foreground">
               {q.trim().length === 1 ? tr("page.discovery.minChars") : tr("page.discovery.empty")}
             </div>
-          ) : (searchState.loading || awaitingConfirm) &&
-            (!result || (result.results?.length ?? 0) === 0) ? (
+          ) : searchState.loading && !result ? (
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {Array.from({ length: 4 }).map((_, i) => (
                 <div key={i} className="panel sk-shimmer h-[196px] bg-surface-2/40" />

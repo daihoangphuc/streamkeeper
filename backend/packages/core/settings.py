@@ -401,9 +401,6 @@ class Settings(BaseSettings):
     # already cap themselves, but a fleet-wide stall (DNS hang, WAF) must not
     # hold the response longer than this.
     discovery_confirm_timeout_seconds: float = 4.0
-    discovery_search_wait_seconds: float = 0.7
-    discovery_confirm_grace_seconds: float = 0.2
-    discovery_cache_swr_seconds: int = 120
 
     # Poller (Smart Tiered Continuous Scheduler)
     poller_max_concurrency: int = 5

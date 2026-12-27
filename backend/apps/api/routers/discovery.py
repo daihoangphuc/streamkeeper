@@ -8,21 +8,13 @@ Design notes
   through the adapter registry, so a new platform is a new adapter -- no change
   here and none in the UI.
 * **Adapters are optional-capability.** An adapter that cannot search returns an
-  empty list, and the endpoint answers 200 with ``supported: false`` instead of
-  an error, so the form silently degrades to manual entry.
+  empty list, and the endpoint answers 200 with ``supported: false`` instead of an
+  error, so the form silently degrades to manual entry.
 * **Cheap under typing.** Each keystroke-batch would otherwise be an outbound
   request per user: the answer is cached for ``DISCOVERY_CACHE_TTL_SECONDS`` and
   identical concurrent queries share one in-flight task.
 * **Never blocks the form.** Any adapter failure is logged and returned as an
   empty result set; the user can always just type the handle and submit.
-* **Fast first paint (perf fix).** Live confirmation used to run on the critical
-  path (up to +2.0s adapter / +4.0s DB-only per cold query, discovery.py:411/460
-  at 552271c). It now runs in a bounded background task that fills the cache;
-  the endpoint waits at most ``discovery_search_wait_seconds`` for the adapter
-  search and ``discovery_confirm_grace_seconds`` for confirmation, then answers.
-  The FE refetches until ``cached=true``. Stale cache entries are served
-  immediately and refreshed in the background (SWR). The avatar auto-sync
-  ``session.commit()`` moved off the read path into the same background task.
 """
 from __future__ import annotations
 
@@ -41,7 +33,7 @@ from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import Platform, Target, User, UserTarget
-from packages.db.session import get_session, session_scope
+from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/discovery", tags=["discovery"])
 log = get_logger("api.discovery")
@@ -129,24 +121,6 @@ def _cache_get(key: tuple[str, str, int], ttl: float) -> list[ProfileSuggestionO
     return value
 
 
-def _cache_get_swr(
-    key: tuple[str, str, int], fresh_ttl: float, swr_ttl: float
-) -> tuple[list[ProfileSuggestionOut] | None, bool]:
-    """Return (value, is_fresh). Stale-but-within-SWR entries are kept (not popped)
-    so the endpoint can serve them instantly while a background refresh runs."""
-    hit = _cache.get(key)
-    if hit is None:
-        return None, False
-    stored_at, value = hit
-    age = time.monotonic() - stored_at
-    if age <= fresh_ttl:
-        return value, True
-    if age <= fresh_ttl + max(0.0, swr_ttl):
-        return value, False
-    _cache.pop(key, None)
-    return None, False
-
-
 def _cache_put(key: tuple[str, str, int], value: list[ProfileSuggestionOut]) -> None:
     if len(_cache) >= _CACHE_MAX_ENTRIES:
         # Cheap eviction: drop the oldest quarter. This cache exists to absorb
@@ -161,55 +135,13 @@ def reset_cache() -> None:
     _cache.clear()
 
 
-# --- bounded background confirm/refresh machinery --------------------------
-# Confirming live status costs up to 2.0s per cold query (check_live_fast 2.5s +
-# get_profile 1.5s per item, outer cap 2.0s). Running it on the request path was
-# the root cause of multi-second typeahead. It now runs here: at most 2 concurrent
-# confirm batches, deduplicated per query key, strong-referenced until done.
-_bg_sem = asyncio.Semaphore(2)
-_bg_tasks: set[asyncio.Task] = set()
-_bg_key_tasks: dict[tuple, asyncio.Task] = {}
-
-
-def _spawn_bg(coro) -> asyncio.Task:
-    task = asyncio.create_task(coro)
-    _bg_tasks.add(task)
-    task.add_done_callback(_bg_tasks.discard)
-    return task
-
-
-def _dedup_bg(dedupe_key: tuple, coro_factory) -> asyncio.Task:
-    existing = _bg_key_tasks.get(dedupe_key)
-    if existing is not None and not existing.done():
-        return existing
-    task = _spawn_bg(coro_factory())
-    _bg_key_tasks[dedupe_key] = task
-    task.add_done_callback(
-        lambda done, k=dedupe_key: _bg_key_tasks.pop(k, None)
-        if _bg_key_tasks.get(k) is done
-        else None
-    )
-    return task
-
-
-def _priority_sort(items: list[ProfileSuggestionOut], query: str) -> None:
-    items.sort(
-        key=lambda i: (
-            i.username.lower() != query.lower(),
-            not i.username.lower().startswith(query.lower()),
-            -(i.follower_count or 0),
-            i.username.lower(),
-        )
-    )
-
-
 async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
     """Fill in ``is_live`` + backfill missing avatars for the top suggestions.
 
     A room id on a profile is stale as often as not (TikTok keeps the last one
     after the stream ends), so it is only used as an ordering hint; the truth
     comes from the adapter's own live check. Adapters may offer a cheaper
-    ``check_live_fast`` (JSON-only, no HTML scraping) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â for typeahead that is
+    ``check_live_fast`` (JSON-only, no HTML scraping) — for typeahead that is
     exactly the right trade, and it keeps this stage from adding seconds to
     every keystroke batch. Failures leave is_live=False rather than failing
     the request.
@@ -218,7 +150,7 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
     broad search API is signature-gated and answers empty, so multi-result
     lists come from the preview endpoint which only carries text suggestions
     (no avatar). The JSON-only ``check_live_fast`` can only backfill an avatar
-    when ``api-live`` answers ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â under typing bursts TikTok 403s it, or the
+    when ``api-live`` answers — under typing bursts TikTok 403s it, or the
     handle is offline with no room. In that case fall back to
     ``adapter.get_profile`` (profile HTML, which stays reachable when the JSON
     endpoints are gated) for items that still miss ``avatar_url``.
@@ -235,7 +167,7 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
         # If item was already confirmed live and already has avatar, skip.
         # Note: avatar presence alone suppresses the profile fetch below, so
         # an item with avatar but placeholder display_name/followers keeps
-        # those as-is ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â intentional to save one HTML fetch per keystroke batch.
+        # those as-is — intentional to save one HTML fetch per keystroke batch.
         if item.is_live and item.avatar_url:
             return
         if item.avatar_url and item.follower_count is not None:
@@ -294,148 +226,12 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
                 item.display_name = prof.display_name
             if not item.follower_count and getattr(prof, "follower_count", None):
                 item.follower_count = prof.follower_count
-            # Profile room ids are stale after streams end ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â only attach when
+            # Profile room ids are stale after streams end — only attach when
             # the live check just confirmed the item is actually live.
             if item.is_live and not item.room_id and getattr(prof, "room_id", None):
                 item.room_id = prof.room_id
 
     await asyncio.gather(*(one(i) for i in head), return_exceptions=True)
-
-
-async def _confirm_and_cache(
-    adapter,
-    items: list[ProfileSuggestionOut],
-    confirm_n: int,
-    settings,
-    platform_id,
-    cache_key: tuple[str, str, int] | None,
-    query: str,
-    platform: str,
-) -> None:
-    """Background continuation: confirm live -> fill cache -> avatar auto-sync.
-
-    ``cache_key=None`` marks DB-only (user-scoped) items: confirmed in place but
-    NEVER cached, so one user's watchlist cannot leak to another via the cache.
-    The avatar auto-sync commit runs on its OWN session here, never on the
-    read-path request session (was discovery.py:497 at 552271c).
-    """
-    async with _bg_sem:
-        try:
-            await asyncio.wait_for(
-                _confirm_live(adapter, items, confirm_n),
-                timeout=min(float(settings.discovery_confirm_timeout_seconds), 2.0),
-            )
-        except (TimeoutError, asyncio.TimeoutError):
-            log.info("discovery.confirm_timeout", platform=platform, query=query)
-        except Exception as exc:  # noqa: BLE001 - background must never crash the loop
-            log.info("discovery.confirm_failed", platform=platform, query=query, err=str(exc))
-
-        if cache_key is None:
-            return
-        _cache_put(cache_key, [item.model_copy() for item in items])
-
-        # Auto-sync fresh adapter-verified avatar_url / display_name into the DB
-        # for non-archived targets that still miss an avatar (public adapter only).
-        try:
-            candidates = {r.username: r for r in items if r.avatar_url}
-            if candidates:
-                async with session_scope() as bg_session:
-                    fill_stmt = select(Target).where(
-                        Target.platform_id == platform_id,
-                        Target.status != "archived",
-                        Target.external_username.in_(list(candidates.keys())),
-                        Target.avatar_url.is_(None),
-                    )
-                    targets_to_fill = (await bg_session.execute(fill_stmt)).scalars().all()
-                    if targets_to_fill:
-                        for tgt in targets_to_fill:
-                            sug = candidates.get(tgt.external_username)
-                            if sug:
-                                tgt.avatar_url = sug.avatar_url
-                                if sug.display_name:
-                                    tgt.display_name = sug.display_name
-                        await bg_session.commit()
-        except Exception as exc:  # noqa: BLE001 - DB sync must never affect anything else
-            log.warning("discovery.auto_sync_avatar_failed", err=str(exc))
-
-
-def _schedule_confirm(
-    dedupe_key: tuple,
-    adapter,
-    items: list[ProfileSuggestionOut],
-    confirm_n: int,
-    settings,
-    platform_id,
-    cache_key: tuple[str, str, int] | None,
-    query: str,
-    platform: str,
-) -> asyncio.Task:
-    return _dedup_bg(
-        dedupe_key,
-        lambda: _confirm_and_cache(
-            adapter, items, confirm_n, settings, platform_id, cache_key, query, platform
-        ),
-    )
-
-
-def _schedule_pending(
-    key: tuple[str, str, int],
-    search_task: asyncio.Task,
-    adapter,
-    query: str,
-    max_results: int,
-    settings,
-    platform_id,
-    platform: str,
-) -> None:
-    """Adapter search still running when the first response went out: finish it,
-    confirm, and fill the cache so the FE's refetch gets the full answer."""
-
-    async def _run() -> None:
-        try:
-            res = await asyncio.shield(search_task)
-        except (TimeoutError, asyncio.TimeoutError):
-            log.info("discovery.timeout", platform=platform, query=query)
-            return
-        except Exception as exc:  # noqa: BLE001
-            log.warning("discovery.failed", platform=platform, query=query, err=str(exc))
-            return
-        if not res:
-            return
-        _priority_sort(res, query)
-        n = min(len(res), max(0, settings.discovery_live_check_limit))
-        await _confirm_and_cache(adapter, res, n, settings, platform_id, key, query, platform)
-
-    _dedup_bg(("pending",) + key, _run)
-
-
-def _schedule_refresh(
-    key: tuple[str, str, int],
-    adapter,
-    query: str,
-    max_results: int,
-    settings,
-    platform_id,
-    platform: str,
-) -> None:
-    """SWR: a stale cache entry was served instantly; refresh it in background."""
-
-    async def _run() -> None:
-        try:
-            res = await _search(adapter, query, max_results, settings.discovery_request_timeout)
-        except (TimeoutError, asyncio.TimeoutError):
-            log.info("discovery.timeout", platform=platform, query=query)
-            return
-        except Exception as exc:  # noqa: BLE001
-            log.warning("discovery.failed", platform=platform, query=query, err=str(exc))
-            return
-        if not res:
-            return
-        _priority_sort(res, query)
-        n = min(len(res), max(0, settings.discovery_live_check_limit))
-        await _confirm_and_cache(adapter, res, n, settings, platform_id, key, query, platform)
-
-    _dedup_bg(("refresh",) + key, _run)
 
 
 async def _search(adapter, query: str, limit: int, timeout: float):
@@ -541,14 +337,9 @@ async def search_profiles(
         return ProfileSearchOut(query=query, platform=platform, supported=False, results=[])
 
     key = (platform, query.lower(), max_results)
-    fresh_ttl = float(settings.discovery_cache_ttl_seconds)
-    swr_ttl = float(getattr(settings, "discovery_cache_swr_seconds", 120))
-    search_wait = max(0.05, float(getattr(settings, "discovery_search_wait_seconds", 0.7)))
-    grace = max(0.0, float(getattr(settings, "discovery_confirm_grace_seconds", 0.2)))
-    cached, is_fresh = _cache_get_swr(key, fresh_ttl, swr_ttl)
+    cached = _cache_get(key, settings.discovery_cache_ttl_seconds)
     search_ok = False
     from_cache = False
-    search_pending = False
     adapter_results: list[ProfileSuggestionOut] = []
     db_results: list[ProfileSuggestionOut] = []
 
@@ -559,10 +350,6 @@ async def search_profiles(
         search_ok = True
         from_cache = True
         db_results = await _search_db(session, user, platform, query, max_results)
-        if not is_fresh:
-            _schedule_refresh(
-                key, adapter, query, max_results, settings, platform_row.id, platform
-            )
     else:
         # Collapse identical concurrent queries (two tabs, or a slow first request
         # still running when the next keystroke batch arrives) into one task.
@@ -577,88 +364,76 @@ async def search_profiles(
                 )
             )
             _inflight[key] = task
-            # Drop the entry as soon as the search settles. Without this callback
+            # Drop the entry as soon as the search settles. The `finally` below only
+            # pops it when task.done() is already true, but a client disconnect
+            # leaves the task alive behind asyncio.shield() -> without this callback
             # every aborted, unique typeahead query leaks its Task in the API process.
             task.add_done_callback(
                 lambda done, k=key: _inflight.pop(k, None) if _inflight.get(k) is done else None
             )
 
-        # Run adapter search and local DB search concurrently, but only wait
-        # `search_wait` for the adapter: the first response must paint in <1s.
-        db_task = asyncio.create_task(_search_db(session, user, platform, query, max_results))
+        # Run adapter search and local DB search concurrently
         try:
-            await asyncio.wait({task, db_task}, timeout=search_wait)
-            if db_task.done():
-                res_db = db_task.result()
-            else:
-                res_db = await db_task  # 96-row watchlist scan: finishes in ms
+            res_adapter, res_db = await asyncio.gather(
+                asyncio.shield(task),
+                _search_db(session, user, platform, query, max_results),
+                return_exceptions=True,
+            )
+            if isinstance(res_adapter, list):
+                adapter_results = res_adapter
+                search_ok = True
+            elif isinstance(res_adapter, (TimeoutError, asyncio.TimeoutError)):
+                log.info("discovery.timeout", platform=platform, query=query)
+            elif isinstance(res_adapter, Exception):
+                log.warning("discovery.failed", platform=platform, query=query, err=str(res_adapter))
+
             if isinstance(res_db, list):
                 db_results = res_db
-
-            if task.done():
-                try:
-                    res_adapter = task.result()
-                except (TimeoutError, asyncio.TimeoutError):
-                    log.info("discovery.timeout", platform=platform, query=query)
-                    res_adapter = None
-                except Exception as exc:  # noqa: BLE001 - typeahead never 500s
-                    log.warning("discovery.failed", platform=platform, query=query, err=str(exc))
-                    res_adapter = None
-                if isinstance(res_adapter, list):
-                    adapter_results = res_adapter
-                    search_ok = True
-            else:
-                # Search still running: finish + confirm + cache in background.
-                search_pending = True
-                _schedule_pending(
-                    key, task, adapter, query, max_results, settings, platform_row.id, platform
-                )
         finally:
             if _inflight.get(key) is task and task.done():
                 _inflight.pop(key, None)
 
         # Confirm live status on public adapter results BEFORE caching or merging
-        # private watchlist rows so another user's local DB state cannot leak via
-        # cache. Confirmation runs in the background; a short inline grace lets
-        # fast adapters finish before the response (identical data, no added wait
-        # beyond `grace` for slow ones).
+        # private watchlist rows so another user's local DB state cannot leak via cache.
         confirm_n = min(len(adapter_results), max(0, settings.discovery_live_check_limit))
         if confirm_n:
-            _priority_sort(adapter_results, query)
-            bg = _schedule_confirm(
-                ("confirm",) + key,
-                adapter,
-                adapter_results,
-                confirm_n,
-                settings,
-                platform_row.id,
-                key,
-                query,
-                platform,
+            adapter_results.sort(
+                key=lambda i: (
+                    i.username.lower() != query.lower(),
+                    not i.username.lower().startswith(query.lower()),
+                    -(i.follower_count or 0),
+                    i.username.lower(),
+                )
             )
             try:
-                await asyncio.wait_for(asyncio.shield(bg), timeout=grace)
+                await asyncio.wait_for(
+                    _confirm_live(adapter, adapter_results, confirm_n),
+                    timeout=min(float(settings.discovery_confirm_timeout_seconds), 2.0),
+                )
             except (TimeoutError, asyncio.TimeoutError):
-                pass  # continues in background; FE refetch picks up the cached answer
+                log.info("discovery.confirm_timeout", platform=platform, query=query)
+
+        if search_ok and adapter_results:
+            _cache_put(key, [item.model_copy() for item in adapter_results])
 
     # Combine DB results and adapter results with smart merging
     combined_map: dict[str, ProfileSuggestionOut] = {}
 
-    # Ãƒâ€ Ã‚Â¯u tiÃƒÆ’Ã‚Âªn adapter_results trÃƒâ€ Ã‚Â°ÃƒÂ¡Ã‚Â»Ã¢â‚¬Âºc (chÃƒÂ¡Ã‚Â»Ã‚Â©a avatar, follower_count, room_id thÃƒÂ¡Ã‚ÂºÃ‚Â­t tÃƒÂ¡Ã‚Â»Ã‚Â« nguÃƒÂ¡Ã‚Â»Ã¢â‚¬Å“n)
+    # Ưu tiên adapter_results trước (chứa avatar, follower_count, room_id thật từ nguồn)
     for item in adapter_results:
         combined_map[item.username.lower()] = item
 
-    # Sau Ãƒâ€žÃ¢â‚¬ËœÃƒÆ’Ã‚Â³ merge vÃƒÂ¡Ã‚Â»Ã¢â‚¬Âºi db_results (cÃƒÆ’Ã‚Â¡c target Ãƒâ€žÃ¢â‚¬ËœÃƒÆ’Ã‚Â£ cÃƒÆ’Ã‚Â³ trong watchlist)
+    # Sau đó merge với db_results (các target đã có trong watchlist)
     for item in db_results:
         u_lower = item.username.lower()
         if u_lower in combined_map:
             existing = combined_map[u_lower]
-            # NÃƒÂ¡Ã‚ÂºÃ‚Â¿u adapter thiÃƒÂ¡Ã‚ÂºÃ‚Â¿u avatar/display_name mÃƒÆ’Ã‚Â  DB cÃƒÆ’Ã‚Â³ thÃƒÆ’Ã‚Â¬ lÃƒÂ¡Ã‚ÂºÃ‚Â¥y tÃƒÂ¡Ã‚Â»Ã‚Â« DB
+            # Nếu adapter thiếu avatar/display_name mà DB có thì lấy từ DB
             if not existing.avatar_url and item.avatar_url:
                 existing.avatar_url = item.avatar_url
             if not existing.display_name and item.display_name:
                 existing.display_name = item.display_name
-            # GiÃƒÂ¡Ã‚Â»Ã‚Â¯ trÃƒÂ¡Ã‚ÂºÃ‚Â¡ng thÃƒÆ’Ã‚Â¡i live nÃƒÂ¡Ã‚ÂºÃ‚Â¿u DB Ãƒâ€žÃ¢â‚¬ËœÃƒÆ’Ã‚Â£ xÃƒÆ’Ã‚Â¡c nhÃƒÂ¡Ã‚ÂºÃ‚Â­n
+            # Giữ trạng thái live nếu DB đã xác nhận
             if item.is_live:
                 existing.is_live = True
         else:
@@ -666,29 +441,26 @@ async def search_profiles(
 
     combined_results = list(combined_map.values())
 
-    # If the adapter returned nothing (DB-only match), still confirm live status
-    # on the merged DB-only items -- now with the SAME 2.0s-capped background
-    # mechanism as the adapter branch (was an uncapped 4.0s inline wait at
-    # discovery.py:460 at 552271c). Never cached: items are user-scoped.
-    if not from_cache and not search_pending and not adapter_results and combined_results:
+    # If the adapter returned nothing (cache miss or DB-only match), still confirm
+    # live status on the merged DB-only items on uncached requests.
+    if not from_cache and not adapter_results and combined_results:
         confirm_n = min(len(combined_results), max(0, settings.discovery_live_check_limit))
         if confirm_n:
-            _priority_sort(combined_results, query)
-            bg = _schedule_confirm(
-                ("db",) + key,
-                adapter,
-                combined_results,
-                confirm_n,
-                settings,
-                platform_row.id,
-                None,
-                query,
-                platform,
+            combined_results.sort(
+                key=lambda i: (
+                    i.username.lower() != query.lower(),
+                    not i.username.lower().startswith(query.lower()),
+                    -(i.follower_count or 0),
+                    i.username.lower(),
+                )
             )
             try:
-                await asyncio.wait_for(asyncio.shield(bg), timeout=grace)
+                await asyncio.wait_for(
+                    _confirm_live(adapter, combined_results, confirm_n),
+                    timeout=settings.discovery_confirm_timeout_seconds,
+                )
             except (TimeoutError, asyncio.TimeoutError):
-                pass
+                log.info("discovery.confirm_timeout", platform=platform, query=query)
 
     # Final sort with confirmed is_live, then cut:
     # 1. live 2. exact match 3. prefix 4. followers 5. alpha.
@@ -703,11 +475,34 @@ async def search_profiles(
     )
     final_results = combined_results[:max_results]
 
+    # Auto-sync fresh adapter-verified avatar_url / display_name into the DB for
+    # non-archived targets that still miss an avatar (source strictly from public adapter).
+    try:
+        candidates = {r.username: r for r in adapter_results if r.avatar_url}
+        if candidates:
+            fill_stmt = select(Target).where(
+                Target.platform_id == platform_row.id,
+                Target.status != "archived",
+                Target.external_username.in_(list(candidates.keys())),
+                Target.avatar_url.is_(None),
+            )
+            targets_to_fill = (await session.execute(fill_stmt)).scalars().all()
+            if targets_to_fill:
+                for tgt in targets_to_fill:
+                    sug = candidates.get(tgt.external_username)
+                    if sug:
+                        tgt.avatar_url = sug.avatar_url
+                        if sug.display_name:
+                            tgt.display_name = sug.display_name
+                await session.commit()
+    except Exception as exc:  # noqa: BLE001 - DB sync must never affect the response
+        log.warning("discovery.auto_sync_avatar_failed", err=str(exc))
+
     return ProfileSearchOut(
         query=query,
         platform=platform,
         supported=True,
         cached=from_cache,
-        degraded=not search_ok and not db_results and not search_pending,
+        degraded=not search_ok and not db_results,
         results=final_results,
     )
