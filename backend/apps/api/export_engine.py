@@ -711,6 +711,13 @@ async def run_export_job(
         args = export_ffmpeg_args_with_progress(
             playlist, out_path, copy_audio=True, allow_http=playlist_uses_http
         )
+        if botapi_local_playlist:
+            # Bot API segments are extensionless file_NNNNN; ffmpeg 8.x HLS
+            # rejects them via allowed_segment_extensions. Allow any extension
+            # for this self-generated local playlist (keeps zero-copy source paths).
+            _i = args.index("-allowed_extensions")
+            args[_i + 1] = "ALL"
+            args[_i:_i] = ["-allowed_segment_extensions", "ALL"]
         proc, err = await run_export_ffmpeg(job_id, args)
 
         if proc.returncode != 0 or not await asyncio.to_thread(os.path.isfile, out_path):
@@ -724,12 +731,14 @@ async def run_export_job(
                 await _remove_if_exists(out_path)
             except OSError:
                 pass
-            proc, err = await run_export_ffmpeg(
-                job_id,
-                export_ffmpeg_args_with_progress(
-                    playlist, out_path, copy_audio=False, allow_http=playlist_uses_http
-                ),
+            _retry_args = export_ffmpeg_args_with_progress(
+                playlist, out_path, copy_audio=False, allow_http=playlist_uses_http
             )
+            if botapi_local_playlist:
+                _j = _retry_args.index("-allowed_extensions")
+                _retry_args[_j + 1] = "ALL"
+                _retry_args[_j:_j] = ["-allowed_segment_extensions", "ALL"]
+            proc, err = await run_export_ffmpeg(job_id, _retry_args)
 
         if proc.returncode != 0 or not await asyncio.to_thread(os.path.isfile, out_path):
             try:
