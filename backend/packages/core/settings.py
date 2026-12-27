@@ -391,7 +391,7 @@ class Settings(BaseSettings):
     discovery_max_results: int = 8
     # Seconds a query -> results answer is reused. Short enough that a creator
     # going live shows up quickly, long enough to absorb a burst of typing.
-    discovery_cache_ttl_seconds: int = 45
+    discovery_cache_ttl_seconds: int = 90
     # Live status is a second request per profile, so only the first N results
     # get one. The rest come back with is_live=false (unknown), never a stall.
     # Set to 0 to disable the live/avatar confirm pass entirely.

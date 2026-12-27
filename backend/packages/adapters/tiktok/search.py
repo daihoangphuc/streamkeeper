@@ -182,13 +182,63 @@ class TikTokProfileSearch:
                 self._breaker.record_success("search_preview")
             return items
 
-        worker_res, api_res, profile_res, preview_res = await asyncio.gather(
-            _fetch_worker(),
-            _fetch_api(),
-            _fetch_profile(),
-            _fetch_preview(),
-            return_exceptions=True,
-        )
+        # Early-exit: stop waiting for the slowest (often signature-gated/dead)
+        # branch once a complete answer is in. Cancelling pending branches is
+        # strictly LESS work than the old full gather -- no background tasks and
+        # no added request-path concurrency (regression-safe by construction).
+        _branch_tasks = {
+            "worker": asyncio.create_task(_fetch_worker()),
+            "api": asyncio.create_task(_fetch_api()),
+            "profile": asyncio.create_task(_fetch_profile()),
+            "preview": asyncio.create_task(_fetch_preview()),
+        }
+        _pending = set(_branch_tasks.values())
+        _loop = asyncio.get_running_loop()
+        _deadline = _loop.time() + 2.6
+
+        def _branch_result(name):
+            t = _branch_tasks[name]
+            if t.done() and not t.cancelled():
+                try:
+                    return t.result()
+                except Exception:  # noqa: BLE001
+                    return None
+            return None
+
+        def _have_enough() -> bool:
+            wr = _branch_result("worker")
+            if (
+                is_exact_handle
+                and isinstance(wr, ProfileSuggestion)
+                and wr.avatar_url
+                and wr.follower_count is not None
+            ):
+                return True
+            n = 0
+            for _name in ("api", "preview"):
+                r = _branch_result(_name)
+                if isinstance(r, list):
+                    n += len(r)
+            return n >= limit
+
+        while _pending and not _have_enough():
+            _done, _pending = await asyncio.wait(
+                _pending,
+                timeout=max(0.0, _deadline - _loop.time()),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not _done:
+                break
+        if _pending:
+            _done, _pending = await asyncio.wait(_pending, timeout=0.15)
+            for _t in _pending:
+                _t.cancel()
+            await asyncio.gather(*_pending, return_exceptions=True)
+
+        worker_res = _branch_result("worker")
+        api_res = _branch_result("api")
+        profile_res = _branch_result("profile")
+        preview_res = _branch_result("preview")
 
         results: list[ProfileSuggestion] = []
         if isinstance(worker_res, ProfileSuggestion):
