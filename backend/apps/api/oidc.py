@@ -43,6 +43,14 @@ _JWKS_TTL_SECONDS = 86400.0  # 24 hours
 _JWKS_FORCE_REFRESH_COOLDOWN_SECONDS = 60.0
 _RSA_KEY_CACHE_MAX = 64
 _jwks_lock = asyncio.Lock()
+# Resilience against VPS outbound/DNS outages (e.g. Docker embedded DNS EAI_AGAIN
+# under swap pressure): never convoy every Google-authenticated request behind a
+# 3x10s JWKS retry ladder. Serve stale keys on fetch failure and fail fast for a
+# short negative-cache window so one outage cannot stall every /api/* call.
+_JWKS_FETCH_TIMEOUT_SECONDS = 5.0
+_JWKS_NEGATIVE_TTL_SECONDS = 15.0
+_JWKS_STALE_MAX_SECONDS = 7 * 86400.0
+_JWKS_FAILURE_CACHE: dict[str, float] = {}
 
 # Test override helper for unit tests (mock jwks)
 _TEST_JWKS_OVERRIDE: dict[str, Any] | None = None
@@ -159,6 +167,14 @@ async def _clear_revoked_identities(
     )
 
 
+def _jwks_stale_fallback(cache_key: str, now: float) -> dict[str, Any] | None:
+    """Return still-usable stale keys (<=7 days old) instead of failing closed."""
+    cached = _JWKS_CACHE.get(cache_key)
+    if cached and (now - cached[1] < _JWKS_STALE_MAX_SECONDS):
+        return cached[0]
+    return None
+
+
 async def _fetch_jwks_url(cache_key: str, url: str, *, force_refresh: bool = False) -> dict[str, Any]:
     if _TEST_JWKS_OVERRIDE is not None:
         return _TEST_JWKS_OVERRIDE
@@ -172,6 +188,15 @@ async def _fetch_jwks_url(cache_key: str, url: str, *, force_refresh: bool = Fal
     if cached and (now - cached[1] < _JWKS_TTL_SECONDS) and not can_force:
         return cached[0]
 
+    # Negative cache: a fetch just failed. Do NOT queue every request behind the
+    # lock for another full retry ladder — serve stale keys or fail immediately.
+    failed_at = _JWKS_FAILURE_CACHE.get(cache_key)
+    if failed_at is not None and (now - failed_at) < _JWKS_NEGATIVE_TTL_SECONDS:
+        stale = _jwks_stale_fallback(cache_key, now)
+        if stale is not None:
+            return stale
+        raise HTTPException(status_code=503, detail="Unable to verify token (OIDC JWKS unavailable)")
+
     async with _jwks_lock:
         # Double-check inside lock
         now = time.monotonic()
@@ -182,11 +207,17 @@ async def _fetch_jwks_url(cache_key: str, url: str, *, force_refresh: bool = Fal
         )
         if cached and (now - cached[1] < _JWKS_TTL_SECONDS) and not can_force:
             return cached[0]
+        failed_at = _JWKS_FAILURE_CACHE.get(cache_key)
+        if failed_at is not None and (now - failed_at) < _JWKS_NEGATIVE_TTL_SECONDS:
+            stale = _jwks_stale_fallback(cache_key, now)
+            if stale is not None:
+                return stale
+            raise HTTPException(status_code=503, detail="Unable to verify token (OIDC JWKS unavailable)")
         if can_force:
             _JWKS_LAST_FORCE_REFRESH[cache_key] = now
 
         last_exc: Exception | None = None
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=_JWKS_FETCH_TIMEOUT_SECONDS) as client:
             for attempt in range(3):
                 try:
                     resp = await client.get(url)
@@ -196,6 +227,7 @@ async def _fetch_jwks_url(cache_key: str, url: str, *, force_refresh: bool = Fal
                     resp.raise_for_status()
                     data = resp.json()
                     _JWKS_CACHE[cache_key] = (data, time.monotonic())
+                    _JWKS_FAILURE_CACHE.pop(cache_key, None)
                     for old_key in [k for k in _RSA_KEY_CACHE if k[0] == cache_key]:
                         _RSA_KEY_CACHE.pop(old_key, None)
                     return data
@@ -205,6 +237,15 @@ async def _fetch_jwks_url(cache_key: str, url: str, *, force_refresh: bool = Fal
                         await asyncio.sleep(0.25 * (2**attempt))
                         continue
                     break
+        _JWKS_FAILURE_CACHE[cache_key] = time.monotonic()
+        stale = _jwks_stale_fallback(cache_key, time.monotonic())
+        if stale is not None:
+            log.warning(
+                "oidc.jwks_fetch_failed_serving_stale",
+                cache_key=cache_key,
+                error=str(last_exc),
+            )
+            return stale
         log.error("oidc.jwks_fetch_failed", cache_key=cache_key, error=str(last_exc))
         raise HTTPException(status_code=503, detail="Unable to verify token (OIDC JWKS unavailable)")
 

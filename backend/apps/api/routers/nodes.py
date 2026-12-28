@@ -142,6 +142,11 @@ def _get_upload_ingress_semaphore() -> asyncio.Semaphore:
     return sem
 
 _NODE_RATE: dict[str, list[float]] = {}
+# Break the heartbeat->salvage->re-dispatch positive-feedback loop: throttle
+# salvage attempts per session and cap total re-dispatches before failing closed.
+_SALVAGE_LAST_ATTEMPT: dict[str, float] = {}
+_SALVAGE_COOLDOWN_SECONDS = 120.0
+_MAX_SALVAGE_REDISPATCH = 3
 _NODE_SCOPES = ["heartbeat", "jobs", "progress", "upload", "export"]
 _NODE_TOKEN_TTL = timedelta(days=90)
 _NODE_TOKEN_RENEW_THRESHOLD = timedelta(days=45)
@@ -493,7 +498,16 @@ async def _reconcile_dropped_edge_sessions(
 ) -> None:
     from apps.postprocess_worker.edge_salvage import salvage_edge_session
 
+    now_mono = time.monotonic()
     for dropped_id, was_stopped in dropped_for_salvage:
+        key = str(dropped_id)
+        if now_mono - _SALVAGE_LAST_ATTEMPT.get(key, 0.0) < _SALVAGE_COOLDOWN_SECONDS:
+            continue
+        _SALVAGE_LAST_ATTEMPT[key] = now_mono
+        if len(_SALVAGE_LAST_ATTEMPT) > 4096:
+            cutoff = now_mono - 3600
+            for k in [k for k, t in _SALVAGE_LAST_ATTEMPT.items() if t < cutoff]:
+                _SALVAGE_LAST_ATTEMPT.pop(k, None)
         salvaged = False
         try:
             salvaged = await salvage_edge_session(
@@ -518,15 +532,17 @@ async def _reconcile_dropped_edge_sessions(
         async with session_scope() as sdb:
             row = await sdb.get(RecordingSession, dropped_id)
             if row is not None and row.worker_id == node_name and row.status in ("claimed", "recording"):
-                if not row.stop_requested and row.phase != "failover_reassigned":
+                if not row.stop_requested and (row.retry_count or 0) < _MAX_SALVAGE_REDISPATCH:
                     row.status = "pending"
                     row.worker_id = None
                     row.phase = "failover_reassigned"
                     row.heartbeat_at = now
+                    row.retry_count = (row.retry_count or 0) + 1
                     log.warning(
                         "heartbeat.redispatched_dropped_session",
                         session_id=str(dropped_id),
                         node_name=node_name,
+                        attempt=row.retry_count,
                     )
                 else:
                     row.status = "failed"

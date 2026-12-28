@@ -307,6 +307,26 @@ export function streamWithCancelAwareEdgeCache(
   });
 }
 
+// Fail fast when the origin (VPS behind Cloudflare Tunnel) stalls before sending
+// response headers. Without a deadline, every proxied /api/* request hangs until
+// Cloudflare's ~100s edge timeout (524) while the SPA boot skeleton spins forever.
+// The timer is cleared as soon as headers arrive, so SSE and HLS/media bodies keep
+// streaming indefinitely after a fast TTFB.
+const ORIGIN_TTFB_TIMEOUT_MS = 20_000;
+
+async function fetchOriginWithTtfbTimeout(
+  target: URL,
+  init: RequestInit & { duplex?: "half"; cf?: Record<string, unknown> },
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ORIGIN_TTFB_TIMEOUT_MS);
+  try {
+    return await fetch(target, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function jsonError(status: number, detail: string): Response {
   return new Response(JSON.stringify({ detail }), {
     status,
@@ -682,7 +702,7 @@ export default {
     try {
       // Tra thang upstream Response (zero-copy streaming cho SSE va HLS Range 206,
       // giu nguyen status/headers va toi uu CPU time 10ms cua goi Free).
-      let upstream = await fetch(target, init);
+      let upstream = await fetchOriginWithTtfbTimeout(target, init);
       const effectiveSetCookies = [...proxyAuth.setCookies];
       if (
         upstream.status === 401 &&
@@ -710,7 +730,7 @@ export default {
           if (refreshedMeta) {
             retryHeaders.set("X-SK-Session-Meta", refreshedMeta);
           }
-          upstream = await fetch(target, { ...init, headers: retryHeaders });
+          upstream = await fetchOriginWithTtfbTimeout(target, { ...init, headers: retryHeaders });
         }
       }
 
@@ -772,16 +792,20 @@ export default {
       }
       return upstream;
     } catch (err) {
+      const errName = (err as { name?: string } | null)?.name ?? "";
+      const timedOut = errName === "AbortError" || errName === "TimeoutError";
       console.error(
         JSON.stringify({
           component: "worker-proxy",
-          event: "upstream_unreachable",
+          event: timedOut ? "upstream_ttfb_timeout" : "upstream_unreachable",
           method: request.method,
           path: url.pathname,
           error: err instanceof Error ? err.message : String(err),
         }),
       );
-      return jsonError(502, "Upstream origin unreachable");
+      return timedOut
+        ? jsonError(504, "Origin did not respond within 20s (VPS/tunnel stalled)")
+        : jsonError(502, "Upstream origin unreachable");
     }
   },
 

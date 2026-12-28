@@ -31,6 +31,19 @@ function parseBillingMode(raw: unknown): BillingMode | undefined {
 
 const API_KEY_STORAGE_KEY = "streamkeeper.api_key";
 
+const BFF_SESSION_TIMEOUT_MS = 8_000;
+const GEO_451_RELOAD_TS_KEY = "streamkeeper.geo451ReloadTs";
+const GEO_451_RELOAD_COOLDOWN_MS = 30_000;
+
+/** fetch with a hard deadline so a stalled edge/network can never freeze SPA boot. */
+function fetchWithTimeout(input: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(input, { ...init, signal: controller.signal }).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
 let state: BffSessionState = {
   checked: false,
   enabled: false,
@@ -148,22 +161,49 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
       if (!force && bootWin.__skBffBoot) {
         const earlyPromise = bootWin.__skBffBoot;
         delete bootWin.__skBffBoot;
-        res = await earlyPromise;
+        // The inline index.html probe has no deadline of its own; never let a
+        // stalled early fetch block React boot (fall through to the timed fetch).
+        res = await Promise.race([
+          earlyPromise,
+          new Promise<null>((resolve) => {
+            setTimeout(() => resolve(null), BFF_SESSION_TIMEOUT_MS);
+          }),
+        ]);
       }
       if (!res) {
-        res = await fetch("/bff/session", {
-          method: "GET",
-          headers: { Accept: "application/json" },
-          credentials: "same-origin",
-          cache: "no-store",
-        });
+        res = await fetchWithTimeout(
+          "/bff/session",
+          {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            credentials: "same-origin",
+            cache: "no-store",
+          },
+          BFF_SESSION_TIMEOUT_MS,
+        );
       }
       const data = await parseJsonSafe(res);
       if (res.status === 451) {
-        // Region blocked at Edge — reload so the clean HTTP 451 notice renders
-        // instead of falling back to the unconfigured API-key login form.
-        window.location.reload();
-        return state;
+        // Region blocked at Edge — reload ONCE so the clean HTTP 451 notice can
+        // render. Guard with a cooldown: if the document keeps coming from cache
+        // (or geo flaps between PoPs) an unguarded reload loops forever and the
+        // app never paints. After the cooldown, fall through to the normal
+        // unauthenticated state so the UI renders instead of spinning.
+        let lastReloadTs = 0;
+        try {
+          lastReloadTs = Number(sessionStorage.getItem(GEO_451_RELOAD_TS_KEY) ?? "0") || 0;
+        } catch {
+          /* private mode */
+        }
+        if (Date.now() - lastReloadTs > GEO_451_RELOAD_COOLDOWN_MS) {
+          try {
+            sessionStorage.setItem(GEO_451_RELOAD_TS_KEY, String(Date.now()));
+          } catch {
+            /* private mode */
+          }
+          window.location.reload();
+          return state;
+        }
       }
       if (res.status >= 500 && state.checked && state.enabled && state.authenticated) {
         // Transient upstream/Google refresh outage: preserve current authenticated
@@ -220,16 +260,20 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         const legacyKey = turnstileSiteKey ? null : readAndClearLegacyApiKey(false);
         if (legacyKey && legacyKey.trim()) {
           try {
-            const upgrade = await fetch("/bff/login/key", {
-              method: "POST",
-              credentials: "same-origin",
-              headers: {
-                "Content-Type": "application/json",
-                Accept: "application/json",
-                "X-Requested-With": "StreamKeeper",
+            const upgrade = await fetchWithTimeout(
+              "/bff/login/key",
+              {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  "Content-Type": "application/json",
+                  Accept: "application/json",
+                  "X-Requested-With": "StreamKeeper",
+                },
+                body: JSON.stringify({ apiKey: legacyKey.trim() }),
               },
-              body: JSON.stringify({ apiKey: legacyKey.trim() }),
-            });
+              BFF_SESSION_TIMEOUT_MS,
+            );
             const upgradeData = await parseJsonSafe(upgrade);
             if (upgrade.ok && upgradeData?.authenticated === true) {
               authenticated = true;
