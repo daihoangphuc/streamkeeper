@@ -1379,7 +1379,10 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           "#EXT-X-ENDLIST\n";
         const gzipManifestPlain = new TextEncoder().encode(gzipManifestText);
         const gzipEncoded = zlib.gzipSync(Buffer.from(gzipManifestPlain));
-        assert.ok(gzipManifestPlain.byteLength > 2048, "fixture must exceed backend gzip threshold");
+        assert.ok(
+          gzipManifestPlain.byteLength > 2048,
+          "fixture must exceed backend gzip threshold",
+        );
         assert.notEqual(gzipEncoded.byteLength, gzipManifestPlain.byteLength);
         const upstreamGzipManifest = new Response(gzipManifestPlain, {
           status: 200,
@@ -1387,7 +1390,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
             "Content-Type": "application/vnd.apple.mpegurl",
             "Content-Encoding": "gzip",
             "Content-Length": String(gzipEncoded.byteLength),
-            "Vary": "Accept-Encoding",
+            Vary: "Accept-Encoding",
             "Cache-Control": "no-store",
             "X-StreamKeeper-Vod": "1",
           },
@@ -1472,7 +1475,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
                 "Content-Type": "application/vnd.apple.mpegurl",
                 "Content-Encoding": "gzip",
                 "Content-Length": String(gzipEncoded.byteLength),
-                "Vary": "Accept-Encoding",
+                Vary: "Accept-Encoding",
                 "Cache-Control": "no-store",
                 "X-StreamKeeper-Vod": "1",
               },
