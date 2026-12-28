@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1364,15 +1365,70 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           "truncated segment must never be committed to Edge Cache",
         );
 
+        // (c4) Runtime-decoded gzip manifest (e.g. FastAPI gzip .m3u8) keeps the
+        // compressed Content-Encoding/Content-Length headers on the upstream
+        // Response while Workers hands decoded bytes to `upstream.body`.
+        // The tee must not treat that as truncation nor cache stale encoding
+        // headers alongside decoded manifest bytes.
+        const gzipKeyReq = new Request(
+          "https://streamkeeper.loc.cc/media/s-gzip/index.m3u8?exp=9999999999&sig=abc&p=1",
+        );
+        const gzipManifestText =
+          "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n" +
+          "#EXTINF:2.0,\nseg_00000.ts\n".repeat(120) +
+          "#EXT-X-ENDLIST\n";
+        const gzipManifestPlain = new TextEncoder().encode(gzipManifestText);
+        const gzipEncoded = zlib.gzipSync(Buffer.from(gzipManifestPlain));
+        assert.ok(gzipManifestPlain.byteLength > 2048, "fixture must exceed backend gzip threshold");
+        assert.notEqual(gzipEncoded.byteLength, gzipManifestPlain.byteLength);
+        const upstreamGzipManifest = new Response(gzipManifestPlain, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/vnd.apple.mpegurl",
+            "Content-Encoding": "gzip",
+            "Content-Length": String(gzipEncoded.byteLength),
+            "Vary": "Accept-Encoding",
+            "Cache-Control": "no-store",
+            "X-StreamKeeper-Vod": "1",
+          },
+        });
+        const gzipRes = workerMod.streamWithCancelAwareEdgeCache(
+          upstreamGzipManifest,
+          gzipKeyReq,
+          60,
+          fakeCache,
+          fakeCtx,
+          60,
+        );
+        assert.equal(gzipRes.headers.get("content-encoding"), null);
+        assert.equal(gzipRes.headers.get("content-length"), null);
+        assert.deepEqual(
+          [...new Uint8Array(await gzipRes.arrayBuffer())],
+          [...gzipManifestPlain],
+          "gzip manifest must stream decoded manifest bytes instead of aborting as truncated",
+        );
+        await Promise.allSettled(waitPromises);
+        const cachedGzipManifest = await fakeCache.match(gzipKeyReq);
+        assert.ok(cachedGzipManifest, "decoded gzip manifest must commit cleanly to Edge Cache");
+        assert.equal(cachedGzipManifest.headers.get("content-encoding"), null);
+        assert.equal(cachedGzipManifest.headers.get("content-length"), null);
+        assert.deepEqual(
+          [...new Uint8Array(await cachedGzipManifest.arrayBuffer())],
+          [...gzipManifestPlain],
+          "Edge Cache must store plaintext manifest bytes with matching identity headers",
+        );
+
         // (d) Signed finished VOD .m3u8 (X-StreamKeeper-Vod: 1) caches at Edge; live .m3u8 stays uncached
         const origCaches = globalThis.caches;
         const origFetchForWorker = globalThis.fetch;
         const vodManifestUrl = `https://streamkeeper.loc.cc/media/s-vod/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
+        const vodGzipManifestUrl = `https://streamkeeper.loc.cc/media/s-vod-gzip/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
         const liveManifestUrl = `https://streamkeeper.loc.cc/media/s-live/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
         const fmp4InitUrl = `https://streamkeeper.loc.cc/media/s-fmp4/init.mp4?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
         const fmp4SegUrl = `https://streamkeeper.loc.cc/media/s-fmp4/seg_00000.m4s?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
         const exportMp4Url = `https://streamkeeper.loc.cc/media/s-fmp4/final.mp4?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc`;
         let originVodHits = 0;
+        let originVodGzipHits = 0;
         let originLiveHits = 0;
         let originInitHits = 0;
         let originM4sHits = 0;
@@ -1401,6 +1457,23 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
               headers: {
                 "Content-Type": "application/vnd.apple.mpegurl",
                 "Cache-Control": "private, max-age=300",
+                "X-StreamKeeper-Vod": "1",
+              },
+            });
+          }
+          if (href.includes("/s-vod-gzip/index.m3u8")) {
+            originVodGzipHits += 1;
+            // Mirrors FastAPI gzip middleware behind Cloudflare Workers:
+            // headers describe the compressed wire payload while `fetch()` hands
+            // the Worker decoded manifest bytes.
+            return new Response(gzipManifestPlain, {
+              status: 200,
+              headers: {
+                "Content-Type": "application/vnd.apple.mpegurl",
+                "Content-Encoding": "gzip",
+                "Content-Length": String(gzipEncoded.byteLength),
+                "Vary": "Accept-Encoding",
+                "Cache-Control": "no-store",
                 "X-StreamKeeper-Vod": "1",
               },
             });
@@ -1462,6 +1535,36 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           assert.equal(vod2.headers.get("x-streamkeeper-edge-cache"), "HIT");
           assert.match(await vod2.text(), /#EXT-X-ENDLIST/);
           assert.equal(originVodHits, 1, "second VOD .m3u8 request must hit Cloudflare Edge Cache");
+
+          // Gzip-compressed VOD manifest must survive MISS -> Edge Cache -> HIT
+          // without truncation or stale Content-Encoding/Content-Length headers.
+          const vodGzip1 = await workerMod.default.fetch(
+            new Request(vodGzipManifestUrl),
+            workerEnv,
+            fakeCtx,
+          );
+          assert.equal(vodGzip1.status, 200);
+          assert.equal(vodGzip1.headers.get("x-streamkeeper-edge-cache"), "MISS");
+          assert.equal(vodGzip1.headers.get("content-encoding"), null);
+          assert.equal(vodGzip1.headers.get("content-length"), null);
+          assert.equal(await vodGzip1.text(), gzipManifestText);
+          await Promise.allSettled(waitPromises);
+
+          const vodGzip2 = await workerMod.default.fetch(
+            new Request(vodGzipManifestUrl),
+            workerEnv,
+            fakeCtx,
+          );
+          assert.equal(vodGzip2.status, 200);
+          assert.equal(vodGzip2.headers.get("x-streamkeeper-edge-cache"), "HIT");
+          assert.equal(vodGzip2.headers.get("content-encoding"), null);
+          assert.equal(vodGzip2.headers.get("content-length"), null);
+          assert.equal(await vodGzip2.text(), gzipManifestText);
+          assert.equal(
+            originVodGzipHits,
+            1,
+            "decoded gzip VOD .m3u8 must serve subsequent requests from Edge Cache",
+          );
 
           const live1 = await workerMod.default.fetch(
             new Request(liveManifestUrl),

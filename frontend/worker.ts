@@ -161,7 +161,22 @@ export function streamWithCancelAwareEdgeCache(
   const cacheHeaders = buildEdgeCacheHeaders(upstream.headers, ttlSeconds);
   const clientHeaders = buildBrowserMediaHeaders(upstream.headers, browserTtlSeconds, "MISS");
 
-  const rawLength = upstream.headers.get("content-length");
+  // Workers automatically decodes compressed upstream bodies once we read
+  // `upstream.body` (e.g. gzip .m3u8 manifests), but keeps the upstream
+  // Content-Encoding/Content-Length headers describing the compressed wire
+  // payload. Forwarding those stale headers would compare decoded bytes with
+  // the compressed Content-Length (aborting every manifest as "truncated") and
+  // would poison the edge cache with an encoding/length mismatch.
+  const upstreamEncoding = (upstream.headers.get("content-encoding") || "").trim().toLowerCase();
+  const bodyIsDecodedByRuntime = upstreamEncoding !== "" && upstreamEncoding !== "identity";
+  if (bodyIsDecodedByRuntime) {
+    cacheHeaders.delete("content-encoding");
+    cacheHeaders.delete("content-length");
+    clientHeaders.delete("content-encoding");
+    clientHeaders.delete("content-length");
+  }
+
+  const rawLength = bodyIsDecodedByRuntime ? null : upstream.headers.get("content-length");
   const parsedLength = rawLength ? Number(rawLength) : Number.NaN;
   const expectedContentLength =
     Number.isFinite(parsedLength) && parsedLength > 0 ? Math.floor(parsedLength) : null;
