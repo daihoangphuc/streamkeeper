@@ -24,7 +24,7 @@ async def test_every_connection_gets_the_required_pragmas():
         }
     assert pragmas["journal_mode"] == "wal"
     assert pragmas["synchronous"] == 1          # NORMAL
-    assert pragmas["busy_timeout"] == 60000
+    assert pragmas["busy_timeout"] == 10000  # bounded wait: fail fast, no 60s convoy
     assert pragmas["foreign_keys"] == 1
     assert pragmas["temp_store"] == 2           # MEMORY
     assert pragmas["cache_size"] == -4096

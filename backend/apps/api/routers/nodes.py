@@ -501,7 +501,8 @@ async def _reconcile_dropped_edge_sessions(
     now_mono = time.monotonic()
     for dropped_id, was_stopped in dropped_for_salvage:
         key = str(dropped_id)
-        if now_mono - _SALVAGE_LAST_ATTEMPT.get(key, 0.0) < _SALVAGE_COOLDOWN_SECONDS:
+        last_attempt = _SALVAGE_LAST_ATTEMPT.get(key)
+        if last_attempt is not None and now_mono - last_attempt < _SALVAGE_COOLDOWN_SECONDS:
             continue
         _SALVAGE_LAST_ATTEMPT[key] = now_mono
         if len(_SALVAGE_LAST_ATTEMPT) > 4096:

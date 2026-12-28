@@ -25,7 +25,7 @@ _is_sqlite = _database_url.startswith("sqlite+")
 _is_sqlite_memory = _is_sqlite and ":memory:" in _database_url
 _engine_options: dict = {"future": True}
 if _is_sqlite:
-    _engine_options["connect_args"] = {"timeout": 60}
+    _engine_options["connect_args"] = {"timeout": 10}
     if not _is_sqlite_memory:
         # SQLAlchemy 2.1 uses AsyncAdaptedQueuePool(pool_size=5, max_overflow=10)
         # by default for file-backed aiosqlite! Without explicit bounds, api +
@@ -35,12 +35,12 @@ if _is_sqlite:
         _engine_options.update(
             pool_size=_sqlite_pool,
             max_overflow=_sqlite_overflow,
-            pool_timeout=60,
+            pool_timeout=10,
             pool_recycle=1800,
         )
 else:
     _engine_options.update(pool_size=_settings.db_pool_size, max_overflow=_settings.db_max_overflow,
-                           pool_pre_ping=True, pool_recycle=1800, pool_timeout=60)
+                           pool_pre_ping=True, pool_recycle=1800, pool_timeout=10)
 engine = create_async_engine(_database_url, **_engine_options)
 
 if _is_sqlite:
@@ -56,7 +56,7 @@ if _is_sqlite:
         for pragma in (
             "PRAGMA journal_mode=WAL",
             "PRAGMA synchronous=NORMAL",
-            "PRAGMA busy_timeout=60000",
+            "PRAGMA busy_timeout=10000",
             "PRAGMA foreign_keys=ON",
             "PRAGMA temp_store=MEMORY",
             "PRAGMA journal_size_limit=67108864",
