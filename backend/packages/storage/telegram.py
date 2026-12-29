@@ -241,6 +241,34 @@ class TelegramStorage(SignedUrlMixin):
         except Exception as exc:  # noqa: BLE001 - failure accounting must not mask original error
             log.warning("telegram.record_failure_failed", key=key, error=str(exc))
 
+    async def _update_r2_state(
+        self,
+        key: str,
+        state: str,
+        *,
+        err: str | None = None,
+        increment_attempt: bool = False,
+    ) -> None:
+        """Persist R2 segment mirror bookkeeping without ever failing the upload."""
+        try:
+            now = datetime.now(UTC)
+            async with session_scope() as session:
+                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+                obj = (await session.execute(stmt)).scalar_one_or_none()
+                if obj is None:
+                    return
+                obj.r2_state = state
+                if state == "mirrored":
+                    obj.r2_mirrored_at = now
+                    obj.r2_last_error = None
+                elif err:
+                    obj.r2_last_error = _mask_string(err)[:500]
+                if increment_attempt:
+                    obj.r2_attempts = int(obj.r2_attempts or 0) + 1
+                session.add(obj)
+        except Exception as exc:  # noqa: BLE001 - bookkeeping must not break upload
+            log.debug("telegram.r2_state_update_failed", key=key, state=state, error=str(exc))
+
     async def _upload_single(
         self,
         path: str,
@@ -251,8 +279,18 @@ class TelegramStorage(SignedUrlMixin):
         chat_id: str | None = None,
         bot_token: str | None = None,
     ) -> UploadResult:
+        from packages.storage.r2_offload import (
+            get_r2_segments_mode,
+            is_r2_configured,
+            is_r2_early_segment_key,
+            is_r2_segment_key,
+            mirror_early_segment_to_r2,
+        )
+
         filename = key.rsplit("/", 1)[-1]
         is_media_seg = key.lower().endswith((".ts", ".m4s")) or is_safe_hls_init(filename)
+        r2_mode = get_r2_segments_mode(self.settings)
+        r2_configured = is_r2_configured(self.settings)
         if size is None:
             size = await asyncio.to_thread(os.path.getsize, path)
         if sha is None:
@@ -301,6 +339,9 @@ class TelegramStorage(SignedUrlMixin):
                 if uploaded_bot_id:
                     obj.bot_id = str(uploaded_bot_id)
                 obj.state = "uploaded"
+                if r2_mode == "full" and r2_configured and is_r2_segment_key(key):
+                    obj.r2_state = "pending"
+                    obj.r2_last_error = None
                 session.add(obj)
 
             # Resolve file_path once, here at upload time, so playback never pays for
@@ -342,24 +383,31 @@ class TelegramStorage(SignedUrlMixin):
                         except OSError:
                             pass
 
-            # Optional Cloudflare R2 Hot-Tier mirror for first N early HLS segments
-            # (`hot/<key>`, lifecycle-expired in 5d) — zero impact when R2 is unset.
-            from packages.storage.r2_offload import (
-                is_r2_configured,
-                is_r2_early_segment_key,
-                mirror_early_segment_to_r2,
-            )
-
+            # Legacy "early" mode: await mirror of the first N HLS segments at upload.
+            # "full" mode only marks the row pending above; the worker loop mirrors
+            # every segment/init in the background off the critical upload path.
             r2_hot_limit = int(getattr(self.settings, "r2_offload_early_segments", 2) or 0)
             if (
-                r2_hot_limit > 0
+                r2_mode == "early"
+                and r2_configured
+                and r2_hot_limit > 0
                 and is_r2_early_segment_key(key, r2_hot_limit)
-                and is_r2_configured(self.settings)
             ):
+                r2_ok = False
+                r2_err: str | None = None
                 try:
-                    await mirror_early_segment_to_r2(self.settings, path, key)
+                    r2_ok = await mirror_early_segment_to_r2(self.settings, path, key)
+                    if not r2_ok:
+                        r2_err = "mirror_early_segment_to_r2 returned False"
                 except Exception as exc:  # noqa: BLE001
+                    r2_err = str(exc)
                     log.debug("telegram.r2_early_mirror_skipped", key=key, error=str(exc))
+                await self._update_r2_state(
+                    key,
+                    "mirrored" if r2_ok else "failed",
+                    err=r2_err,
+                    increment_attempt=not r2_ok,
+                )
 
             return UploadResult(key=key, size_bytes=size)
         except Exception as e:
@@ -580,6 +628,17 @@ class TelegramStorage(SignedUrlMixin):
                             total_ref_counts[fid] = total_ref_counts.get(fid, 0) + int(cnt)
 
         await self._remove_cache_entries_batch([item.storage_key for item in unique_pending])
+
+        # Mirror lifecycle follows the recording row: remove `hot/<key>` objects
+        # for every deleted segment/init key (best-effort, no-op when R2 unset).
+        try:
+            from packages.storage.r2_offload import delete_r2_hot_segments_best_effort
+
+            await delete_r2_hot_segments_best_effort(
+                self.settings, *(item.storage_key for item in unique_pending)
+            )
+        except Exception as exc:  # noqa: BLE001 - archive deletion remains best-effort
+            log.debug("telegram.r2_delete_skipped", error=str(exc))
 
         local_counts: dict[str, int] = {}
         for item in unique_pending:
@@ -829,6 +888,12 @@ class TelegramStorage(SignedUrlMixin):
                     ]
                 await self._delete_object_rows(pending_objects)
             else:
+                try:
+                    from packages.storage.r2_offload import delete_r2_hot_segments_best_effort
+
+                    await delete_r2_hot_segments_best_effort(self.settings, key)
+                except Exception as exc:  # noqa: BLE001 - best-effort cleanup
+                    log.debug("telegram.r2_delete_skipped", key=key, error=str(exc))
                 obj_id: uuid.UUID | None = None
                 remote_target: tuple[str, int, str | None] | None = None
                 async with session_scope() as session:

@@ -407,6 +407,19 @@ async def prewarm_finalized_recording(
     if not str(video_key).endswith("/index.m3u8"):
         return
     try:
+        from packages.storage.r2_offload import get_r2_segments_mode, is_r2_configured
+
+        if get_r2_segments_mode(settings) == "full" and is_r2_configured(settings):
+            # Full R2 mode: segments are mirrored in the background to R2 and
+            # the edge Worker serves them directly, so warming the VPS cache
+            # at finalize would only compete for WAN/CPU with the mirror pass.
+            log.info(
+                "finalize.prewarm_skipped_r2_full",
+                session_id=str(session_id) if session_id is not None else None,
+                key=video_key,
+            )
+            return
+
         from apps.api.routers._telegram_media import warm_playback_cache
 
         await warm_playback_cache(storage, video_key, settings)

@@ -403,6 +403,11 @@ class TelegramObject(Base):
     file_path_cache: Mapped[str | None] = mapped_column(Text)
     file_path_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     refcount: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    # R2 segment mirror lifecycle: None (not eligible/legacy) | pending | mirrored | failed
+    r2_state: Mapped[str | None] = mapped_column(Text, nullable=True)
+    r2_mirrored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    r2_last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    r2_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -411,6 +416,7 @@ class TelegramObject(Base):
         Index("ix_telegram_objects_sha256", "sha256"),
         Index("ix_telegram_objects_state", "state"),
         Index("ix_telegram_objects_file_id_state", "file_id", "state"),
+        Index("ix_telegram_objects_r2_state", "r2_state"),
     )
 
 

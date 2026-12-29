@@ -750,6 +750,7 @@ async def playback_recording(
                 _cancel_stale_background_tasks,
                 _note_viewer_activity,
                 segment_index_for_time,
+                segment_window_r2_mirrored,
                 warm_playback_cache,
                 warm_seek_cache,
             )
@@ -778,50 +779,65 @@ async def playback_recording(
                         seg_start=seg_start,
                         seg_end=seg_end,
                     )
+                    window = 0 if is_prefetch else 3
+                    target_seg: int | None = None
                     if resolved is not None and resolved > 0:
-                        await warm_seek_cache(
-                            storage,
-                            row.storage_key,
-                            storage.settings,
-                            resolved,
-                            window=0 if is_prefetch else 3,
-                        )
+                        target_seg = int(resolved)
                     elif seg_start is not None and seg_start > 0:
+                        target_seg = int(seg_start)
+                    if target_seg is not None:
+                        if await segment_window_r2_mirrored(
+                            storage, row.storage_key, target_seg, window
+                        ):
+                            return
                         await warm_seek_cache(
                             storage,
                             row.storage_key,
                             storage.settings,
-                            seg_start,
-                            window=0 if is_prefetch else 3,
+                            target_seg,
+                            window=window,
                         )
                     else:
+                        opening_window = 2 if is_prefetch else 6
+                        if await segment_window_r2_mirrored(
+                            storage, row.storage_key, 0, opening_window
+                        ):
+                            return
                         await warm_playback_cache(
                             storage,
                             row.storage_key,
                             storage.settings,
-                            max_segments=2 if is_prefetch else 6,
+                            max_segments=opening_window,
                         )
 
                 _spawn_background_task(_warm_from_resume())
             elif seg_start is not None and seg_start > 0:
-                _spawn_background_task(
-                    warm_seek_cache(
-                        storage,
-                        row.storage_key,
-                        storage.settings,
-                        seg_start,
-                        window=0 if is_prefetch else 3,
+                seek_window = 0 if is_prefetch else 3
+                if not await segment_window_r2_mirrored(
+                    storage, row.storage_key, int(seg_start), seek_window
+                ):
+                    _spawn_background_task(
+                        warm_seek_cache(
+                            storage,
+                            row.storage_key,
+                            storage.settings,
+                            seg_start,
+                            window=seek_window,
+                        )
                     )
-                )
             else:
-                _spawn_background_task(
-                    warm_playback_cache(
-                        storage,
-                        row.storage_key,
-                        storage.settings,
-                        max_segments=2 if is_prefetch else 6,
+                opening_window = 2 if is_prefetch else 6
+                if not await segment_window_r2_mirrored(
+                    storage, row.storage_key, 0, opening_window
+                ):
+                    _spawn_background_task(
+                        warm_playback_cache(
+                            storage,
+                            row.storage_key,
+                            storage.settings,
+                            max_segments=opening_window,
+                        )
                     )
-                )
     else:
         url = await storage.presign_download(row.storage_key)
     return {"url": url, "format": row.format}
@@ -874,13 +890,23 @@ async def seek_hint(
         segment = resolved
     elif has_clip_range and (segment < int(seg_start) or segment > int(seg_end)):
         raise HTTPException(status_code=403, detail="segment out of recording range")
-    from apps.api.routers._telegram_media import warm_ahead_cache, warm_seek_cache
+    from apps.api.routers._telegram_media import (
+        segment_window_r2_mirrored,
+        warm_ahead_cache,
+        warm_seek_cache,
+    )
 
     is_ahead = ahead is True
     is_hover = hover is True
     warm_window = 0 if (is_hover and not is_ahead) else 3
     if has_clip_range:
         warm_window = min(warm_window, max(0, int(seg_end) - int(segment)))
+    # In full R2 mode the edge Worker serves every mirrored segment straight
+    # from R2; waking the VPS origin warm path would only burn CPU/bandwidth.
+    if await segment_window_r2_mirrored(
+        storage, row.storage_key, segment, warm_window
+    ):
+        return Response(status_code=202)
     if is_ahead:
         _spawn_background_task(
             warm_ahead_cache(

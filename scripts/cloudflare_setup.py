@@ -282,16 +282,15 @@ def _ensure_web_analytics(account_id: str, zone_id: str, prod_host: str, token: 
 
 
 def build_r2_lifecycle_rules() -> list[dict[str, Any]]:
-    """Return R2 Free-Tier lifecycle auto-expiration rules so the bucket never exceeds 10 GB."""
+    """Return R2 Free-Tier lifecycle rules for transient prefixes only.
+
+    ``hot/`` is intentionally NOT given a fixed TTL: mirrored segments/init
+    objects follow their recording's lifecycle and are deleted by the backend
+    deletion pipeline (or by the mirror race-deletion cleanup). Auto-expiring
+    ``hot/`` after 5 days would break playback/seek of older archived recordings
+    that are still alive.
+    """
     return [
-        {
-            "id": "streamkeeper-expire-hot-segments-5d",
-            "enabled": True,
-            "conditions": {"prefix": "hot/"},
-            "deleteObjectsTransition": {
-                "condition": {"type": "Age", "maxAge": 5 * 86_400},
-            },
-        },
         {
             "id": "streamkeeper-expire-direct-exports-24h",
             "enabled": True,
@@ -324,7 +323,10 @@ def _ensure_r2_lifecycle_rules(
             token,
             {"rules": rules},
         )
-        return f"applied {len(rules)} lifecycle rules on {bucket_name} (hot/ 5d, exports/ 24h, backups/ 14d)"
+        return (
+            f"applied {len(rules)} lifecycle rules on {bucket_name} "
+            "(exports/ 24h, backups/ 14d; hot/ follows recording deletion)"
+        )
     except RuntimeError as exc:
         return f"skipped/error applying R2 lifecycle rules: {exc}"
 
@@ -481,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
             lambda: _ensure_r2_bucket(account_id, args.r2_bucket, token),
         ),
         (
-            "6/8 Applying Cloudflare R2 Free-Tier Lifecycle Rules (hot/, exports/, backups/)...",
+            "6/8 Applying Cloudflare R2 Lifecycle Rules (exports/, backups/; hot/ follows recording deletion)...",
             lambda: _ensure_r2_lifecycle_rules(account_id, args.r2_bucket, r2_lifecycle, token),
         ),
         (

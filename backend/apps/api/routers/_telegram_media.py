@@ -40,7 +40,12 @@ from packages.db.models import RecordingFile, RecordingSession, TelegramObject
 from packages.db.session import session_scope, storage_key_prefix_filter
 from packages.db.storage_routing import get_session_storage_credentials
 from packages.storage import cache_accounting
-from packages.storage.r2_offload import fetch_r2_thumbnail_to_file, is_r2_thumbnail_key
+from packages.storage.r2_offload import (
+    fetch_r2_thumbnail_to_file,
+    get_r2_segments_mode,
+    is_r2_configured,
+    is_r2_thumbnail_key,
+)
 from packages.storage.telegram import TelegramStorage
 from packages.storage.telegram_client import TelegramClient, TelegramFileTooBigError
 
@@ -85,6 +90,10 @@ _DB_PERSIST_TASKS_MAX = 32
 _DB_PERSIST_RETRY_DELAYS = (0.5, 1.5, 3.0)
 _PREFETCH_RE = re.compile(r"^seg_(\d{5,8})(?:_(?:part|p)(\d+))?\.(?:ts|m4s)$", re.IGNORECASE)
 _HLS_SEG_EXTS = (".ts", ".m4s")
+# Cache-on-repeat: number of cold local-Bot-API hits per (cache_dir, key)
+# before scheduling a background copy into tg_cache. Bounded to cap memory.
+_CACHE_COPY_HITS: OrderedDict[tuple[str, str], int] = OrderedDict()
+_CACHE_COPY_HITS_MAX = 4096
 
 
 def _parse_range_bounds(seg_range: str | tuple[int, int] | None) -> tuple[int, int] | None:
@@ -207,6 +216,87 @@ def _prefix_has_active_viewer(prefix: str) -> bool:
         _ACTIVE_VIEWER_AT.pop(prefix, None)
         return False
     return True
+
+
+def _r2_full_serve_enabled(settings: Settings | None) -> bool:
+    """True when the backend mirrors every segment and the Worker serves R2."""
+    if settings is None:
+        return False
+    try:
+        if not is_r2_configured(settings):
+            return False
+        return get_r2_segments_mode(settings) == "full"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def _mirrored_storage_keys(
+    store: TelegramStorage, keys: list[str]
+) -> set[str]:
+    """Return the subset of ``keys`` already mirrored to R2 (guarded).
+
+    Only meaningful in ``full`` mode + R2 configured: the edge Worker only
+    serves every segment from R2 in that mode, so skipping origin warm purely
+    because a row is mirrored would cause an origin miss in ``early`` mode
+    (edge early limit 2 vs backend early limit 10).
+    """
+    if not keys:
+        return set()
+    if not _r2_full_serve_enabled(getattr(store, "settings", None)):
+        return set()
+    clean = list(dict.fromkeys(k for k in keys if k))
+    if not clean:
+        return set()
+    try:
+        async with session_scope() as session:
+            rows = (
+                await session.execute(
+                    select(TelegramObject.storage_key).where(
+                        TelegramObject.storage_key.in_(clean),
+                        TelegramObject.r2_state == "mirrored",
+                    )
+                )
+            ).scalars().all()
+        return set(rows)
+    except Exception as exc:  # noqa: BLE001 - warm must never fail on lookup
+        log.debug("playback.r2_state_lookup_failed", error=_mask_string(str(exc)))
+        return set()
+
+
+async def segment_window_r2_mirrored(
+    store: TelegramStorage,
+    manifest_key: str,
+    target_segment: int,
+    window: int = 0,
+) -> bool:
+    """True when every uploaded segment in ``[target, target+window]`` is on R2.
+
+    Used by ``/seek-hint`` to avoid waking the VPS origin warm path when the
+    edge Worker can serve the requested window straight from R2.
+    """
+    try:
+        if not _r2_full_serve_enabled(getattr(store, "settings", None)):
+            return False
+        prefix = store.prefix_of(manifest_key)
+        start_idx = max(0, int(target_segment))
+        end_idx = start_idx + max(0, int(window))
+        seg_start = f"{prefix}/seg_{start_idx:05d}"
+        seg_end = f"{prefix}/seg_{end_idx:05d}z"
+        async with session_scope() as session:
+            rows = (
+                await session.execute(
+                    select(TelegramObject.r2_state).where(
+                        TelegramObject.storage_key >= seg_start,
+                        TelegramObject.storage_key <= seg_end,
+                        storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/seg_"),
+                        TelegramObject.state == "uploaded",
+                    )
+                )
+            ).scalars().all()
+        return bool(rows) and all(state == "mirrored" for state in rows)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("playback.r2_window_lookup_failed", error=_mask_string(str(exc)))
+        return False
 
 
 def _cancel_stale_background_tasks(
@@ -861,12 +951,24 @@ def _evict_cache_sync(
 
     files.sort(key=lambda x: x[1])  # oldest accessed first
     target_size = limit_bytes * 0.8
+    cache_root = os.path.abspath(cache_dir)
 
     for path, _atime, size in files:
         if cancel_event is not None and cancel_event.is_set():
             return
         if cache_accounting.snapshot()[1] <= target_size:
             break
+        # Never evict a segment/manifest whose recording prefix currently has
+        # an active viewer: deleting the next queued segment causes a cold
+        # origin miss and rebuffer right in the middle of playback.
+        try:
+            rel = os.path.relpath(os.path.abspath(path), cache_root).replace(os.sep, "/")
+            if not rel.startswith("../") and "/" in rel:
+                prefix = rel.rsplit("/", 1)[0]
+                if _prefix_has_active_viewer(prefix):
+                    continue
+        except ValueError:
+            pass
         try:
             os.remove(path)
         except OSError:
@@ -1305,7 +1407,38 @@ def _schedule_cache_copy(key: str, file_path: str, store: TelegramStorage) -> No
     the whole disk read through Python. After one background copy the object is
     a plain cache hit (and, with Caddy mounted on the same volume, leaves Python
     altogether).
+
+    Cache-on-repeat: the local Bot API volume already serves bytes at disk
+    speed, so copying on the very first cold hit wastes cache space and worker
+    I/O for one-off thumbnails/previews. Only schedule the background copy
+    after ``telegram_cache_copy_on_repeat_min_hits`` cold hits for the same
+    ``(cache_dir, key)``. The hit counter resets once a copy is scheduled so a
+    failed or later-evicted copy has to earn its slot again.
     """
+    try:
+        min_hits = max(
+            1,
+            int(
+                getattr(
+                    getattr(store, "settings", None),
+                    "telegram_cache_copy_on_repeat_min_hits",
+                    2,
+                )
+                or 2
+            ),
+        )
+    except (TypeError, ValueError):
+        min_hits = 2
+    if min_hits > 1:
+        hit_key = (str(store.cache_dir), key)
+        hits = _CACHE_COPY_HITS.get(hit_key, 0) + 1
+        _CACHE_COPY_HITS[hit_key] = hits
+        _CACHE_COPY_HITS.move_to_end(hit_key)
+        while len(_CACHE_COPY_HITS) > _CACHE_COPY_HITS_MAX:
+            _CACHE_COPY_HITS.popitem(last=False)
+        if hits < min_hits:
+            return
+        _CACHE_COPY_HITS.pop(hit_key, None)
     prefix = store.prefix_of(key)
 
     async def _copy() -> None:
@@ -1357,15 +1490,48 @@ async def _write_source_to_partial(
 ) -> str:
     """Copy a Bot API volume file or stream via HTTP into `partial_path`, returning source label."""
     if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
-        await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
+        # Stream the local Bot API volume file in small chunks instead of a
+        # single blocking shutil.copyfile: background warm/prefetch now
+        # publishes first_chunk_ready as soon as chunk 1 is on disk so a
+        # foreground `x-sk-progressive` viewer can cut-through tail it without
+        # waiting for the full 15-18 MB copy. Also enforces client-disconnect
+        # aborts when no reader is attached.
         if inflight is not None:
-            copied_size = await asyncio.to_thread(os.path.getsize, partial_path)
-            if copied_size > 0:
-                async with inflight.cond:
-                    inflight.expected_size = copied_size
-                    inflight.bytes_written = copied_size
-                    inflight.first_chunk_ready.set()
-                    inflight.cond.notify_all()
+            try:
+                local_size = await asyncio.to_thread(os.path.getsize, file_path)
+            except OSError:
+                local_size = 0
+            if local_size > 0:
+                inflight.expected_size = local_size
+        await asyncio.to_thread(os.makedirs, os.path.dirname(partial_path), exist_ok=True)
+        copy_chunk_bytes = _hls_chunk_size_for_key(storage_key or "")
+        src_fh = await asyncio.to_thread(open, file_path, "rb", _DISK_WRITE_BATCH_BYTES)
+        dst_fh = await asyncio.to_thread(open, partial_path, "wb", _DISK_WRITE_BATCH_BYTES)
+        try:
+            while True:
+                if (
+                    should_abort is not None
+                    and (inflight is None or inflight.readers <= 0)
+                    and await should_abort()
+                ):
+                    raise _ClientDisconnectedError("client disconnected during local segment copy")
+                chunk = await asyncio.to_thread(src_fh.read, copy_chunk_bytes)
+                if not chunk:
+                    break
+                if inflight is not None:
+                    await asyncio.to_thread(_write_and_flush_sync, dst_fh, chunk)
+                    async with inflight.cond:
+                        inflight.bytes_written += len(chunk)
+                        if inflight.bytes_written > 0 and not inflight.first_chunk_ready.is_set():
+                            inflight.first_chunk_ready.set()
+                        inflight.cond.notify_all()
+                else:
+                    await asyncio.to_thread(dst_fh.write, chunk)
+        finally:
+            try:
+                await asyncio.to_thread(dst_fh.close)
+            finally:
+                await asyncio.to_thread(src_fh.close)
         return "local_bot_api"
     if storage_key and hasattr(store.client, "note_candidate_token"):
         preferred_token = await _resolve_session_bot_token(storage_key)
@@ -1741,7 +1907,16 @@ async def warm_playback_cache(
     from disk while leaving seek/cold segments free from background contention."""
     prefix = store.prefix_of(manifest_key)
     is_hover_prefetch = max_segments is not None and max_segments <= 2
-    effective_target = 60 if max_segments is None else max(0, int(max_segments))
+    if max_segments is None:
+        try:
+            default_prewarm_target = int(
+                getattr(settings, "telegram_post_finalize_prewarm_max_segments", 8)
+            )
+        except (TypeError, ValueError):
+            default_prewarm_target = 8
+        effective_target = max(0, default_prewarm_target)
+    else:
+        effective_target = max(0, int(max_segments))
 
     # Real video open (not a card hover prefetch): ALWAYS drop stale warm/
     # prefetch/seek jobs from previously viewed recordings BEFORE checking if a
@@ -1805,17 +1980,33 @@ async def warm_playback_cache(
             for init_obj in init_objects:
                 _remember_tg_obj(store, init_obj)
 
+            # In full R2 mode the edge Worker serves mirrored segments directly
+            # from R2, so warming them onto the VPS cache would compete for
+            # origin CPU/bandwidth with zero viewer benefit.
+            if _r2_full_serve_enabled(settings):
+                mirrored = await _mirrored_storage_keys(
+                    store,
+                    [o.storage_key for o in objects]
+                    + [o.storage_key for o in init_objects],
+                )
+                if mirrored:
+                    objects = [o for o in objects if o.storage_key not in mirrored]
+                    init_objects = [o for o in init_objects if o.storage_key not in mirrored]
+                    if not objects:
+                        return
+
             if max_segments is not None:
                 # Explicit bounded window (tests / callers that need one).
                 selected = objects[:max_segments]
                 selected_bytes = sum(o.size_bytes or 0 for o in selected)
             else:
-                # Warm up to 60 opening segments (~15-20 min) without exhausting
-                # 60% of disk or contending with user seeks into later hours.
+                # Warm up to `telegram_post_finalize_prewarm_max_segments`
+                # opening segments (default 8, ~80s) without exhausting 60% of
+                # disk or contending with user seeks into later hours.
                 budget = int(settings.telegram_cache_max_gb * (1024 ** 3) * 0.6)
                 selected = []
                 selected_bytes = 0
-                for obj in objects[:60]:
+                for obj in objects[:effective_target]:
                     size = obj.size_bytes or 0
                     if selected and selected_bytes + size > budget:
                         break
@@ -1982,9 +2173,17 @@ async def warm_seek_cache(
             for obj in objects:
                 _remember_tg_obj(store, obj)
 
-            # Lọc ra các segment chưa có trong cache
+            mirrored: set[str] = set()
+            if _r2_full_serve_enabled(settings):
+                mirrored = await _mirrored_storage_keys(
+                    store, [o.storage_key for o in objects]
+                )
+
+            # Lọc ra các segment chưa có trong cache (và chưa có trên R2 khi full mode)
             to_warm = []
             for obj in objects:
+                if obj.storage_key in mirrored:
+                    continue
                 c_path = store.cache_path_for(obj.storage_key)
                 if not await asyncio.to_thread(os.path.exists, c_path):
                     to_warm.append(obj)
@@ -2088,8 +2287,16 @@ async def warm_ahead_cache(
             for obj in objects:
                 _remember_tg_obj(store, obj)
 
+            mirrored: set[str] = set()
+            if _r2_full_serve_enabled(settings):
+                mirrored = await _mirrored_storage_keys(
+                    store, [o.storage_key for o in objects]
+                )
+
             to_warm = []
             for obj in objects:
+                if obj.storage_key in mirrored:
+                    continue
                 c_path = store.cache_path_for(obj.storage_key)
                 if not await asyncio.to_thread(os.path.exists, c_path):
                     to_warm.append(obj)

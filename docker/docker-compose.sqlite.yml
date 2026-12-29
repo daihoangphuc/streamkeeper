@@ -215,9 +215,20 @@ services:
       R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
       R2_BUCKET: ${R2_BUCKET:-}
+      R2_OFFLOAD_ENABLED: ${R2_OFFLOAD_ENABLED:-true}
       R2_OFFLOAD_THUMBNAILS: ${R2_OFFLOAD_THUMBNAILS:-true}
       R2_OFFLOAD_BACKUPS: ${R2_OFFLOAD_BACKUPS:-true}
       R2_OFFLOAD_EARLY_SEGMENTS: ${R2_OFFLOAD_EARLY_SEGMENTS:-2}
+      # Segment R2 mirror mode: off | early (first N awaited at upload) | full
+      # (every segment/init mirrored in background under R2_OFFLOAD_FULL_MAX_GB).
+      # Pair with the Cloudflare Worker var R2_SEGMENT_MODE=full so the edge
+      # serves every mirrored segment; retention follows recording deletion.
+      R2_OFFLOAD_SEGMENTS_MODE: ${R2_OFFLOAD_SEGMENTS_MODE:-early}
+      R2_OFFLOAD_FULL_MAX_GB: ${R2_OFFLOAD_FULL_MAX_GB:-8.0}
+      R2_OFFLOAD_FULL_CONCURRENCY: ${R2_OFFLOAD_FULL_CONCURRENCY:-1}
+      R2_OFFLOAD_FULL_MAX_ATTEMPTS: ${R2_OFFLOAD_FULL_MAX_ATTEMPTS:-5}
+      R2_MIRROR_INTERVAL_SECONDS: ${R2_MIRROR_INTERVAL_SECONDS:-60.0}
+      R2_MIRROR_BATCH_SIZE: ${R2_MIRROR_BATCH_SIZE:-8}
       R2_OFFLOAD_EXPORTS: ${R2_OFFLOAD_EXPORTS:-true}
       # Optional Secondary S3/Backblaze B2 Free-Tier Off-Site Backup Mirror (3-2-1 DR)
       B2_ENDPOINT_URL: ${B2_ENDPOINT_URL:-}
@@ -242,7 +253,14 @@ services:
       # size it for the actual free SSD capacity instead of hard-coding 20 GiB.
       TELEGRAM_CACHE_MAX_GB: ${TELEGRAM_CACHE_MAX_GB:-20.0}
       TELEGRAM_POST_FINALIZE_PREWARM: ${TELEGRAM_POST_FINALIZE_PREWARM:-true}
+      TELEGRAM_POST_FINALIZE_PREWARM_MAX_SEGMENTS: ${TELEGRAM_POST_FINALIZE_PREWARM_MAX_SEGMENTS:-8}
       TELEGRAM_EARLY_CACHE_SEGMENTS: ${TELEGRAM_EARLY_CACHE_SEGMENTS:-3}
+      # Repeated cold local-Bot-API hits needed before background copy to tg_cache.
+      TELEGRAM_CACHE_COPY_ON_REPEAT_MIN_HITS: ${TELEGRAM_CACHE_COPY_ON_REPEAT_MIN_HITS:-2}
+      # Log-only volume usage warnings (never auto-delete); shared Bot API volume.
+      TELEGRAM_BOT_API_VOLUME_WARN_GB: ${TELEGRAM_BOT_API_VOLUME_WARN_GB:-20.0}
+      TELEGRAM_CACHE_WARN_GB: ${TELEGRAM_CACHE_WARN_GB:-15.0}
+      TELEGRAM_VOLUME_CHECK_INTERVAL_SECONDS: ${TELEGRAM_VOLUME_CHECK_INTERVAL_SECONDS:-3600}
       # Local Bot API orphan-file GC (dry-run mac dinh). Khai bao o day de bien
       # tu docker/.env toi duoc container -- neu chi dat trong ENV_BACKEND ma
       # khong co dong nay thi worker KHONG bao gio thay (xem TELEGRAM_MIN_API_INTERVAL).

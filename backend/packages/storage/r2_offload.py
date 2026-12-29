@@ -72,12 +72,29 @@ def is_r2_thumbnail_key(key: str | None) -> bool:
     return bool(_R2_THUMBNAIL_RE.search(clean))
 
 
+def _clean_r2_key(key: str | None) -> str | None:
+    if not key:
+        return None
+    clean = key.strip().lstrip("/")
+    if not clean or ".." in clean.split("/") or "\\" in clean:
+        return None
+    return clean
+
+
+def is_r2_segment_key(key: str | None) -> bool:
+    """Return True for any HLS media segment (`seg_*.ts/m4s`) or CMAF init (`init*.mp4`)."""
+    clean = _clean_r2_key(key)
+    if not clean:
+        return False
+    return bool(_EARLY_SEG_RE.search(clean) or _INIT_SEG_RE.search(clean))
+
+
 def is_r2_early_segment_key(key: str | None, max_segments: int = 2) -> bool:
     """Return True for CMAF `init*.mp4` or the first `max_segments` HLS `.ts`/`.m4s` segments."""
     if not key or max_segments <= 0:
         return False
-    clean = key.strip().lstrip("/")
-    if not clean or ".." in clean.split("/") or "\\" in clean:
+    clean = _clean_r2_key(key)
+    if not clean:
         return False
     if _INIT_SEG_RE.search(clean):
         return True
@@ -89,6 +106,32 @@ def is_r2_early_segment_key(key: str | None, max_segments: int = 2) -> bool:
     except ValueError:
         return False
     return 0 <= idx < max_segments
+
+
+def r2_segment_content_type(key: str) -> str:
+    """Canonical Content-Type for an HLS segment/init mirrored under `hot/<key>`."""
+    low_key = (key or "").strip().lower()
+    if low_key.endswith(".m4s"):
+        return "video/iso.segment"
+    if low_key.endswith(".mp4"):
+        return "video/mp4"
+    return "video/mp2t"
+
+
+def r2_hot_key(key: str | None) -> str | None:
+    """Return the `hot/<key>` object key used by the edge Worker, or None if unsafe."""
+    clean = _clean_r2_key(key)
+    if not clean or not is_r2_segment_key(clean):
+        return None
+    return f"hot/{clean}"
+
+
+def get_r2_segments_mode(settings: Settings) -> str:
+    """Resolve effective segment offload mode: off | early | full."""
+    if not getattr(settings, "r2_offload_enabled", True):
+        return "off"
+    mode = str(getattr(settings, "r2_offload_segments_mode", "early") or "early").strip().lower()
+    return mode if mode in ("off", "early", "full") else "early"
 
 
 def resolve_r2_endpoint(settings: Settings) -> str | None:
@@ -105,6 +148,8 @@ def resolve_r2_endpoint(settings: Settings) -> str | None:
 
 
 def is_r2_configured(settings: Settings) -> bool:
+    if not getattr(settings, "r2_offload_enabled", True):
+        return False
     endpoint = resolve_r2_endpoint(settings)
     bucket = (getattr(settings, "r2_bucket", "") or "").strip()
     access_key = (getattr(settings, "r2_access_key_id", "") or "").strip()
@@ -741,39 +786,60 @@ async def verify_r2_object_size(settings: Settings, key: str) -> int | None:
         return None
 
 
-async def mirror_early_segment_to_r2(
+async def mirror_segment_to_r2(
     settings: Settings,
     local_path: str,
     key: str,
+    *,
+    cache_control: str = "private, max-age=604800, immutable",
 ) -> bool:
-    """Best-effort mirror of the first N HLS `.ts` segments to R2 `hot/<key>` (auto-expired by lifecycle)."""
-    max_segs = int(getattr(settings, "r2_offload_early_segments", 2) or 0)
-    if max_segs <= 0 or not is_r2_early_segment_key(key, max_segs):
+    """Best-effort mirror of any HLS segment/init to R2 `hot/<key>`.
+
+    Lifetime follows the recording row: objects are removed by the delete
+    pipeline when the recording/clip is deleted (no fixed-TTL lifecycle rule).
+    """
+    hot_key = r2_hot_key(key)
+    if not hot_key:
         return False
     client = build_r2_client(settings)
     if client is None:
         return False
-    hot_key = f"hot/{key.strip().lstrip('/')}"
-    low_key = key.lower()
-    if low_key.endswith(".m4s"):
-        content_type = "video/iso.segment"
-    elif low_key.endswith(".mp4"):
-        content_type = "video/mp4"
-    else:
-        content_type = "video/mp2t"
+    content_type = r2_segment_content_type(key)
     try:
         ok = await client.put_file(
             local_path,
             hot_key,
             content_type,
-            cache_control="private, max-age=432000, immutable",
+            cache_control=cache_control,
         )
         if ok:
-            log.info("r2.early_segment_mirrored", key=hot_key)
+            log.info("r2.segment_mirrored", key=hot_key)
         return ok
     except Exception as exc:  # noqa: BLE001
-        log.warning("r2.early_segment_mirror_error", key=hot_key, err=str(exc))
+        log.warning("r2.segment_mirror_error", key=hot_key, err=str(exc))
         return False
+
+
+async def mirror_early_segment_to_r2(
+    settings: Settings,
+    local_path: str,
+    key: str,
+) -> bool:
+    """Best-effort mirror of the first N HLS segments to R2 `hot/<key>` (early mode)."""
+    if not getattr(settings, "r2_offload_enabled", True):
+        return False
+    max_segs = int(getattr(settings, "r2_offload_early_segments", 2) or 0)
+    if max_segs <= 0 or not is_r2_early_segment_key(key, max_segs):
+        return False
+    ok = await mirror_segment_to_r2(
+        settings,
+        local_path,
+        key,
+        cache_control="private, max-age=432000, immutable",
+    )
+    if ok:
+        log.info("r2.early_segment_mirrored", key=r2_hot_key(key))
+    return ok
 
 
 async def mirror_thumbnail_to_r2(
@@ -859,6 +925,20 @@ async def delete_r2_objects_best_effort(settings: Settings, *keys: str | None) -
     except Exception as exc:  # noqa: BLE001
         log.warning("r2.delete_batch_error", count=len(clean_keys), err=str(exc))
         return 0
+
+
+async def delete_r2_hot_segments_best_effort(
+    settings: Settings, *storage_keys: str | None
+) -> int:
+    """Best-effort cleanup of mirrored `hot/<key>` segment/init objects in R2."""
+    hot_keys = list(
+        dict.fromkeys(
+            hk for k in storage_keys if (hk := r2_hot_key(k)) is not None
+        )
+    )
+    if not hot_keys:
+        return 0
+    return await delete_r2_objects_best_effort(settings, *hot_keys)
 
 
 async def delete_b2_objects_best_effort(settings: Settings, *keys: str | None) -> int:

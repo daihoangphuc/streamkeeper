@@ -24,7 +24,9 @@ from apps.postprocess_worker import (
     finalize,
     maintenance,
     progress,
+    r2_mirror,
     reconcile,
+    storage_hygiene,
     thumbnail,
     window_finalize,
 )
@@ -55,6 +57,17 @@ _update_progress = progress.update_progress
 
 # --- reconcile ---
 telegram_reconcile_loop = reconcile.telegram_reconcile_loop
+
+# --- r2 segment mirror / backfill ---
+r2_mirror_loop = r2_mirror.r2_mirror_loop
+mirror_pending_segments_once = r2_mirror.mirror_pending_segments_once
+mark_recording_for_r2_backfill = r2_mirror.mark_recording_for_r2_backfill
+drain_r2_mirror = r2_mirror.drain_r2_mirror
+
+# --- storage hygiene (volume monitor + file_path_cache backfill) ---
+storage_hygiene_loop = storage_hygiene.storage_hygiene_loop
+volume_usage_once = storage_hygiene.volume_usage_once
+backfill_file_path_cache_once = storage_hygiene.backfill_file_path_cache_once
 
 # --- botapi GC ---
 botapi_gc_loop = botapi_gc.botapi_gc_loop

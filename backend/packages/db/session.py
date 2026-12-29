@@ -523,10 +523,36 @@ async def ensure_schema_compatibility() -> None:
                     sync_conn.execute(
                         sqlalchemy.text("ALTER TABLE telegram_objects ADD COLUMN bot_id TEXT")
                     )
+                if "r2_state" not in to_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE telegram_objects ADD COLUMN r2_state TEXT")
+                    )
+                if "r2_mirrored_at" not in to_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text(
+                            "ALTER TABLE telegram_objects ADD COLUMN r2_mirrored_at DATETIME"
+                        )
+                    )
+                if "r2_last_error" not in to_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE telegram_objects ADD COLUMN r2_last_error TEXT")
+                    )
+                if "r2_attempts" not in to_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text(
+                            "ALTER TABLE telegram_objects ADD COLUMN r2_attempts INTEGER NOT NULL DEFAULT 0"
+                        )
+                    )
                 sync_conn.execute(
                     sqlalchemy.text(
                         "CREATE INDEX IF NOT EXISTS ix_telegram_objects_file_id_state"
                         " ON telegram_objects(file_id, state)"
+                    )
+                )
+                sync_conn.execute(
+                    sqlalchemy.text(
+                        "CREATE INDEX IF NOT EXISTS ix_telegram_objects_r2_state"
+                        " ON telegram_objects(r2_state)"
                     )
                 )
         await conn.run_sync(_check)

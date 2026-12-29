@@ -115,9 +115,23 @@ class Settings(BaseSettings):
     r2_access_key_id: str = ""
     r2_secret_access_key: str = ""
     r2_bucket: str = ""
+    r2_offload_enabled: bool = True
     r2_offload_thumbnails: bool = True
     r2_offload_backups: bool = True
     r2_offload_early_segments: int = 2
+    # Segment mirror strategy:
+    #   "off"   -- never mirror HLS segments/init to R2 (serve from origin only)
+    #   "early" -- legacy behavior: await mirror of the first N segments at upload
+    #   "full"  -- mirror EVERY seg_*.ts/m4s + init*.mp4 in the background so edge
+    #              Workers can serve any seek target from R2 (bounded by max GB).
+    r2_offload_segments_mode: str = "early"
+    # Hard budget for full-mode R2 segment mirroring in GB (0 = unlimited).
+    # Default leaves headroom inside the 10 GB R2 free tier for thumbnails/backups.
+    r2_offload_full_max_gb: float = 8.0
+    r2_offload_full_concurrency: int = 1
+    r2_offload_full_max_attempts: int = 5
+    r2_mirror_interval_seconds: float = 60.0
+    r2_mirror_batch_size: int = 8
     r2_offload_exports: bool = True
 
     # Optional secondary S3-compatible off-site backup mirror (e.g. Backblaze B2 Free 10 GB)
@@ -209,8 +223,19 @@ class Settings(BaseSettings):
     # tg_cache (bounded by the warm window + cache budget) so first playback
     # and hover seeks hit disk. Disable to skip worker-side background copies.
     telegram_post_finalize_prewarm: bool = True
+    # Cap on segments prepared by post-finalize prewarm when no explicit
+    # max_segments is passed (keeps 1-hour recordings from waking 60 segments on
+    # the 1 GB origin at once; /playback can still request larger windows itself).
+    telegram_post_finalize_prewarm_max_segments: int = 8
     # So segment dau moi phien duoc copy san vao tg_cache ngay luc upload (3 x 20s = 60s).
     telegram_early_cache_segments: int = 3
+    # Copy cold local Bot API files into tg_cache only after this many requests
+    # (repeat-viewer promotion) instead of on every one-off cold hit.
+    telegram_cache_copy_on_repeat_min_hits: int = 2
+    # Warn in logs when local Bot API volume / tg_cache exceed these thresholds (GB, 0 = off).
+    telegram_bot_api_volume_warn_gb: float = 20.0
+    telegram_cache_warn_gb: float = 15.0
+    telegram_volume_check_interval_seconds: int = 3600
     # How many segments after the one being served to warm in the background.
     # Keep low: each prefetch is an outbound HTTPS transfer on a 1-core box.
     telegram_prefetch_segments: int = 2
@@ -545,6 +570,28 @@ class Settings(BaseSettings):
             raise ValueError("THUMBNAIL_WEBP_COMPRESSION_LEVEL must be between 0 and 6")
         if self.recorder_max_rendition_attempts < 1:
             raise ValueError("RECORDER_MAX_RENDITION_ATTEMPTS must be >= 1")
+        r2_mode = (self.r2_offload_segments_mode or "early").strip().lower()
+        if r2_mode not in ("off", "early", "full"):
+            raise ValueError(
+                f"R2_OFFLOAD_SEGMENTS_MODE must be one of 'off', 'early', 'full', got {self.r2_offload_segments_mode!r}"
+            )
+        self.r2_offload_segments_mode = r2_mode
+        if self.r2_offload_full_max_gb < 0:
+            raise ValueError("R2_OFFLOAD_FULL_MAX_GB must be >= 0 (0 = unlimited)")
+        if self.r2_offload_full_concurrency < 1:
+            raise ValueError("R2_OFFLOAD_FULL_CONCURRENCY must be >= 1")
+        if self.r2_offload_full_max_attempts < 1:
+            raise ValueError("R2_OFFLOAD_FULL_MAX_ATTEMPTS must be >= 1")
+        if self.r2_mirror_interval_seconds < 1:
+            raise ValueError("R2_MIRROR_INTERVAL_SECONDS must be >= 1")
+        if self.r2_mirror_batch_size < 1:
+            raise ValueError("R2_MIRROR_BATCH_SIZE must be >= 1")
+        if self.telegram_post_finalize_prewarm_max_segments < 0:
+            raise ValueError("TELEGRAM_POST_FINALIZE_PREWARM_MAX_SEGMENTS must be >= 0")
+        if self.telegram_cache_copy_on_repeat_min_hits < 1:
+            raise ValueError("TELEGRAM_CACHE_COPY_ON_REPEAT_MIN_HITS must be >= 1")
+        if self.telegram_volume_check_interval_seconds < 1:
+            raise ValueError("TELEGRAM_VOLUME_CHECK_INTERVAL_SECONDS must be >= 1")
         b_mode = (self.billing_mode or "hidden").strip().lower()
         if b_mode not in ("hidden", "beta", "enabled"):
             raise ValueError(

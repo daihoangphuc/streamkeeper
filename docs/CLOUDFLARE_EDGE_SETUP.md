@@ -51,7 +51,7 @@ python scripts/cloudflare_setup.py --apply --admin-emails "you@example.com"
 2. Đặt Variable `CF_WEB_ANALYTICS_TOKEN=<32-hex-token>` trên Worker `streamkeeper-console` (không cần rebuild frontend!).
 
 ### D. Cloudflare R2 (Free: 10 GB storage, $0 egress) — Thumbnail, Hot Segments, Direct Exports & SQLite Backup
-1. Kích hoạt R2 (Free Tier) trong Cloudflare Dashboard và tạo bucket (hoặc để `scripts/cloudflare_setup.py --apply` tự tạo kèm 3 luật **R2 Lifecycle** tự xoá: `hot/` sau 5 ngày, `exports/` sau 24 giờ, `backups/` sau 14 ngày):
+1. Kích hoạt R2 (Free Tier) trong Cloudflare Dashboard và tạo bucket (hoặc để `scripts/cloudflare_setup.py --apply` tự tạo kèm 2 luật **R2 Lifecycle** cho prefix tạm: `exports/` sau 24 giờ, `backups/` sau 14 ngày). Riêng `hot/` **không** đặt TTL cố định: object được xoá theo vòng đời recording (khi xoá recording/clip hoặc race-deletion lúc mirror) để bản ghi archive còn sống vẫn seek được sau nhiều ngày:
    ```powershell
    npx wrangler r2 bucket create streamkeeper-assets
    ```
@@ -61,15 +61,25 @@ python scripts/cloudflare_setup.py --apply --admin-emails "you@example.com"
    R2_ACCESS_KEY_ID=<r2-s3-api-access-key-id>
    R2_SECRET_ACCESS_KEY=<r2-s3-api-secret-access-key>
    R2_BUCKET=streamkeeper-assets
+   R2_OFFLOAD_ENABLED=true
    R2_OFFLOAD_THUMBNAILS=true
    R2_OFFLOAD_BACKUPS=true
    R2_OFFLOAD_EARLY_SEGMENTS=2
    R2_OFFLOAD_EXPORTS=true
+   # Full mirror (tùy chọn): phản chiếu toàn bộ seg_*.ts/m4s + init*.mp4 nền
+   R2_OFFLOAD_SEGMENTS_MODE=full
+   R2_OFFLOAD_FULL_MAX_GB=8.0
+   R2_MIRROR_INTERVAL_SECONDS=60.0
+   R2_MIRROR_BATCH_SIZE=8
    ```
+   - `R2_OFFLOAD_SEGMENTS_MODE=off|early|full`: `early` giữ hành vi cũ (await N segment đầu lúc upload); `full` chỉ đánh dấu `pending` rồi worker mirror nền dưới budget `R2_OFFLOAD_FULL_MAX_GB` (0 = không giới hạn; mặc định 8 GB chừa chỗ cho thumbnail/backup trong 10 GB free tier). `R2_OFFLOAD_FULL_MAX_ATTEMPTS` (mặc định 5) chặn retry vô hạn.
+   - `R2_OFFLOAD_ENABLED=false` tắt toàn bộ mirror segment ở backend; nên đặt kèm Worker `R2_SEGMENT_MODE=off` để Worker bỏ qua R2 ngay (không probe vô ích) và fallback origin.
+   - Backfill chọn lọc một recording đã có (không quét toàn bộ archive): `python -m apps.r2_backfill <recording_id> [--force] [--drain]` (chạy trong container backend/worker, cwd `backend`).
    *(Tạo R2 API Token quyền `Object Read & Write` chỉ cho bucket `streamkeeper-assets` tại **Dashboard → R2 → Manage R2 API Tokens**.)*
-3. **Phía Cloudflare Worker (phục vụ thẳng thumbnail, `hot/<key>` early HLS segments và `exports/<job_id>.mp4` từ R2 ở Edge với 0 lưu lượng VPS)**:
+3. **Phía Cloudflare Worker (phục vụ thẳng thumbnail, `hot/<key>` HLS segments và `exports/<job_id>.mp4` từ R2 ở Edge với 0 lưu lượng VPS)**:
    - Bỏ comment khối `"r2_buckets"` (và tuỳ chọn `"kv_namespaces"` cho `SK_EDGE_STATE`) trong `frontend/wrangler.jsonc`.
    - Chạy `npx wrangler secret put MEDIA_SIGNING_SECRET` và nhập đúng giá trị `SECRET_KEY` của VPS.
+   - Đặt biến Worker `R2_SEGMENT_MODE=full` (Dashboard → Worker → Settings → Variables, hoặc `vars`; `wrangler.jsonc` bật `"keep_vars": true` nên deploy không xoá biến Dashboard). Mặc định Worker là `early` (chỉ serve `R2_HOT_EARLY_SEGMENTS` segment đầu) — **phải khớp** với backend: backend `R2_OFFLOAD_SEGMENTS_MODE=full` + Worker `R2_SEGMENT_MODE=full`; `off` bỏ qua R2 segment. Nếu Worker vẫn `early` trong khi backend `full`, edge chỉ serve N segment đầu rồi fallback về origin, không lỗi nhưng mất lợi ích.
 4. Xem thêm hướng dẫn sao lưu 3-2-1 với Backblaze B2, Litestream 60s RPO và diễn tập DR hàng tuần tại [`docs/SUSTAINABILITY_GUIDE.md`](SUSTAINABILITY_GUIDE.md).
 
 ### E. Cloudflare WAF (5 Custom Rules) + Edge Rate Limiting (1 Rule)

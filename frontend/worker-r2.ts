@@ -1,9 +1,11 @@
 /**
  * Optional Cloudflare R2 Edge direct-serve helper for signed media assets:
  *  1. Thumbnails & storyboards (`<session>/thumb.webp`, `storyboard.jpg`)
- *  2. Hot-tier early HLS segments (`hot/<session>/seg_00000..00001.ts` by default,
- *     configurable via R2_HOT_EARLY_SEGMENTS; lifecycle-expired in 5d)
- *  3. Direct-to-R2 distributed MP4 exports (`exports/<job_id>.mp4`, lifecycle-expired in 24h)
+ *  2. HLS segments (`hot/<session>/seg_*.ts|m4s`, `init*.mp4`). `R2_SEGMENT_MODE`
+ *     controls lookup: `early` (default, only first `R2_HOT_EARLY_SEGMENTS`),
+ *     `full` (any segment mirrored under `hot/`), or `off`. Objects live as long
+ *     as their recording and are deleted by the backend deletion pipeline.
+ *  3. Direct-to-R2 distributed MP4 exports (`exports/<job_id>.mp4`)
  *
  * When both `R2_ASSETS` (R2 bucket binding) and `MEDIA_SIGNING_SECRET` (= VPS `SECRET_KEY`)
  * are configured on the Cloudflare Worker, valid signed `/media/*` requests are verified with
@@ -41,11 +43,12 @@ export interface R2AssetsEnv {
   R2_ASSETS?: R2BucketLike;
   MEDIA_SIGNING_SECRET?: string;
   R2_HOT_EARLY_SEGMENTS?: string;
+  R2_SEGMENT_MODE?: string;
 }
 
 const R2_THUMB_ASSET_RE = /(?:^|\/)(?:thumb\.(?:webp|jpg|jpeg|png)|storyboard\.jpg)$/i;
-const R2_HOT_EARLY_SEG_RE =
-  /(?:^|\/)(?:seg_0{4,7}[0-9](?:_(?:p|part)\d+)?\.(?:ts|m4s)|init(?:_\d{5,8})?\.mp4)$/i;
+const R2_HOT_SEG_RE =
+  /(?:^|\/)(?:seg_\d{5,8}(?:_(?:p|part)\d+)?\.(?:ts|m4s)|init(?:_\d{5,8})?\.mp4)$/i;
 const R2_EXPORT_MP4_RE = /^exports\/[A-Za-z0-9_-]{8,96}\.mp4$/;
 const SEG_RANGE_RE = /^(\d+)-(\d+)$/;
 const SEG_FILE_INDEX_RE = /^seg_(\d+)(?:_(?:p|part)\d+)?\.(?:ts|m4s)$/i;
@@ -116,7 +119,7 @@ export function resolveR2EdgeAsset(cleanKey: string): R2AssetLookup | null {
   if (R2_THUMB_ASSET_RE.test(cleanKey)) {
     return { kind: "thumb", r2Key: cleanKey };
   }
-  if (R2_HOT_EARLY_SEG_RE.test(cleanKey)) {
+  if (R2_HOT_SEG_RE.test(cleanKey)) {
     return { kind: "hot_segment", r2Key: `hot/${cleanKey}` };
   }
   if (R2_EXPORT_MP4_RE.test(cleanKey)) {
@@ -310,16 +313,21 @@ export async function tryServeSignedR2Asset(
     });
   }
 
-  // Only the first N early segments are mirrored to R2 by the uploader
-  // (backend `r2_offload_early_segments`, default 2). Validly-signed requests
-  // for later segments skip the pointless R2 lookup and fall back to the VPS
-  // origin (finding 18). Invalid signatures were already rejected above.
   if (lookup.kind === "hot_segment") {
-    const segIdx = parseSegmentIndex(cleanKey);
-    if (segIdx !== null) {
-      const parsedLimit = Number.parseInt(env.R2_HOT_EARLY_SEGMENTS ?? "2", 10);
-      const hotLimit = Number.isSafeInteger(parsedLimit) && parsedLimit >= 0 ? parsedLimit : 2;
-      if (segIdx >= hotLimit) return null;
+    const rawMode = (env.R2_SEGMENT_MODE ?? "early").trim().toLowerCase();
+    const segmentMode = rawMode === "off" || rawMode === "full" ? rawMode : "early";
+    if (segmentMode === "off") return null;
+    if (segmentMode !== "full") {
+      // Early mode: only the first N segments are mirrored to R2 by the uploader
+      // (backend `r2_offload_early_segments`, default 2). Validly-signed requests
+      // for later segments skip the pointless R2 lookup and fall back to the VPS
+      // origin (finding 18). Invalid signatures were already rejected above.
+      const segIdx = parseSegmentIndex(cleanKey);
+      if (segIdx !== null) {
+        const parsedLimit = Number.parseInt(env.R2_HOT_EARLY_SEGMENTS ?? "2", 10);
+        const hotLimit = Number.isSafeInteger(parsedLimit) && parsedLimit >= 0 ? parsedLimit : 2;
+        if (segIdx >= hotLimit) return null;
+      }
     }
   }
 
