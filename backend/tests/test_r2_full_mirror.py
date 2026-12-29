@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 
 from apps.api.routers import _telegram_media as tm
 from apps.postprocess_worker import finalize as finalize_module
@@ -32,11 +32,9 @@ from packages.db.models import (
 from packages.db.session import engine, ensure_schema_compatibility, session_scope
 from packages.storage import cache_accounting
 from packages.storage.r2_offload import (
-    delete_r2_hot_segments_best_effort,
     get_r2_segments_mode,
     is_r2_configured,
     is_r2_segment_key,
-    mirror_early_segment_to_r2,
     r2_hot_key,
     r2_segment_content_type,
 )

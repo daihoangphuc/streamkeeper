@@ -2165,7 +2165,10 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       });
       assert.equal(fullRes?.status, 200);
       assert.equal(fullRes?.headers.get("x-streamkeeper-media-source"), "r2-hot-edge");
-      assert.deepEqual(Array.from(new Uint8Array(await fullRes.arrayBuffer())), [0x47, 0x40, 0x00, 0x11]);
+      assert.deepEqual(
+        Array.from(new Uint8Array(await fullRes.arrayBuffer())),
+        [0x47, 0x40, 0x00, 0x11],
+      );
 
       // R2_SEGMENT_MODE=off skips R2 entirely (null -> VPS origin) with zero probes.
       beyondProbes = 0;
@@ -2176,30 +2179,22 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       });
       assert.equal(offRes, null);
       assert.equal(beyondProbes, 0);
-      const offEarlyRes = await r2Mod.tryServeSignedR2Asset(
-        new Request(hotUrl),
-        hotUrl,
-        {
-          R2_ASSETS: countingR2,
-          MEDIA_SIGNING_SECRET: mediaSecret,
-          R2_SEGMENT_MODE: "off",
-        },
-      );
+      const offEarlyRes = await r2Mod.tryServeSignedR2Asset(new Request(hotUrl), hotUrl, {
+        R2_ASSETS: countingR2,
+        MEDIA_SIGNING_SECRET: mediaSecret,
+        R2_SEGMENT_MODE: "off",
+      });
       assert.equal(offEarlyRes, null);
       assert.equal(beyondProbes, 0);
 
       // Unknown mode value falls back to "early" behavior (seg_00005 beyond limit -> skip).
       beyondProbes = 0;
-      const unknownModeRes = await r2Mod.tryServeSignedR2Asset(
-        new Request(beyondUrl),
-        beyondUrl,
-        {
-          R2_ASSETS: countingR2,
-          MEDIA_SIGNING_SECRET: mediaSecret,
-          R2_SEGMENT_MODE: "bogus",
-          R2_HOT_EARLY_SEGMENTS: "2",
-        },
-      );
+      const unknownModeRes = await r2Mod.tryServeSignedR2Asset(new Request(beyondUrl), beyondUrl, {
+        R2_ASSETS: countingR2,
+        MEDIA_SIGNING_SECRET: mediaSecret,
+        R2_SEGMENT_MODE: "bogus",
+        R2_HOT_EARLY_SEGMENTS: "2",
+      });
       assert.equal(unknownModeRes, null);
       assert.equal(beyondProbes, 0);
 
