@@ -224,7 +224,7 @@ services:
       # Pair with the Cloudflare Worker var R2_SEGMENT_MODE=full so the edge
       # serves every mirrored segment; retention follows recording deletion.
       R2_OFFLOAD_SEGMENTS_MODE: ${R2_OFFLOAD_SEGMENTS_MODE:-early}
-      R2_OFFLOAD_FULL_MAX_GB: ${R2_OFFLOAD_FULL_MAX_GB:-8.0}
+      R2_OFFLOAD_FULL_MAX_GB: ${R2_OFFLOAD_FULL_MAX_GB:-2.0}
       R2_OFFLOAD_FULL_CONCURRENCY: ${R2_OFFLOAD_FULL_CONCURRENCY:-1}
       R2_OFFLOAD_FULL_MAX_ATTEMPTS: ${R2_OFFLOAD_FULL_MAX_ATTEMPTS:-5}
       R2_MIRROR_INTERVAL_SECONDS: ${R2_MIRROR_INTERVAL_SECONDS:-60.0}

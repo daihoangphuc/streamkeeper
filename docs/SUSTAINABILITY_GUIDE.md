@@ -45,7 +45,7 @@ docker compose \
   up -d
 ```
 
-- File cấu hình nằm tại `docker/litestream.yml` (`sync-interval: 60s`, giữ snapshot 7 ngày). Khi cần khôi phục sau sự cố mất VPS:
+- File cấu hình nằm tại `docker/litestream.yml` (`sync-interval: 60s`, `snapshot-interval: 24h`, giữ snapshot + WAL 24 giờ — RPO vẫn 60 giây, ~0,9 GB thay vì ~5,9 GB). Khi cần khôi phục sau sự cố mất VPS:
 
 ```bash
 docker run --rm -v streamkeeper_sqlite_data:/data \
@@ -76,12 +76,12 @@ python scripts/verify_sqlite_backup.py --self-test
 ### B. Vòng đời R2 tự động (R2 Lifecycle Rules)
 - Chạy `scripts/cloudflare_setup.py --apply` tự động tạo namespace `streamkeeper-edge-state` và áp dụng luật hết hạn cho các prefix tạm để dung lượng R2 luôn dưới trần **10 GB miễn phí**:
   - `exports/` → tự xoá sau **24 giờ** (file MP4 export trung chuyển).
-  - `backups/` → tự xoá sau **14 ngày** (dump SQLite `.db.gz`).
-  - `hot/` → **không** đặt TTL cố định: object `hot/<storage_key>` sống theo vòng đời recording (xoá cùng recording/clip qua pipeline deletion; race-deletion khi mirror cũng xoá object vừa upload). Nhờ vậy bản ghi cũ còn lưu trữ vẫn phát/seek được thay vì mất segment sau 5 ngày. Dung lượng được khống chế bởi budget `R2_OFFLOAD_FULL_MAX_GB` (mặc định 8 GB) và xoá theo recording.
+  - `backups/` → tự xoá sau **3 ngày** (dump SQLite `.db.gz` mỗi 6 giờ → giữ ~12 bản gần nhất, tiết kiệm ~4,4 GB).
+  - `hot/` → **không** đặt TTL cố định: object `hot/<storage_key>` sống theo vòng đời recording (xoá cùng recording/clip qua pipeline deletion; race-deletion khi mirror cũng xoá object vừa upload). Nhờ vậy bản ghi cũ còn lưu trữ vẫn phát/seek được thay vì mất segment sau 5 ngày. Dung lượng được khống chế bởi budget `R2_OFFLOAD_FULL_MAX_GB` (mặc định 2 GB) và xoá theo recording.
 
 ### C. R2 Hot-Tier & Direct-to-R2 Export (Vượt giới hạn 100 MB Cloudflare Tunnel)
 - **Early HLS segments** (`R2_OFFLOAD_SEGMENTS_MODE=early`, `R2_OFFLOAD_EARLY_SEGMENTS=2`): 2 segment `.ts` đầu tiên được phản chiếu best-effort sang `hot/<key>` trên R2 và phục vụ trực tiếp tại Cloudflare Edge (`X-StreamKeeper-Media-Source: r2-hot-edge`), giảm TTFF xuống mức tối thiểu và tiết kiệm băng thông VPS.
-- **Full HLS mirror** (`R2_OFFLOAD_SEGMENTS_MODE=full` + Worker var `R2_SEGMENT_MODE=full`): upload Telegram chỉ đánh dấu `TelegramObject.r2_state=pending` (không chặn critical path); vòng lặp worker `r2_mirror` mirror nền mọi `seg_*.ts/m4s` + `init*.mp4` dưới budget `R2_OFFLOAD_FULL_MAX_GB` (mặc định 8 GB, 0 = không giới hạn), concurrency 1, tối đa 5 lần thử; Worker serve mọi segment đã mirror từ R2, bỏ qua warm/seek origin khi cả cửa sổ đã mirrored. Retention vẫn theo vòng đời recording (không có lifecycle `hot/` cố định). Backfill chọn lọc: `python -m apps.r2_backfill <recording_id> [--force] [--drain]`.
+- **Full HLS mirror** (`R2_OFFLOAD_SEGMENTS_MODE=full` + Worker var `R2_SEGMENT_MODE=full`): upload Telegram chỉ đánh dấu `TelegramObject.r2_state=pending` (không chặn critical path); vòng lặp worker `r2_mirror` mirror nền mọi `seg_*.ts/m4s` + `init*.mp4` dưới budget `R2_OFFLOAD_FULL_MAX_GB` (mặc định 2 GB, 0 = không giới hạn), concurrency 1, tối đa 5 lần thử; Worker serve mọi segment đã mirror từ R2, bỏ qua warm/seek origin khi cả cửa sổ đã mirrored. Retention vẫn theo vòng đời recording (không có lifecycle `hot/` cố định). Backfill chọn lọc: `python -m apps.r2_backfill <recording_id> [--force] [--drain]`.
 - **Tối ưu VPS 2 vCPU / 1 GB**: prewarm sau finalize mặc định chỉ 8 segment (`TELEGRAM_POST_FINALIZE_PREWARM_MAX_SEGMENTS`, bỏ qua khi full R2), cache-on-repeat copy local Bot API sau `TELEGRAM_CACHE_COPY_ON_REPEAT_MIN_HITS=2` lượt, hủy eviction cho prefix đang có viewer, và cảnh báo log dung lượng `TELEGRAM_BOT_API_VOLUME_WARN_GB=20` / `TELEGRAM_CACHE_WARN_GB=15` (không tự xoá volume).
 - **Direct-to-R2 Distributed Export** (`R2_OFFLOAD_EXPORTS=true`): khi Rust `edge-worker` ghép MP4 xong, API cấp sẵn presigned S3v4 `PUT` URL ngắn hạn (15 phút). Edge worker tải trực tiếp lên `exports/<job_id>.mp4` bằng HTTP client sạch (không rò rỉ `x-node-auth`), vượt hoàn toàn giới hạn body 100 MB của Cloudflare Tunnel Free; nếu lỗi tự động fallback về `/api/v1/nodes/upload-export-file`.
 

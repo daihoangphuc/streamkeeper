@@ -1593,12 +1593,14 @@ def test_r2_lifecycle_rules_keep_hot_follow_recording_lifecycle() -> None:
     rules = mod.build_r2_lifecycle_rules()
     ids = {r["id"] for r in rules}
     assert "streamkeeper-expire-hot-segments-5d" not in ids
+    assert "streamkeeper-expire-old-backups-3d" in ids
+    assert "streamkeeper-expire-old-backups-14d" not in ids
     assert all(r["conditions"].get("prefix") != "hot/" for r in rules)
     by_prefix = {r["conditions"]["prefix"]: r for r in rules}
     assert by_prefix["exports/"]["deleteObjectsTransition"]["condition"]["maxAge"] == 86_400
     assert (
         by_prefix["backups/"]["deleteObjectsTransition"]["condition"]["maxAge"]
-        == 14 * 86_400
+        == 3 * 86_400
     )
 
 

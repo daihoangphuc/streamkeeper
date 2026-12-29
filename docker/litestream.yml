@@ -31,6 +31,8 @@ dbs:
         sign-payload: true
         sync-interval: 60s
         snapshot-interval: 24h
-        retention: 168h
+        # Giữ 24h snapshot + WAL (~0,9 GB) thay vì 168h (~5,9 GB) để bucket R2
+        # nằm gọn trong 10 GB free tier; RPO vẫn là 60s nhờ sync-interval.
+        retention: 24h
         retention-check-interval: 6h
         validation-interval: 12h

@@ -300,11 +300,11 @@ def build_r2_lifecycle_rules() -> list[dict[str, Any]]:
             },
         },
         {
-            "id": "streamkeeper-expire-old-backups-14d",
+            "id": "streamkeeper-expire-old-backups-3d",
             "enabled": True,
             "conditions": {"prefix": "backups/"},
             "deleteObjectsTransition": {
-                "condition": {"type": "Age", "maxAge": 14 * 86_400},
+                "condition": {"type": "Age", "maxAge": 3 * 86_400},
             },
         },
     ]
@@ -325,7 +325,7 @@ def _ensure_r2_lifecycle_rules(
         )
         return (
             f"applied {len(rules)} lifecycle rules on {bucket_name} "
-            "(exports/ 24h, backups/ 14d; hot/ follows recording deletion)"
+            "(exports/ 24h, backups/ 3d; hot/ follows recording deletion)"
         )
     except RuntimeError as exc:
         return f"skipped/error applying R2 lifecycle rules: {exc}"

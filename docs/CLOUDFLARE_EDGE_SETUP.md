@@ -51,7 +51,7 @@ python scripts/cloudflare_setup.py --apply --admin-emails "you@example.com"
 2. Đặt Variable `CF_WEB_ANALYTICS_TOKEN=<32-hex-token>` trên Worker `streamkeeper-console` (không cần rebuild frontend!).
 
 ### D. Cloudflare R2 (Free: 10 GB storage, $0 egress) — Thumbnail, Hot Segments, Direct Exports & SQLite Backup
-1. Kích hoạt R2 (Free Tier) trong Cloudflare Dashboard và tạo bucket (hoặc để `scripts/cloudflare_setup.py --apply` tự tạo kèm 2 luật **R2 Lifecycle** cho prefix tạm: `exports/` sau 24 giờ, `backups/` sau 14 ngày). Riêng `hot/` **không** đặt TTL cố định: object được xoá theo vòng đời recording (khi xoá recording/clip hoặc race-deletion lúc mirror) để bản ghi archive còn sống vẫn seek được sau nhiều ngày:
+1. Kích hoạt R2 (Free Tier) trong Cloudflare Dashboard và tạo bucket (hoặc để `scripts/cloudflare_setup.py --apply` tự tạo kèm 2 luật **R2 Lifecycle** cho prefix tạm: `exports/` sau 24 giờ, `backups/` sau 3 ngày). Riêng `hot/` **không** đặt TTL cố định: object được xoá theo vòng đời recording (khi xoá recording/clip hoặc race-deletion lúc mirror) để bản ghi archive còn sống vẫn seek được sau nhiều ngày:
    ```powershell
    npx wrangler r2 bucket create streamkeeper-assets
    ```
@@ -68,11 +68,11 @@ python scripts/cloudflare_setup.py --apply --admin-emails "you@example.com"
    R2_OFFLOAD_EXPORTS=true
    # Full mirror (tùy chọn): phản chiếu toàn bộ seg_*.ts/m4s + init*.mp4 nền
    R2_OFFLOAD_SEGMENTS_MODE=full
-   R2_OFFLOAD_FULL_MAX_GB=8.0
+   R2_OFFLOAD_FULL_MAX_GB=2.0
    R2_MIRROR_INTERVAL_SECONDS=60.0
    R2_MIRROR_BATCH_SIZE=8
    ```
-   - `R2_OFFLOAD_SEGMENTS_MODE=off|early|full`: `early` giữ hành vi cũ (await N segment đầu lúc upload); `full` chỉ đánh dấu `pending` rồi worker mirror nền dưới budget `R2_OFFLOAD_FULL_MAX_GB` (0 = không giới hạn; mặc định 8 GB chừa chỗ cho thumbnail/backup trong 10 GB free tier). `R2_OFFLOAD_FULL_MAX_ATTEMPTS` (mặc định 5) chặn retry vô hạn.
+   - `R2_OFFLOAD_SEGMENTS_MODE=off|early|full`: `early` giữ hành vi cũ (await N segment đầu lúc upload); `full` chỉ đánh dấu `pending` rồi worker mirror nền dưới budget `R2_OFFLOAD_FULL_MAX_GB` (0 = không giới hạn; mặc định 2 GB chừa chỗ cho thumbnail + Litestream 24h + backup 3 ngày trong 10 GB free tier). `R2_OFFLOAD_FULL_MAX_ATTEMPTS` (mặc định 5) chặn retry vô hạn.
    - `R2_OFFLOAD_ENABLED=false` tắt toàn bộ mirror segment ở backend; nên đặt kèm Worker `R2_SEGMENT_MODE=off` để Worker bỏ qua R2 ngay (không probe vô ích) và fallback origin.
    - Backfill chọn lọc một recording đã có (không quét toàn bộ archive): `python -m apps.r2_backfill <recording_id> [--force] [--drain]` (chạy trong container backend/worker, cwd `backend`).
    *(Tạo R2 API Token quyền `Object Read & Write` chỉ cho bucket `streamkeeper-assets` tại **Dashboard → R2 → Manage R2 API Tokens**.)*

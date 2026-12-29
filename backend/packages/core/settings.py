@@ -126,8 +126,9 @@ class Settings(BaseSettings):
     #              Workers can serve any seek target from R2 (bounded by max GB).
     r2_offload_segments_mode: str = "early"
     # Hard budget for full-mode R2 segment mirroring in GB (0 = unlimited).
-    # Default leaves headroom inside the 10 GB R2 free tier for thumbnails/backups.
-    r2_offload_full_max_gb: float = 8.0
+    # Default 2 GB leaves headroom inside the 10 GB R2 free tier for thumbnails,
+    # 24h Litestream snapshots and 3d SQLite backups.
+    r2_offload_full_max_gb: float = 2.0
     r2_offload_full_concurrency: int = 1
     r2_offload_full_max_attempts: int = 5
     r2_mirror_interval_seconds: float = 60.0
