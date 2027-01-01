@@ -55,6 +55,7 @@ from apps.api.schemas import (
     ExportJobOut,
     MediaUrlOut,
     PlaybackOut,
+    PlaybackQoeIn,
     RecordingBulkDeleteIn,
     RecordingBulkDeleteOut,
     RecordingDeleteOut,
@@ -943,7 +944,111 @@ async def playback_recording(
                 )
     else:
         url = await storage.presign_download(row.storage_key)
-    return {"url": url, "format": row.format}
+    settings = get_settings()
+    sample_rate = (
+        max(0.0, min(1.0, float(getattr(settings, "playback_qoe_sample_rate", 1.0) or 0.0)))
+        if getattr(settings, "playback_qoe_enabled", True)
+        else 0.0
+    )
+    return {"url": url, "format": row.format, "qoe_sample_rate": sample_rate}
+
+
+
+_QOE_SEEN: dict[tuple[str, int], float] = {}
+
+
+@router.post("/{recording_id}/playback-qoe", status_code=204, include_in_schema=False)
+async def playback_qoe(
+    recording_id: UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Client QoE beacon: validate, dedupe, log + metrics. Never DB, never PII.
+
+    Auth + ownership like playback (viewer may report; not a content
+    mutation). Body is size-capped before parsing on the 1 GB box.
+    """
+    ensure_not_suspended(user, request.state.lang)
+    settings = get_settings()
+    if not getattr(settings, "playback_qoe_enabled", True):
+        return Response(status_code=204)
+    await _owned_recording(
+        session, user, recording_id, request.state.lang, allow_admin_inspect=True
+    )
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if content_type != "application/json":
+        raise HTTPException(status_code=415, detail="expected application/json")
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > 16_384:
+            raise HTTPException(status_code=413, detail="qoe payload too large")
+    try:
+        import json as _json
+
+        payload = PlaybackQoeIn.model_validate(_json.loads(body or b"{}"))
+    except Exception:
+        raise HTTPException(status_code=422, detail="invalid qoe payload") from None
+    if payload.view_id:
+        key = (payload.view_id, payload.seq)
+        now = time.monotonic()
+        if key in _QOE_SEEN:
+            return Response(status_code=204)
+        _QOE_SEEN[key] = now
+        if len(_QOE_SEEN) > 4096:
+            for stale in list(_QOE_SEEN)[:1024]:
+                _QOE_SEEN.pop(stale, None)
+    from packages.core import metrics as _m
+
+    engine = payload.engine
+    if payload.startup.click_to_frame_ms is not None:
+        _m.playback_ttff_click_seconds.labels(engine=engine).observe(
+            payload.startup.click_to_frame_ms / 1000.0
+        )
+    if payload.startup.mount_to_ready_ms is not None:
+        _m.playback_ttff_mount_seconds.labels(engine=engine).observe(
+            payload.startup.mount_to_ready_ms / 1000.0
+        )
+    # latency_ms holds cold seeks; buffered_latency_ms the buffered ones.
+    for ms in payload.seeks.latency_ms:
+        _m.playback_seek_seconds.labels(engine=engine, buffered="false").observe(ms / 1000.0)
+    for ms in payload.seeks.buffered_latency_ms:
+        _m.playback_seek_seconds.labels(engine=engine, buffered="true").observe(ms / 1000.0)
+    for ms in payload.stalls.duration_ms:
+        _m.playback_stall_seconds.labels(engine=engine).observe(ms / 1000.0)
+    if payload.stalls.duration_ms:
+        _m.playback_stall_time_seconds_total.labels(engine=engine).inc(
+            sum(payload.stalls.duration_ms) / 1000.0
+        )
+    if payload.watch.play_ms:
+        _m.playback_play_seconds_total.labels(engine=engine).inc(payload.watch.play_ms / 1000.0)
+    if payload.frag.duration_median_ms:
+        _m.playback_frag_duration_seconds.observe(payload.frag.duration_median_ms / 1000.0)
+    if payload.frag.level_switches:
+        _m.playback_level_switches_total.labels(engine=engine).inc(payload.frag.level_switches)
+    for kind, count in (
+        ("fatal", payload.errors.fatal_count),
+        ("network", payload.errors.network_count),
+        ("media", payload.errors.media_count),
+    ):
+        if count:
+            _m.playback_errors_total.labels(engine=engine, kind=kind).inc(count)
+    if payload.final:
+        _m.playback_views_total.labels(
+            engine=engine, outcome=payload.startup.outcome
+        ).inc()
+    log.info(
+        "playback.qoe",
+        recording_id=str(recording_id),
+        view_id=payload.view_id,
+        seq=payload.seq,
+        final=payload.final,
+        reason=payload.reason,
+        engine=engine,
+        qoe=payload.model_dump(),
+    )
+    return Response(status_code=204)
 
 
 @router.post("/{recording_id}/seek-hint", status_code=202, include_in_schema=False)

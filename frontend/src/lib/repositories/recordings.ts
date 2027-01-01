@@ -190,7 +190,7 @@ export const recordingsRepository = {
       signal?: AbortSignal;
       priority?: FetchPriority;
     },
-  ): Promise<{ url: string; format?: string }> {
+  ): Promise<{ url: string; format?: string; qoe_sample_rate?: number }> {
     const query: Record<string, string | boolean> = {};
     if (opts?.prefetch) query.prefetch = true;
     if (
@@ -201,11 +201,14 @@ export const recordingsRepository = {
       query.start_seconds = opts.startSeconds.toFixed(2);
     }
     return (
-      await api.get<{ url: string; format?: string }>(`/api/v1/recordings/${id}/playback`, {
-        query: Object.keys(query).length > 0 ? query : undefined,
-        signal: opts?.signal,
-        priority: opts?.priority,
-      })
+      await api.get<{ url: string; format?: string; qoe_sample_rate?: number }>(
+        `/api/v1/recordings/${id}/playback`,
+        {
+          query: Object.keys(query).length > 0 ? query : undefined,
+          signal: opts?.signal,
+          priority: opts?.priority,
+        },
+      )
     ).data;
   },
 

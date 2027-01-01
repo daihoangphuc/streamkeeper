@@ -59,3 +59,62 @@ worker_heartbeat_timestamp = Gauge(
     "streamkeeper_worker_heartbeat_timestamp_seconds",
     "Unix timestamp of the latest unified worker heartbeat",
 )
+
+
+# Playback QoE (client-measured; labels are low-cardinality enums only --
+# never recording/user ids).
+_QOE_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 15.0, 30.0, 60.0)
+playback_ttff_click_seconds = Histogram(
+    "streamkeeper_playback_ttff_click_seconds",
+    "Play intent to first frame (client measured)",
+    ["engine"],
+    buckets=_QOE_BUCKETS,
+)
+playback_ttff_mount_seconds = Histogram(
+    "streamkeeper_playback_ttff_mount_seconds",
+    "Player mount to ready/first frame (client measured)",
+    ["engine"],
+    buckets=_QOE_BUCKETS,
+)
+playback_seek_seconds = Histogram(
+    "streamkeeper_playback_seek_seconds",
+    "Seek commit to frame at target (client measured)",
+    ["engine", "buffered"],
+    buckets=_QOE_BUCKETS,
+)
+playback_stall_seconds = Histogram(
+    "streamkeeper_playback_stall_seconds",
+    "Rebuffer stall duration (client measured)",
+    ["engine"],
+    buckets=_QOE_BUCKETS,
+)
+playback_frag_duration_seconds = Histogram(
+    "streamkeeper_playback_frag_duration_seconds",
+    "Median HLS fragment duration reported by player",
+    buckets=(1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 15.0, 20.0, 30.0, 60.0),
+)
+playback_views_total = Counter(
+    "streamkeeper_playback_views_total",
+    "Playback views by startup outcome",
+    ["engine", "outcome"],
+)
+playback_play_seconds_total = Counter(
+    "streamkeeper_playback_play_seconds_total",
+    "Client-reported play seconds",
+    ["engine"],
+)
+playback_stall_time_seconds_total = Counter(
+    "streamkeeper_playback_stall_time_seconds_total",
+    "Client-reported stall seconds (rebuffer ratio numerator)",
+    ["engine"],
+)
+playback_errors_total = Counter(
+    "streamkeeper_playback_errors_total",
+    "Client-reported playback errors",
+    ["engine", "kind"],
+)
+playback_level_switches_total = Counter(
+    "streamkeeper_playback_level_switches_total",
+    "Client-reported ABR level switches",
+    ["engine"],
+)
