@@ -61,7 +61,11 @@ from packages.db.session import (
 )
 from packages.storage import get_storage
 from packages.storage.r2_offload import mirror_thumbnail_to_r2
-from packages.storage.telegram_client import TelegramFloodWaitError
+from packages.storage.telegram_client import (
+    TelegramCircuitOpenError,
+    TelegramFloodWaitError,
+    TelegramTransportError,
+)
 
 log = get_logger("postprocess")
 
@@ -387,7 +391,16 @@ def is_finalize_infra_error(exc: BaseException) -> bool:
     outage from permanently failing healthy sessions. Flood-wait has its
     own handler and is not classified here.
     """
-    return isinstance(exc, (OperationalError, ConnectionError, TimeoutError))
+    return isinstance(
+        exc,
+        (
+            OperationalError,
+            ConnectionError,
+            TimeoutError,
+            TelegramTransportError,
+            TelegramCircuitOpenError,
+        ),
+    )
 
 
 async def claim_finalize(session_id: uuid.UUID) -> int:
@@ -752,79 +765,89 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                     session_id=str(session_id),
                 )
 
-            # Thumbnail from the segment nearest 10% in -- decoding one 6s segment
-            # costs nothing, versus seeking into a multi-GB file.
-            # Voi streaming upload, segment o moc 10% thuong da roi khoi dia, nen
-            # chon segment con lai tren dia gan moc do nhat.
-            disk_order = [n for n in segments if n in on_disk]
-            if disk_order:
-                wanted = segments[min(len(segments) - 1, int(len(segments) * 0.1))]
-                probe_name = wanted if wanted in on_disk else disk_order[0]
-                probe_target = os.path.join(sdir, probe_name)
-            else:
-                probe_target = None
+            # Thumbnail/probe chay SONG SONG voi upload segment o duoi:
+            # decode 1 segment (worst-case 240s WebP+JPG) khong con chan
+            # duong du lieu. Segment probe duoc giu lai tren dia cho den
+            # khi task xong (xem guard xoa trong _upload_segment).
+            probe_name: str | None = None
+            async def _thumbnail_and_probe():
+                nonlocal duration, probe_name
+                # Thumbnail from the segment nearest 10% in -- decoding one 6s segment
+                # costs nothing, versus seeking into a multi-GB file.
+                # Voi streaming upload, segment o moc 10% thuong da roi khoi dia, nen
+                # chon segment con lai tren dia gan moc do nhat.
+                disk_order = [n for n in segments if n in on_disk]
+                if disk_order:
+                    wanted = segments[min(len(segments) - 1, int(len(segments) * 0.1))]
+                    probe_name = wanted if wanted in on_disk else disk_order[0]
+                    probe_target = os.path.join(sdir, probe_name)
+                else:
+                    probe_target = None
 
-            if probe_target is not None:
-                # make_thumbnail already decodes the first frame of this segment.
-                # Parse duration/codecs/resolution from that same ffmpeg run
-                # instead of launching a second ffprobe on the same file.
-                # For CMAF fMP4 `.m4s` fragments, prepend the matching `init*.mp4`
-                # so FFmpeg can decode the standalone fragment.
-                thumb_temp_probe: str | None = None
-                effective_probe = probe_target
-                if probe_target.lower().endswith(".m4s"):
-                    local_inits_for_probe = await asyncio.to_thread(hls_init_files, sdir)
-                    seg_m = _SEGMENT_NAME_RE.match(os.path.basename(probe_target))
-                    seg_idx = int(seg_m.group(1)) if seg_m else 0
-                    chosen_init = _select_init_for_segment(local_inits_for_probe, seg_idx)
-                    if chosen_init:
-                        thumb_temp_probe = os.path.join(sdir, ".thumb_probe.mp4")
-                        try:
-                            await asyncio.to_thread(
-                                _concat_init_and_segment,
-                                os.path.join(sdir, chosen_init),
-                                probe_target,
-                                thumb_temp_probe,
-                            )
-                            effective_probe = thumb_temp_probe
-                        except OSError:
-                            thumb_temp_probe = None
-                try:
-                    thumb, thumb_key, thumb_type, thumb_ok, probe = await make_thumbnail(
-                        sdir, base, effective_probe, settings, with_metadata=True
-                    )
-                finally:
-                    if thumb_temp_probe and await asyncio.to_thread(os.path.exists, thumb_temp_probe):
-                        try:
-                            await asyncio.to_thread(os.remove, thumb_temp_probe)
-                        except OSError:
-                            pass
-            else:
-                # Khong con segment nao tren dia (moi thu da luu tru xong).
-                # Thieu thumbnail khong duoc phep lam hong ban ghi.
-                # Dict phai co day du cac khoa ma RecordingFile doc o cuoi
-                # luong (resolution, video_codec, audio_codec); thieu khoa o
-                # day thi KeyError ngay truoc khi commit, bay gio every
-                # streaming-upload session deu bi danh dau "failed" thay vi
-                # hoan tat voi metadata rong.
-                log.warning("finalize.no_local_segment_for_probe", session_id=str(session_id))
-                thumb, thumb_key, thumb_type, thumb_ok = ("", "", "", False)
-                probe = {
-                    "duration": 0.0,
-                    "resolution": None,
-                    "video_codec": None,
-                    "audio_codec": None,
-                }
+                if probe_target is not None:
+                    # make_thumbnail already decodes the first frame of this segment.
+                    # Parse duration/codecs/resolution from that same ffmpeg run
+                    # instead of launching a second ffprobe on the same file.
+                    # For CMAF fMP4 `.m4s` fragments, prepend the matching `init*.mp4`
+                    # so FFmpeg can decode the standalone fragment.
+                    thumb_temp_probe: str | None = None
+                    effective_probe = probe_target
+                    if probe_target.lower().endswith(".m4s"):
+                        local_inits_for_probe = await asyncio.to_thread(hls_init_files, sdir)
+                        seg_m = _SEGMENT_NAME_RE.match(os.path.basename(probe_target))
+                        seg_idx = int(seg_m.group(1)) if seg_m else 0
+                        chosen_init = _select_init_for_segment(local_inits_for_probe, seg_idx)
+                        if chosen_init:
+                            thumb_temp_probe = os.path.join(sdir, ".thumb_probe.mp4")
+                            try:
+                                await asyncio.to_thread(
+                                    _concat_init_and_segment,
+                                    os.path.join(sdir, chosen_init),
+                                    probe_target,
+                                    thumb_temp_probe,
+                                )
+                                effective_probe = thumb_temp_probe
+                            except OSError:
+                                thumb_temp_probe = None
+                    try:
+                        thumb, thumb_key, thumb_type, thumb_ok, probe = await make_thumbnail(
+                            sdir, base, effective_probe, settings, with_metadata=True
+                        )
+                    finally:
+                        if thumb_temp_probe and await asyncio.to_thread(os.path.exists, thumb_temp_probe):
+                            try:
+                                await asyncio.to_thread(os.remove, thumb_temp_probe)
+                            except OSError:
+                                pass
+                else:
+                    # Khong con segment nao tren dia (moi thu da luu tru xong).
+                    # Thieu thumbnail khong duoc phep lam hong ban ghi.
+                    # Dict phai co day du cac khoa ma RecordingFile doc o cuoi
+                    # luong (resolution, video_codec, audio_codec); thieu khoa o
+                    # day thi KeyError ngay truoc khi commit, bay gio every
+                    # streaming-upload session deu bi danh dau "failed" thay vi
+                    # hoan tat voi metadata rong.
+                    log.warning("finalize.no_local_segment_for_probe", session_id=str(session_id))
+                    thumb, thumb_key, thumb_type, thumb_ok = ("", "", "", False)
+                    probe = {
+                        "duration": 0.0,
+                        "resolution": None,
+                        "video_codec": None,
+                        "audio_codec": None,
+                    }
 
-            if not (probe.get("resolution") and probe.get("video_codec") and probe.get("audio_codec")):
-                rust_meta = await asyncio.to_thread(_read_transmuxer_stream_meta, sdir)
-                for key in ("resolution", "video_codec", "audio_codec"):
-                    if not probe.get(key) and rust_meta.get(key):
-                        probe[key] = rust_meta[key]
+                if not (probe.get("resolution") and probe.get("video_codec") and probe.get("audio_codec")):
+                    rust_meta = await asyncio.to_thread(_read_transmuxer_stream_meta, sdir)
+                    for key in ("resolution", "video_codec", "audio_codec"):
+                        if not probe.get(key) and rust_meta.get(key):
+                            probe[key] = rust_meta[key]
 
-            if duration <= 0:
-                # Playlist had no usable #EXTINF -- fall back to probing.
-                duration = int((probe.get("duration") or 0) * len(segments))
+                if duration <= 0:
+                    # Playlist had no usable #EXTINF -- fall back to probing.
+                    duration = int((probe.get("duration") or 0) * len(segments))
+
+                return thumb, thumb_key, thumb_type, thumb_ok, probe
+            thumb_task = asyncio.create_task(_thumbnail_and_probe())
 
             video_key = f"{base}/index.m3u8"
             # Move file by file. Never read a recording into memory: on a 956 MB
@@ -886,23 +909,51 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                     )
                     stored_names.add(init_name)
 
+            # Systemic Telegram failure (flood/circuit/transport): stop the
+            # rest of the batch from even calling storage. Without this,
+            # gather() walks every queued segment through upload_file and
+            # records a DB failure per segment during one outage, holding
+            # the single postprocess slot. Skipped segments stay on scratch;
+            # the durable retry uploads only the missing ones.
+            systemic_abort = asyncio.Event()
+            systemic_abort_logged = False
+
             async def _upload_segment(name: str) -> None:
-                nonlocal bytes_done, done_count, last_written_done, last_written_time
+                nonlocal bytes_done, done_count, last_written_done, last_written_time, systemic_abort_logged
                 seg_path = os.path.join(sdir, name)
                 seg_size = _seg_size(name)
                 seg_mime = "video/iso.segment" if name.lower().endswith(".m4s") else "video/mp2t"
                 async with slots:
-                    if name in uploaded_names:
+                    if systemic_abort.is_set() and name not in uploaded_names:
+                        if not systemic_abort_logged:
+                            systemic_abort_logged = True
+                            log.warning(
+                                "finalize.upload_batch_aborted_systemic",
+                                session_id=str(session_id),
+                                remaining_segments=total - done_count,
+                            )
+                    elif name in uploaded_names:
                         # Lan thu truoc da upload thanh cong segment nay: bo qua
                         # de retry la idempotent (khong gui lai Telegram, khong
                         # tinh nhip 429). Van dem vao progress o duoi.
                         pass
                     elif os.path.exists(seg_path):
-                        await storage.upload_file(
-                            seg_path, f"{base}/{name}", seg_mime, chat_id=user_chat_id, bot_token=user_bot_token
-                        )
+                        try:
+                            await storage.upload_file(
+                                seg_path, f"{base}/{name}", seg_mime, chat_id=user_chat_id, bot_token=user_bot_token
+                            )
+                        except (
+                            TelegramFloodWaitError,
+                            TelegramTransportError,
+                        ):
+                            systemic_abort.set()
+                            raise
                         stored_names.add(name)
-                        if settings.stream_upload_enabled and settings.stream_upload_delete_after:
+                        if (
+                            settings.stream_upload_enabled
+                            and settings.stream_upload_delete_after
+                            and name != probe_name
+                        ):
                             # Giai phong scratch ngay: khong co ly do giu lai mot
                             # ban sao sau khi object da nam an toan tren storage.
                             try:
@@ -959,6 +1010,23 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 return_exceptions=True,
             )
             _errors = [r for r in _results if isinstance(r, BaseException)]
+            if _errors:
+                # Khong de task thumbnail mo coi chay tiep tren scratch khi
+                # batch da abort (flood/circuit) va lease sap duoc nha.
+                thumb_task.cancel()
+                await asyncio.gather(thumb_task, return_exceptions=True)
+            else:
+                thumb, thumb_key, thumb_type, thumb_ok, probe = await thumb_task
+                if (
+                    probe_name
+                    and probe_name in stored_names
+                    and settings.stream_upload_enabled
+                    and settings.stream_upload_delete_after
+                ):
+                    try:
+                        os.remove(os.path.join(sdir, probe_name))
+                    except OSError:
+                        pass
             if _errors:
                 _floods = [e for e in _errors if isinstance(e, TelegramFloodWaitError)]
                 if _floods:

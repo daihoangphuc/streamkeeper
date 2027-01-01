@@ -20,7 +20,7 @@ from packages.media_errors import SubprocessFailedError, SubprocessTimeoutError
 from packages.storage import cache_accounting
 from packages.storage.base import UploadResult
 from packages.storage.signing import SignedUrlMixin
-from packages.storage.telegram_client import TelegramClient
+from packages.storage.telegram_client import TelegramCircuitOpenError, TelegramClient
 from packages.storage.telegram_splitter import split_oversized_segment
 
 log = get_logger(__name__)
@@ -220,6 +220,11 @@ class TelegramStorage(SignedUrlMixin):
         sha: str | None = None,
     ) -> None:
         """Persist failed attempt accounting so reconcile stops retrying forever."""
+        if isinstance(error, TelegramCircuitOpenError):
+            # Fail-fast: no HTTP attempt was made for this key. Recording a
+            # per-segment DB failure here turns one systemic outage into a
+            # write storm across every queued segment.
+            return
         try:
             async with session_scope() as session:
                 stmt = select(TelegramObject).where(TelegramObject.storage_key == key)

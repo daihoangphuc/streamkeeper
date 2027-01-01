@@ -27,7 +27,10 @@ from packages.core.metrics import (
 from packages.core.settings import get_settings
 from packages.db.models import Platform, RecordingFile, RecordingSession, Target, WorkerNode
 from packages.db.session import session_scope
-from packages.storage.telegram_client import TelegramFloodWaitError
+from packages.storage.telegram_client import (
+    TelegramFloodWaitError,
+    TelegramTransportError,
+)
 
 WORKER_ID = os.environ.get("WORKER_ID") or f"recorder-{uuid.uuid4().hex[:8]}"
 log = get_logger("recorder")
@@ -447,10 +450,11 @@ async def _stream_upload_loop(
     ffmpeg khong bao gio mo lai no. Ta van chua lai `stream_upload_keep_tail`
     segment moi nhat lam bien an toan.
 
-    Vi sao can: truoc day dinh dung luong scratch = do dai live x so phien
-    (~12 GB cho 3 stream 3 tieng), va toan bo luu luong upload don vao mot cua
-    so vai phut sau khi live tat. Bay gio dinh dung luong la mot hang so
-    (~keep_tail + vai segment ton dong) va bang thong duoc trai deu.
+    Chong treo: loi RIENG mot segment (poison) khong duoc chan dau hang --
+    segment sau van upload, segment loi bi defer voi backoff mu sau K lan
+    that bai (khong ghi DB failure moi tick, khong xoa file local; finalize
+    thu lai phan con thieu). Loi HE THONG (flood/circuit/transport) thi pause
+    toan loop dung retry_after thay vi poke Telegram dang limit/sap.
     """
     from packages.storage import get_storage
 
@@ -462,10 +466,48 @@ async def _stream_upload_loop(
         return
     uploaded: set[str] = set()
     uploaded_inits: set[str] = set()
+    failures: dict[str, int] = {}
+    defer_until: dict[str, float] = {}
+    poison_max = max(1, int(getattr(settings, "stream_upload_poison_max_failures", 3) or 3))
+    poison_base = max(
+        1.0, float(getattr(settings, "stream_upload_poison_defer_seconds", 60.0) or 60.0)
+    )
+    poison_cap = max(
+        poison_base,
+        float(getattr(settings, "stream_upload_poison_max_defer_seconds", 1800.0) or 1800.0),
+    )
     # Per-session cache: directory mtime invalidates it, so the uploaded set and
     # its ordering are identical to a fresh scandir every tick.
     name_cache: dict[str, tuple[int, list[str]]] = {}
     keep_tail = max(0, int(settings.stream_upload_keep_tail))
+
+    def _note_poison(name: str, exc: Exception) -> None:
+        count = failures.get(name, 0) + 1
+        failures[name] = count
+        if count >= poison_max:
+            defer = min(poison_base * (2 ** min(count - poison_max, 10)), poison_cap)
+            defer_until[name] = time.monotonic() + defer
+            log.warning(
+                "stream_upload.poison_deferred",
+                session_id=str(session_id),
+                name=name,
+                failures=count,
+                defer_seconds=round(defer, 1),
+                err=str(exc),
+            )
+        else:
+            log.warning(
+                "stream_upload.segment_failed",
+                session_id=str(session_id),
+                name=name,
+                failures=count,
+                err=str(exc),
+            )
+
+    def _deferred(name: str) -> bool:
+        until = defer_until.get(name)
+        return until is not None and time.monotonic() < until
+
     while True:
         await asyncio.sleep(settings.stream_upload_interval_seconds)
         try:
@@ -473,7 +515,7 @@ async def _stream_upload_loop(
             # keep init*.mp4 on scratch for finalize thumbnail extraction and
             # transmuxer respawn reuse.
             for init_name in supervisor.init_file_names(sdir):
-                if init_name in uploaded_inits:
+                if init_name in uploaded_inits or _deferred(init_name):
                     continue
                 init_path = os.path.join(sdir, init_name)
                 try:
@@ -482,31 +524,39 @@ async def _stream_upload_loop(
                     continue
                 if init_size <= 0:
                     continue
-                if getattr(storage, "supports_local_path", False):
-                    import shutil
+                try:
+                    if getattr(storage, "supports_local_path", False):
+                        import shutil
 
-                    copy_path = os.path.join(sdir, f".{init_name}.upload_copy")
-                    try:
-                        await asyncio.to_thread(shutil.copyfile, init_path, copy_path)
+                        copy_path = os.path.join(sdir, f".{init_name}.upload_copy")
+                        try:
+                            await asyncio.to_thread(shutil.copyfile, init_path, copy_path)
+                            await storage.upload_file(
+                                copy_path, f"{base}/{init_name}", "video/mp4", chat_id=chat_id, bot_token=bot_token
+                            )
+                        finally:
+                            if os.path.exists(copy_path):
+                                try:
+                                    os.remove(copy_path)
+                                except OSError:
+                                    pass
+                    else:
                         await storage.upload_file(
-                            copy_path, f"{base}/{init_name}", "video/mp4", chat_id=chat_id, bot_token=bot_token
+                            init_path, f"{base}/{init_name}", "video/mp4", chat_id=chat_id, bot_token=bot_token
                         )
-                    finally:
-                        if os.path.exists(copy_path):
-                            try:
-                                os.remove(copy_path)
-                            except OSError:
-                                pass
-                else:
-                    await storage.upload_file(
-                        init_path, f"{base}/{init_name}", "video/mp4", chat_id=chat_id, bot_token=bot_token
-                    )
+                except (TelegramFloodWaitError, TelegramTransportError):
+                    raise
+                except Exception as exc:  # noqa: BLE001 - poison init must not block segments
+                    _note_poison(init_name, exc)
+                    continue
                 uploaded_inits.add(init_name)
+                failures.pop(init_name, None)
+                defer_until.pop(init_name, None)
 
             names = supervisor.segment_names_cached(sdir, name_cache)
             ready = names[: len(names) - keep_tail] if keep_tail else names
             for name in ready:
-                if name in uploaded:
+                if name in uploaded or _deferred(name):
                     continue
                 path = os.path.join(sdir, name)
                 try:
@@ -517,10 +567,18 @@ async def _stream_upload_loop(
                 if size <= 0:
                     continue
                 seg_mime = "video/iso.segment" if name.lower().endswith(".m4s") else "video/mp2t"
-                await storage.upload_file(
-                    path, f"{base}/{name}", seg_mime, chat_id=chat_id, bot_token=bot_token
-                )
+                try:
+                    await storage.upload_file(
+                        path, f"{base}/{name}", seg_mime, chat_id=chat_id, bot_token=bot_token
+                    )
+                except (TelegramFloodWaitError, TelegramTransportError):
+                    raise
+                except Exception as exc:  # noqa: BLE001 - poison segment: defer, keep going
+                    _note_poison(name, exc)
+                    continue
                 uploaded.add(name)
+                failures.pop(name, None)
+                defer_until.pop(name, None)
                 if settings.stream_upload_delete_after:
                     try:
                         os.remove(path)
@@ -529,10 +587,10 @@ async def _stream_upload_loop(
         except asyncio.CancelledError:
             raise
         except TelegramFloodWaitError as exc:
-            # Bot dang bi flood-limit: bam lai sau 5s chi lam keo dai gioi han
-            # cua Telegram (moi lan 429 la mot lan poke them). Nghi dung nhip
-            # Telegram chi dinh (tron 1h) roi thu lai; segment van nguyen tren
-            # scratch va reconcile/finalize se don phan con lai.
+            # Bot dang bi flood-limit / circuit mo: bam lai sau 5s chi lam keo
+            # dai gioi han cua Telegram. Nghi dung nhip Telegram chi dinh roi
+            # thu lai; segment van nguyen tren scratch va reconcile/finalize
+            # se don phan con lai.
             pause = min(float(exc.retry_after or 0.0) or 300.0, 3600.0)
             log.warning(
                 "stream_upload.flood_paused",
@@ -540,6 +598,15 @@ async def _stream_upload_loop(
                 pause_seconds=round(pause, 1),
             )
             await asyncio.sleep(pause)
+        except TelegramTransportError as exc:
+            # Transport sap (DNS/local bot-api chet): nghi ngan thay vi quay
+            # vong 8s poke lien tuc; footage van tren scratch.
+            log.warning(
+                "stream_upload.transport_paused",
+                session_id=str(session_id),
+                err=str(exc),
+            )
+            await asyncio.sleep(60.0)
         except Exception as exc:  # noqa: BLE001
             # Khong bao gio duoc lam gay phien ghi: finalize se don not phan con
             # lai, va telegram_reconcile_loop la luoi an toan cuoi cung.
