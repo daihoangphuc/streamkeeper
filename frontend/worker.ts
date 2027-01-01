@@ -30,6 +30,7 @@ import {
   clearBffSessionOnUpstreamReject,
   handleBffRequest,
   prepareBffApiProxy,
+  recordEdgeBan,
 } from "./worker-bff";
 import {
   type BillingQueueEnv,
@@ -688,6 +689,16 @@ export default {
     if (originGeoBypassToken) {
       headers.set("x-sk-geo-bypass", originGeoBypassToken);
     }
+    // Origin geo middleware fails closed without a country assertion, and
+    // Cloudflare does not guarantee the cf-ipcountry header reaches the
+    // Worker (zone IP Geolocation setting). Forward the country the edge
+    // geo check itself resolved (request.cf.country first), overwriting any
+    // client-supplied value so it cannot be spoofed past the edge.
+    if (geo.country) {
+      headers.set("cf-ipcountry", geo.country);
+    } else {
+      headers.delete("cf-ipcountry");
+    }
     headers.set("x-forwarded-host", url.host);
     headers.set("x-forwarded-proto", url.protocol === "https:" ? "https" : "http");
     const clientIp = request.headers.get("cf-connecting-ip")?.trim();
@@ -747,6 +758,16 @@ export default {
           }
           upstream = await fetchOriginWithTtfbTimeout(target, { ...init, headers: retryHeaders });
         }
+      }
+
+      if (
+        upstream.status === 403 &&
+        upstream.headers.get("x-sk-account-suspended") === "1" &&
+        proxyAuth.sessionEmail
+      ) {
+        const banTask = recordEdgeBan(env, proxyAuth.sessionEmail);
+        if (ctx?.waitUntil) ctx.waitUntil(banTask);
+        else await banTask;
       }
 
       if (

@@ -22,13 +22,28 @@ PROGRESS_SEGMENT_STRIDE = 5
 PROGRESS_MIN_INTERVAL_SECONDS = 2.0
 
 
-async def fail_session(session_id, message: str) -> None:
+async def fail_session(session_id, message: str, attempt: int | None = None) -> bool:
+    """Mark a session failed, fenced by finalize attempt when given.
+
+    A stale finalize attempt (lease already taken over, retry_count moved
+    on) must not fail a healthy session, and no attempt may flip a
+    completed/finished recording back to failed. Returns True when the
+    transition was applied.
+    """
+    conditions = [
+        RecordingSession.id == session_id,
+        RecordingSession.status.not_in(("completed", "finished")),
+    ]
+    if attempt is not None:
+        conditions.append(RecordingSession.status == "finalizing")
+        conditions.append(RecordingSession.retry_count == attempt)
     async with session_scope() as session:
-        await session.execute(
+        result = await session.execute(
             update(RecordingSession)
-            .where(RecordingSession.id == session_id)
+            .where(*conditions)
             .values(status="failed", phase="failed", error_message=message[:500])
         )
+        return (result.rowcount or 0) == 1
 
 
 async def update_progress(
@@ -38,13 +53,20 @@ async def update_progress(
     total: int,
     bytes_done: int,
     bytes_total: int,
+    attempt: int | None = None,
 ) -> None:
     try:
         finalize_queue.touch("finalize", str(session_id))
+        conditions = [RecordingSession.id == session_id]
+        if attempt is not None:
+            # Fencing: a superseded attempt must not refresh the lease or
+            # overwrite progress of the attempt that took over.
+            conditions.append(RecordingSession.status == "finalizing")
+            conditions.append(RecordingSession.retry_count == attempt)
         async with session_scope() as session:
             await session.execute(
                 update(RecordingSession)
-                .where(RecordingSession.id == session_id)
+                .where(*conditions)
                 .values(
                     phase=phase,
                     progress_done=done,

@@ -16,6 +16,7 @@ from packages.adapters.tiktok.parsers import (
     parse_api_live_user_payload,
 )
 from packages.core.logging import get_logger
+from packages.core.net import is_allowed_tiktok_stream_url
 
 log = get_logger("tiktok.strategies")
 
@@ -359,6 +360,26 @@ class WebScraperStrategy(BaseStrategy):
         room_id, _ = await self._resolve_room_id(target.external_username)
         return room_id
 
+    def _filter_renditions(
+        self, renditions: list[StreamRendition], stream_headers: dict[str, str]
+    ) -> list[StreamRendition]:
+        """Drop upstream stream URLs outside the TikTok CDN allowlist.
+
+        The resolver/TikTok response is untrusted input: without this, a
+        poisoned response could point ffmpeg/ffprobe (with the TikTok
+        Cookie header) at internal/metadata hosts. Cookie headers are only
+        attached to allowlisted hosts, which is every survivor here.
+        """
+        extra = getattr(self.client.settings, "tiktok_stream_host_suffixes", "")
+        kept: list[StreamRendition] = []
+        for rendition in renditions:
+            if is_allowed_tiktok_stream_url(rendition.url, extra_suffixes=extra):
+                rendition.headers = dict(stream_headers)
+                kept.append(rendition)
+            else:
+                log.warning("renditions.blocked_stream_host", quality=rendition.quality)
+        return kept
+
     async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
         stream_headers = self.client.stream_headers()
         worker_data: dict | None = None
@@ -380,7 +401,11 @@ class WebScraperStrategy(BaseStrategy):
                 # skip hitting webcast.tiktok.com directly from the VPS IP.
                 if not target.room_id and worker_data and worker_data.get("room_id"):
                     target.room_id = str(worker_data["room_id"])
-                return worker_renditions
+                filtered = self._filter_renditions(worker_renditions, stream_headers)
+                if filtered:
+                    return filtered
+                # All worker URLs were off-allowlist: fall through to the
+                # direct webcast path instead of trusting them.
         except Exception as exc:  # noqa: BLE001
             log.info(
                 "renditions.worker_check_failed",
@@ -437,9 +462,7 @@ class WebScraperStrategy(BaseStrategy):
                 has_cookie=bool(self.client.settings.tiktok_cookie_session),
                 has_proxy=bool(self.client.settings.tiktok_proxy_pool_url),
             )
-        for rendition in renditions:
-            rendition.headers = stream_headers
-        return renditions
+        return self._filter_renditions(renditions, stream_headers)
 
 
 class ManagedProviderStrategy(BaseStrategy):

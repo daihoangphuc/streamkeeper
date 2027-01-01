@@ -1621,15 +1621,19 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           // (e) HMAC-verified canonical 7-day Edge Cache key + x-sk-progressive handshake
           const normSecret = "edge-canonical-cache-signing-secret-32c!";
           const normEnv = { ...workerEnv, MEDIA_SIGNING_SECRET: normSecret };
+          // Non-range prefix grants are manifest-bound; bare p=1 is rejected.
           const signPrefix = (prefix, exp) =>
-            crypto.createHmac("sha256", normSecret).update(`prefix:${prefix}:${exp}`).digest("hex");
+            crypto
+              .createHmac("sha256", normSecret)
+              .update(`prefix:${prefix}:${exp}:manifest:index.m3u8`)
+              .digest("hex");
           const exp1 = Math.floor(Date.now() / 1000) + 1800;
           const exp2 = Math.floor(Date.now() / 1000) + 3600;
           const sig1 = signPrefix("s-norm", exp1);
           const sig2 = signPrefix("s-norm", exp2);
-          const normUrl1 = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp1}&sig=${sig1}&p=1`;
-          const normUrl2 = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=${sig2}&p=1`;
-          const badNormUrl = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=tampered&p=1`;
+          const normUrl1 = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp1}&sig=${sig1}&p=1&m=index.m3u8`;
+          const normUrl2 = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=${sig2}&p=1&m=index.m3u8`;
+          const badNormUrl = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=tampered&p=1&m=index.m3u8`;
 
           const n1 = await workerMod.default.fetch(new Request(normUrl1), normEnv, fakeCtx);
           assert.equal(n1.status, 200);
@@ -1954,7 +1958,13 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       bff.resetBffRateLimits();
 
       const sealed = await bff.sealJson(
-        { mode: "api_key", token: "sk_live_revoke", email: "user@example.com", exp: 9_999_999_999 },
+        {
+          mode: "api_key",
+          token: "sk_live_revoke",
+          email: "user@example.com",
+          exp: 9_999_999_999,
+          createdAt: Math.floor(Date.now() / 1000),
+        },
         SECRET,
       );
       const cookieHeader = `__Host-sk_session=${sealed}`;
@@ -1999,7 +2009,13 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const emailHash = crypto.createHash("sha256").update("banned@example.com").digest("hex");
       kvMap.set(`ban:email:${emailHash}`, "1");
       const bannedCookie = `__Host-sk_session=${await bff.sealJson(
-        { mode: "api_key", token: "sk_banned", email: "Banned@Example.com", exp: 9_999_999_999 },
+        {
+          mode: "api_key",
+          token: "sk_banned",
+          email: "Banned@Example.com",
+          exp: 9_999_999_999,
+          createdAt: Math.floor(Date.now() / 1000),
+        },
         SECRET,
       )}`;
       const bannedProxy = await bff.prepareBffApiProxy(
@@ -2347,21 +2363,31 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           }),
           geoEnv,
         );
-        assert.equal(badUnlock.status, 451);
+        assert.equal(badUnlock.status, 451, "GET geo-unlock (secret in query) is rejected");
+        const badPostUnlock = await w.default.fetch(
+          new Request("https://app.example.com/bff/geo-unlock", {
+            method: "POST",
+            headers: { "CF-IPCountry": "VN", "Content-Type": "application/json" },
+            body: JSON.stringify({ key: "wrong-key" }),
+          }),
+          geoEnv,
+        );
+        assert.equal(badPostUnlock.status, 451);
 
         // (f) Valid unlock key sets HttpOnly __Host-sk_geo_bypass cookie & redirects to /login
         const goodUnlock = await w.default.fetch(
-          new Request(
-            `https://app.example.com/bff/geo-unlock?key=${encodeURIComponent(geoEnv.GEO_BYPASS_SECRET)}`,
-            { headers: { "CF-IPCountry": "VN" } },
-          ),
+          new Request("https://app.example.com/bff/geo-unlock", {
+            method: "POST",
+            headers: { "CF-IPCountry": "VN", "Content-Type": "application/json" },
+            body: JSON.stringify({ key: geoEnv.GEO_BYPASS_SECRET }),
+          }),
           geoEnv,
         );
-        assert.equal(goodUnlock.status, 302);
-        assert.equal(goodUnlock.headers.get("location"), "https://app.example.com/login");
+        assert.equal(goodUnlock.status, 200);
         assert.equal(goodUnlock.headers.get("referrer-policy"), "no-referrer");
         const setCookie = goodUnlock.headers.get("set-cookie") || "";
-        assert.match(setCookie, /__Host-sk_geo_bypass=\d+\.[a-f0-9]{64}/);
+        assert.match(setCookie, /__Host-sk_geo_bypass=\d+\.[a-f0-9]{32}\.[a-f0-9]{64}/);
+        assert.match(setCookie, /Max-Age=604800/, "geo bypass cookie is 7 days");
         const cookiePair = setCookie.split(";")[0];
 
         // (g) Subsequent VN request with valid bypass cookie passes & signs X-SK-Geo-Bypass for origin
@@ -3624,13 +3650,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
             "https://pl999999.effectivegatecpm.com/abcdef1234567890/invoke.js",
         };
         const unlockRes = await w.default.fetch(
-          new Request(
-            `https://streamkeeper.loc.cc/bff/geo-unlock?key=${geoAdsEnv.GEO_BYPASS_SECRET}`,
-            { headers: { "CF-IPCountry": "VN" } },
-          ),
+          new Request("https://streamkeeper.loc.cc/bff/geo-unlock", {
+            method: "POST",
+            headers: { "CF-IPCountry": "VN", "Content-Type": "application/json" },
+            body: JSON.stringify({ key: geoAdsEnv.GEO_BYPASS_SECRET }),
+          }),
           geoAdsEnv,
         );
-        assert.equal(unlockRes.status, 302);
+        assert.equal(unlockRes.status, 200);
         const geoCookie = (unlockRes.headers.get("set-cookie") || "").split(";")[0];
         assert.match(geoCookie, /^__Host-sk_geo_bypass=/);
 

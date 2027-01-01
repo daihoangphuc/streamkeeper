@@ -30,7 +30,7 @@ from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import Settings, get_settings
 from packages.db.models import RecordingFile, TelegramObject
 from packages.db.recording_windows import parse_seg_index
-from packages.db.session import session_scope, storage_key_prefix_filter
+from packages.db.session import session_scope, storage_key_prefix_filter, write_session_scope
 from packages.storage import get_storage
 from packages.storage.r2_offload import (
     delete_r2_hot_segments_best_effort,
@@ -184,7 +184,7 @@ async def _update_mirror_result(
             r2_state="failed",
             r2_last_error=(_mask_string(error) if error else "r2 mirror failed")[:500],
         )
-    async with session_scope() as session:
+    async with write_session_scope() as session:
         res = await session.execute(
             update(TelegramObject)
             .where(
@@ -432,17 +432,25 @@ async def mark_recording_for_r2_backfill(
             if not force and r2_state == "mirrored":
                 continue
             ids.append(obj_id)
-        for start in range(0, len(ids), 500):
-            chunk = ids[start : start + 500]
-            await session.execute(
-                update(TelegramObject)
-                .where(TelegramObject.id.in_(chunk))
-                .values(
-                    r2_state="pending",
-                    r2_attempts=0,
-                    r2_last_error=None,
+    # Write phase rieng (BEGIN IMMEDIATE, chi update theo id da loc): khong
+    # giu write lock qua vong quet Python, khong dinh BUSY_SNAPSHOT. Dieu
+    # kien state='uploaded' giu nguyen y nghia cua ban doc truoc do.
+    if ids:
+        async with write_session_scope() as session:
+            for start in range(0, len(ids), 500):
+                chunk = ids[start : start + 500]
+                await session.execute(
+                    update(TelegramObject)
+                    .where(
+                        TelegramObject.id.in_(chunk),
+                        TelegramObject.state == "uploaded",
+                    )
+                    .values(
+                        r2_state="pending",
+                        r2_attempts=0,
+                        r2_last_error=None,
+                    )
                 )
-            )
     log.info("r2.backfill_marked", recording_id=str(rid), count=len(ids), force=force)
     return len(ids)
 

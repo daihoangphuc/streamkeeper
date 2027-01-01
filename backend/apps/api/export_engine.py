@@ -37,6 +37,17 @@ _ACTIVE_EXPORT_TASKS: set[asyncio.Task[Any]] = set()
 _ACTIVE_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 _HW_ENCODER_CACHE: str | None | bool = None  # None=unprobed, False=software-only
 
+# Re-encode fallback runs inside the API container (256m / 0.75 CPU), so cap
+# the output at 1080p-class pixels: no side may exceed 1920 px, aspect ratio
+# preserved. Portrait 1080x1920 (TikTok) and landscape 1920x1080 pass through
+# unchanged; 4K sources scale down instead of letting x264 allocate 4K frame
+# buffers. force_divisible_by=2 also fixes odd dimensions that libx264
+# (yuv420p) would otherwise reject outright.
+EXPORT_REENCODE_SCALE_FILTER = (
+    "scale=w='if(gt(iw,1920),1920,iw)':h='if(gt(ih,1920),1920,ih)'"
+    ":force_original_aspect_ratio=decrease:force_divisible_by=2"
+)
+
 
 def spawn_background_task(coro: Awaitable[Any]) -> asyncio.Task[Any]:
     """Create a background task and retain a strong reference until completion."""
@@ -163,11 +174,19 @@ def export_reencode_args(
     *,
     allow_http: bool = False,
 ) -> list[str]:
-    """Build ffmpeg fallback argv when video stream copy fails."""
+    """Build ffmpeg fallback argv when video stream copy fails.
+
+    Single-threaded decode+encode with the ``superfast`` preset: this path
+    runs in the 256m API container after two copy attempts already failed,
+    so bounded RAM/CPU beats encode speed (``-threads 0`` let x264 spawn a
+    thread pool sized to the host and allocate per-thread frame buffers).
+    Trade-off: a long re-encode takes longer; the export slot is 1 anyway
+    and playback/recording keep their CPU.
+    """
     video_args = (
         ["-c:v", hw_encoder]
         if hw_encoder and hw_encoder.startswith("h264_")
-        else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+        else ["-c:v", "libx264", "-preset", "superfast", "-crf", "23"]
     )
     return [
         "ffmpeg",
@@ -180,8 +199,13 @@ def export_reencode_args(
         "ts,m3u8,m4s,mp4",
         "-protocol_whitelist",
         _ffmpeg_input_protocol_whitelist(playlist, allow_http=allow_http),
+        # Input option: cap decoder frame-threading buffers too.
+        "-threads",
+        "1",
         "-i",
         playlist,
+        "-vf",
+        EXPORT_REENCODE_SCALE_FILTER,
         *video_args,
         "-c:a",
         "aac",
@@ -190,7 +214,7 @@ def export_reencode_args(
         "-movflags",
         "+faststart",
         "-threads",
-        "0",
+        "1",
         "-max_muxing_queue_size",
         "1024",
         "-f",

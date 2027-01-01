@@ -341,8 +341,23 @@ pub fn verify_media_access_parts(
                 }
                 format!("prefix:{prefix}:{exp_i}:{start_i}-{end_i}")
             }
+        } else if let Some(raw_m) = m_param.map(str::trim).filter(|s| !s.is_empty()) {
+            // Manifest-bound grant (no range): only this manifest plus
+            // segment/init siblings, never storyboard/thumbnail/other
+            // manifests in the same directory.
+            if !is_safe_manifest_name(raw_m) {
+                return false;
+            }
+            let filename = clean_key.rsplit('/').next().unwrap_or("");
+            let is_segment = parse_ts_segment_index(clean_key).is_some();
+            let is_init_mp4 = is_hls_init_name(filename);
+            if filename != raw_m && !is_segment && !is_init_mp4 {
+                return false;
+            }
+            format!("prefix:{prefix}:{exp_i}:manifest:{raw_m}")
         } else {
-            format!("prefix:{}:{exp_i}", prefix)
+            // Bare prefix grants are no longer accepted.
+            return false;
         }
     } else {
         format!("{clean_key}:{exp_i}:{}", if is_dl { 1 } else { 0 })
@@ -429,11 +444,28 @@ mod tests {
             exp + 1
         ));
 
-        // Prefix signature matches any sibling segment under same directory
-        let psig = sign_for_test(&format!("prefix:tiktok/u/s:{exp}"), secret);
-        let pq = parse_query_last(&format!("exp={exp}&sig={psig}&p=1"));
+        // Manifest-bound prefix signature matches segment siblings only
+        let psig = sign_for_test(&format!("prefix:tiktok/u/s:{exp}:manifest:index.m3u8"), secret);
+        let pq = parse_query_last(&format!("exp={exp}&sig={psig}&p=1&m=index.m3u8"));
         assert!(verify_media_access(
             "tiktok/u/s/seg_00005.ts",
+            &pq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(verify_media_access(
+            "tiktok/u/s/index.m3u8",
+            &pq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        // Storyboard/other manifests are outside the grant
+        assert!(!verify_media_access(
+            "tiktok/u/s/storyboard.jpg",
             &pq,
             None,
             secret,
@@ -443,6 +475,17 @@ mod tests {
         assert!(!verify_media_access(
             "tiktok/u/other/seg_00005.ts",
             &pq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        // Bare prefix grants are rejected
+        let bsig = sign_for_test(&format!("prefix:tiktok/u/s:{exp}"), secret);
+        let bq = parse_query_last(&format!("exp={exp}&sig={bsig}&p=1"));
+        assert!(!verify_media_access(
+            "tiktok/u/s/seg_00005.ts",
+            &bq,
             None,
             secret,
             "",

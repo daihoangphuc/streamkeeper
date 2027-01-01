@@ -338,6 +338,9 @@ def test_geo_block_middleware_blocks_vn_and_allows_signed_bypass(monkeypatch):
 
     settings = get_settings()
     monkeypatch.setattr(settings, "blocked_countries", "VN")
+    # Simulate the Cloudflare Worker peer: only a trusted proxy may assert
+    # CF-IPCountry. Direct (untrusted) origin traffic fails closed below.
+    monkeypatch.setattr(settings, "trust_proxy_headers", True)
     monkeypatch.setattr(settings, "secret_key", "unit-test-geo-bypass-secret-32bytes!")
 
     with TestClient(app) as client:

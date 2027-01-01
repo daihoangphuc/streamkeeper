@@ -30,6 +30,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 os.environ.setdefault("ENV", "development")
 os.environ.setdefault("SECRET_KEY", "test-only-not-a-secret")
+# Geo blocking fails closed when there is no trustworthy country signal, and
+# TestClient provides none -- leaving the production default ("VN") on would
+# 451 nearly every API test. Tests that exercise geo blocking opt in by
+# monkeypatching settings.blocked_countries themselves.
+os.environ.setdefault("BLOCKED_COUNTRIES", "")
 
 # A fresh database file per run. Tests share one module-level engine and call
 # create_all(), so a reused file carries rows -- and unique constraints -- over

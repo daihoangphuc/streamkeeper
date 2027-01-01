@@ -1,9 +1,10 @@
 """Overview scope=all for owner/admin must cover every data source consistently.
 
-Owner and regular admin (role="admin", not in ADMIN_EMAILS) get platform-wide
-overview counters, storage, targets, sessions, recordings, and SSE stream when
-they explicitly request scope=all. The default scope=mine remains isolated to
-the caller, and the owner-exclusive RBAC boundary for regular admins stays intact.
+Owner gets platform-wide overview counters, storage, targets, sessions,
+recordings, and SSE stream with scope=all. Regular admin (role="admin", not
+in ADMIN_EMAILS) gets the same minus owner-exclusive targets/sessions/
+recordings (only watched by owner-privileged users). Default scope=mine
+remains isolated to the caller.
 """
 from __future__ import annotations
 
@@ -181,7 +182,12 @@ def test_owner_and_admin_overview_scope_all_is_platform_wide_but_mine_stays_isol
         assert all_targets.status_code == 200
         all_target_ids = {t["id"] for t in all_targets.json()}
         mine_target_ids = {t["id"] for t in mine_targets.json()}
-        assert {ids["member_target_id"], ids["owner_target_id"]} <= all_target_ids
+        assert ids["member_target_id"] in all_target_ids
+        if role == "owner":
+            assert ids["owner_target_id"] in all_target_ids
+        else:
+            # Owner-exclusive target metadata is hidden from regular admin.
+            assert ids["owner_target_id"] not in all_target_ids
         assert ids["member_target_id"] not in mine_target_ids
 
         # Sessions: scope=all sees the member's recording session; default mine stays isolated.

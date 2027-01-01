@@ -130,9 +130,9 @@ async def test_progress_update_exception_handling(tmp_path, monkeypatch):
 
     real_update_progress = _update_progress
 
-    async def exception_swallowing_update_progress(session_id_arg, phase, done, total, bytes_done, bytes_total):
+    async def exception_swallowing_update_progress(session_id_arg, phase, done, total, bytes_done, bytes_total, **kwargs):
         with patch("apps.postprocess_worker.finalize.session_scope", side_effect=RuntimeError("DB connection error")):
-            await real_update_progress(session_id_arg, phase, done, total, bytes_done, bytes_total)
+            await real_update_progress(session_id_arg, phase, done, total, bytes_done, bytes_total, **kwargs)
 
     with patch("apps.postprocess_worker.finalize.update_progress", side_effect=exception_swallowing_update_progress), \
          patch("apps.postprocess_worker.finalize.get_storage", return_value=mock_storage), \

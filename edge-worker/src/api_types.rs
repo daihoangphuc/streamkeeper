@@ -112,6 +112,11 @@ pub struct NodeHeartbeatRequest {
     pub disk_free_gb: f64,
     pub active_slots: usize,
     pub active_session_ids: Vec<String>,
+    /// Sessions whose unuploaded tail is retained on local disk. Optional
+    /// for backward compatibility with older masters (unknown fields are
+    /// ignored) and omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retained_session_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_info: Option<Value>,
 }

@@ -820,6 +820,42 @@ async fn retain_and_report(
         .await;
 }
 
+/// On master-terminal/finish failure, preserve any locally-held unuploaded
+/// segments via the retained marker (sweeper quarantines on terminal reject)
+/// instead of deleting the only copy. Returns true when retained.
+async fn retain_unuploaded_on_terminal(
+    ctx: &RecordingContext<'_>,
+    sdir: &Path,
+    session_id: &str,
+    state: &SessionUploadState,
+    duration_seconds: u64,
+    reason: &str,
+) -> bool {
+    let unuploaded: Vec<String> = list_media_segments(sdir)
+        .await
+        .into_iter()
+        .filter(|seg| !state.uploaded_segments.contains(seg))
+        .collect();
+    if unuploaded.is_empty() {
+        return false;
+    }
+    retain_and_report(
+        ctx,
+        sdir,
+        session_id,
+        &state.uploaded_sizes,
+        &state.uploaded_inits,
+        duration_seconds,
+        state.thumbnail_key.as_deref(),
+        &state.media_meta,
+        false,
+        unuploaded.len(),
+        reason,
+    )
+    .await;
+    true
+}
+
 /// Mutable state for segment tracking & flood control inside a single recording session.
 struct SessionUploadState {
     uploaded_segments: HashSet<String>,
@@ -1563,6 +1599,18 @@ pub async fn run_recording_job(
             session_id = %session_id,
             "recording_discarded_session_terminated_on_master"
         );
+        if retain_unuploaded_on_terminal(
+            ctx,
+            &sdir,
+            &session_id,
+            &state,
+            recorded_seconds,
+            "session terminated on master with unuploaded segments",
+        )
+        .await
+        {
+            return Ok(());
+        }
         let _ = tokio::fs::remove_dir_all(&sdir).await;
         return Ok(());
     }
@@ -1585,6 +1633,18 @@ pub async fn run_recording_job(
             session_id = %session_id,
             "recording_discarded_session_terminated_on_master"
         );
+        if retain_unuploaded_on_terminal(
+            ctx,
+            &sdir,
+            &session_id,
+            &state,
+            recorded_seconds,
+            "session terminated on master with unuploaded segments",
+        )
+        .await
+        {
+            return Ok(());
+        }
         let _ = tokio::fs::remove_dir_all(&sdir).await;
         return Ok(());
     }
@@ -1632,6 +1692,18 @@ pub async fn run_recording_job(
             session_id = %session_id,
             "recording_discarded_session_terminated_on_master"
         );
+        if retain_unuploaded_on_terminal(
+            ctx,
+            &sdir,
+            &session_id,
+            &state,
+            recorded_seconds,
+            "session terminated on master with unuploaded segments",
+        )
+        .await
+        {
+            return Ok(());
+        }
         let _ = tokio::fs::remove_dir_all(&sdir).await;
         return Ok(());
     }
@@ -1713,10 +1785,35 @@ pub async fn run_recording_job(
             format: Some("hls"),
             segment_count: Some(state.uploaded_segments.len()),
         };
-        let _ = ctx
+        let finish_resp = ctx
             .client
             .post_json("/api/v1/nodes/finish-job", &ok_req, Duration::from_secs(15))
             .await;
+        let finish_ok = matches!(&finish_resp, Ok(resp) if resp.status().is_success());
+        if !finish_ok {
+            // Master did not confirm finished (409/500/timeout): do not
+            // delete scratch. Retain so the sweeper can retry finish-job /
+            // quarantine instead of silently losing the tail.
+            warn!(
+                session_id = %session_id,
+                "finish_job_not_confirmed_retaining"
+            );
+            retain_and_report(
+                ctx,
+                &sdir,
+                &session_id,
+                &state.uploaded_sizes,
+                &state.uploaded_inits,
+                duration_seconds,
+                state.thumbnail_key.as_deref(),
+                &state.media_meta,
+                manifest_uploaded,
+                0,
+                "finish-job not confirmed by master",
+            )
+            .await;
+            return Ok(());
+        }
         info!(
             session_id = %session_id,
             duration = duration_seconds,

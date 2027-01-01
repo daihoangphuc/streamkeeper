@@ -13,6 +13,7 @@ from weakref import WeakKeyDictionary
 from packages.adapters.base import StreamRendition
 from packages.core.hls import is_safe_hls_init
 from packages.core.logging import get_logger
+from packages.core.net import is_allowed_tiktok_stream_url, is_tiktok_stream_host
 
 log = get_logger("recorder.supervisor")
 
@@ -572,6 +573,10 @@ async def start_hls_recording(
 
         settings = get_settings()
 
+    guarded = await asyncio.to_thread(_guard_stream_url_and_headers, url, headers, settings)
+    if guarded is None:
+        raise ValueError("stream URL blocked by SSRF allowlist")
+    headers = guarded
     container = normalize_hls_container(getattr(settings, "hls_container", "ts"))
     if start_ffmpeg_hls is _ORIG_START_FFMPEG_HLS and transmuxer.should_use_rust_transmuxer(settings):
         try:
@@ -642,6 +647,27 @@ def _proxy_env(proxy: str | None) -> dict[str, str] | None:
     }
 
 
+def _guard_stream_url_and_headers(url, headers, settings):
+    """Production SSRF guard + Cookie host binding for ffmpeg/ffprobe/Rust.
+
+    Returns sanitized headers, or None when the URL must not be fetched.
+    Non-production keeps local test servers working.
+    """
+    clean = dict(headers or {})
+    host = urlsplit(url).hostname if isinstance(url, str) else None
+    extra = getattr(settings, "tiktok_stream_host_suffixes", "")
+    if not is_tiktok_stream_host(host, extra):
+        for key in list(clean):
+            if key.strip().lower() in ("cookie", "authorization", "proxy-authorization"):
+                clean.pop(key, None)
+    if str(getattr(settings, "env", "")).lower() == "production":
+        if not is_allowed_tiktok_stream_url(url, extra_suffixes=extra, resolve=True):
+            # Also allow other public HTTPS hosts only if explicitly added
+            # via the suffix setting (handled above); otherwise block.
+            log.warning("stream.blocked_unsafe_url", host=host or "?")
+            return None
+    return clean
+
 async def verify_stream_flowing(
     url: str, headers: dict[str, str] | None = None, timeout: float = 12.0,
     proxy: str | None = None, protocol: str | None = None,
@@ -660,6 +686,10 @@ async def verify_stream_flowing(
     from packages.core.settings import get_settings
 
     settings = get_settings()
+    guarded = await asyncio.to_thread(_guard_stream_url_and_headers, url, headers, settings)
+    if guarded is None:
+        return False
+    headers = guarded
     host = urlsplit(url).netloc or "?"
     is_real_subprocess = (
         getattr(asyncio.create_subprocess_exec, "__module__", "") == "asyncio.subprocess"

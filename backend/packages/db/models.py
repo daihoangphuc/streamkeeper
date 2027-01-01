@@ -95,7 +95,7 @@ class User(Base):
     name: Mapped[str | None] = mapped_column(Text, nullable=True)
     picture: Mapped[str | None] = mapped_column(Text, nullable=True)
     api_key_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
-    role: Mapped[str] = mapped_column(Text, nullable=False, default="owner")
+    role: Mapped[str] = mapped_column(Text, nullable=False, default="member", server_default="member")
     plan_tier: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     max_targets_override: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     plan_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
@@ -246,6 +246,12 @@ class RecordingSession(Base):
     progress_bytes_done: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     progress_bytes_total: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     progress_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Durable finalize retry schedule: set (fenced by retry_count) when a
+    # finalize attempt fails/pauses/is cancelled, cleared by claim_finalize
+    # and on completion. The backend-agnostic sweeper in reconcile.py
+    # re-enqueues finalizing sessions whose next_retry_at has come due, so a
+    # restart / queue-full / cancellation no longer loses the retry.
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     # One target can have only one non-terminal recording.  A partial index is
@@ -270,6 +276,12 @@ class RecordingSession(Base):
         Index("idx_recording_sessions_target_id", "target_id"),
         Index("idx_recording_sessions_target_created", "target_id", "created_at"),
         Index("idx_recording_sessions_status", "status"),
+        # Finalize retry sweeper: status='finalizing' AND next_retry_at<=now.
+        Index(
+            "idx_recording_sessions_status_next_retry",
+            "status",
+            "next_retry_at",
+        ),
     )
 
 
@@ -437,6 +449,10 @@ class WorkerNode(Base):
     auth_token_hash: Mapped[str | None] = mapped_column(Text)
     version: Mapped[str | None] = mapped_column(Text)
     system_info: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # Scheduling tier pinned by an admin (1=Primary VPS, 2=Free PaaS, 3=Smol).
+    # NULL = derive from admin-chosen node_name only; node-reported
+    # hostname/system_info must never re-tier a node.
+    admin_tier: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

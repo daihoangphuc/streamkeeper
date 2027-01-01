@@ -70,7 +70,7 @@ def _bucketed_exp(ttl_seconds: int, now: float | None = None) -> int:
 class SignedUrlMixin:
     _secret: bytes
     _expiry: int
-    HLS_PREFIX_EXPIRY_SECONDS: int = 6 * 3600
+    HLS_PREFIX_EXPIRY_SECONDS: int = 3600  # bucketed exp => 1-2h effective
 
     def _sign(self, key: str, exp: int, download: bool) -> str:
         msg = f"{key}:{exp}:{1 if download else 0}".encode()
@@ -107,7 +107,11 @@ class SignedUrlMixin:
             msg = f"prefix:{prefix}:{exp}:{seg_range}:{manifest_name}".encode()
         elif seg_range:
             msg = f"prefix:{prefix}:{exp}:{seg_range}".encode()
+        elif manifest_name:
+            msg = f"prefix:{prefix}:{exp}:manifest:{manifest_name}".encode()
         else:
+            # Legacy bare-prefix form; no longer issued and verify_prefix
+            # rejects it, kept only so the message format stays documented.
             msg = f"prefix:{prefix}:{exp}".encode()
         return hmac.new(self._secret, msg, hashlib.sha256).hexdigest()
 
@@ -147,8 +151,17 @@ class SignedUrlMixin:
                     )
                 sig = self._sign_prefix(prefix, exp, range_token)
                 return f"/media/{quote(clean_key)}?exp={exp}&sig={sig}&p=1&r={range_token}"
-        sig = self._sign_prefix(prefix, exp)
-        return f"/media/{quote(clean_key)}?exp={exp}&sig={sig}&p=1"
+        manifest_name = clean_key.rsplit("/", 1)[-1]
+        if _is_safe_manifest_name(manifest_name):
+            # Manifest-bound grant: only this manifest plus segment/init
+            # siblings, never storyboards/thumbnails/other manifests.
+            sig = self._sign_prefix(prefix, exp, manifest_name=manifest_name)
+            return (
+                f"/media/{quote(clean_key)}?exp={exp}&sig={sig}"
+                f"&p=1&m={quote(manifest_name)}"
+            )
+        # Non-manifest key: fall back to a single-key grant.
+        return await self.presign_download(clean_key)
 
     def verify_prefix(
         self,
@@ -193,5 +206,19 @@ class SignedUrlMixin:
                 return False
             expected = self._sign_prefix(self.prefix_of(clean_key), exp_i, f"{start_i}-{end_i}")
             return hmac.compare_digest(expected, sig or "")
-        expected = self._sign_prefix(self.prefix_of(clean_key), exp_i)
-        return hmac.compare_digest(expected, sig or "")
+        if manifest_name is not None and manifest_name.strip():
+            clean_m = manifest_name.strip()
+            if not _is_safe_manifest_name(clean_m):
+                return False
+            filename = clean_key.rsplit("/", 1)[-1]
+            is_segment = _ts_segment_index(clean_key) is not None
+            is_init_mp4 = bool(_INIT_FILE_RE.fullmatch(filename))
+            if filename != clean_m and not is_segment and not is_init_mp4:
+                return False
+            expected = self._sign_prefix(
+                self.prefix_of(clean_key), exp_i, manifest_name=clean_m
+            )
+            return hmac.compare_digest(expected, sig or "")
+        # Bare prefix grants (p=1 without r/m) are no longer accepted: they
+        # authorized every sibling file in the directory.
+        return False

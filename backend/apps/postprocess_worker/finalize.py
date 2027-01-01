@@ -10,14 +10,17 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import random
 import re
 import shutil
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import OperationalError
 
 from apps.postprocess_worker.media import ffprobe, run
 from apps.postprocess_worker.notify import dispatch_event
@@ -29,7 +32,6 @@ from apps.postprocess_worker.progress import (
 )
 from apps.postprocess_worker.storyboard import make_storyboard
 from apps.postprocess_worker.thumbnail import make_thumbnail
-from apps.worker.queue import finalize_queue
 from packages.core.domain import EventType
 from packages.core.hls import (
     ensure_vod_manifest,
@@ -51,7 +53,12 @@ from packages.db.models import (
     TelegramObject,
     UserRecording,
 )
-from packages.db.session import session_scope, storage_key_prefix_filter
+from packages.db.session import (
+    retry_on_sqlite_busy,
+    session_scope,
+    storage_key_prefix_filter,
+    write_session_scope,
+)
 from packages.storage import get_storage
 from packages.storage.r2_offload import mirror_thumbnail_to_r2
 from packages.storage.telegram_client import TelegramFloodWaitError
@@ -185,6 +192,25 @@ def playlist_segments(sdir: str) -> list[str]:
     return sorted(n for n in (ln.strip() for ln in lines) if _SEGMENT_NAME_RE.match(n))
 
 
+def playlist_init_names(sdir: str) -> list[str]:
+    """CMAF init filenames referenced by #EXT-X-MAP in index.m3u8."""
+    try:
+        with open(os.path.join(sdir, "index.m3u8"), encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return []
+    names: list[str] = []
+    for line in lines:
+        line = line.strip()
+        if line.upper().startswith("#EXT-X-MAP:"):
+            m = re.search(r'URI="([^"]+)"', line)
+            if m:
+                name = m.group(1).rsplit("/", 1)[-1]
+                if is_safe_hls_init(name) and name not in names:
+                    names.append(name)
+    return names
+
+
 async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
     """Trang thai tung segment da nam tren storage, tra ve theo ten file.
 
@@ -203,6 +229,7 @@ async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
                     TelegramObject.storage_key,
                     TelegramObject.size_bytes,
                     TelegramObject.state,
+                    TelegramObject.file_id,
                 ).where(
                     or_(
                         storage_key_prefix_filter(TelegramObject.storage_key, f"{base}/seg_"),
@@ -213,7 +240,16 @@ async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
                 )
             )
         ).all()
-    return {key.rsplit("/", 1)[-1]: (int(size or 0), state) for key, size, state in rows}
+    # A row claiming state="uploaded" without a file_id is not durable
+    # proof the object exists on Telegram; surface it as a distinct state
+    # so completeness checks and idempotent-skip do not trust it.
+    return {
+        key.rsplit("/", 1)[-1]: (
+            int(size or 0),
+            state if (state != "uploaded" or file_id) else "uploaded_no_file_id",
+        )
+        for key, size, state, file_id in rows
+    }
 
 
 def _reapply_split_sidecars(sdir: str, playlist: str) -> None:
@@ -283,6 +319,77 @@ def close_playlist(
 
 # --- Claim / lease: chong double-finalize ------------------------------------
 
+# Setting moi (getattr + default, luong config se khai bao chinh thuc):
+#   finalize_retry_max_delay_seconds   (mac dinh 1800 = 30 phut)
+#   finalize_retry_jitter_ratio        (mac dinh 0.25)
+#   finalize_cancel_retry_delay_seconds (mac dinh 45)
+DEFAULT_RETRY_MAX_DELAY_SECONDS = 1800.0
+DEFAULT_RETRY_JITTER_RATIO = 0.25
+DEFAULT_CANCEL_RETRY_DELAY_SECONDS = 45.0
+
+
+def finalize_retry_backoff_seconds(
+    attempt: int,
+    base_seconds: float,
+    *,
+    cap_seconds: float = DEFAULT_RETRY_MAX_DELAY_SECONDS,
+    jitter_ratio: float = DEFAULT_RETRY_JITTER_RATIO,
+    rand: Callable[[], float] = random.random,
+) -> float:
+    """Exponential backoff + symmetric jitter for finalize retries.
+
+    delay = min(cap, base * 2**attempt) scaled by ``1 +/- jitter_ratio``.
+    ``attempt`` is the retry_count minted by claim_finalize (>=1 for a
+    failed try), so the first retry waits ~2*base. The cap applies before
+    jitter, so the result is bounded by ``cap * (1 + jitter_ratio)``.
+    Pure function: ``rand`` is injectable for tests.
+    """
+    base = max(0.0, float(base_seconds))
+    cap = max(base, float(cap_seconds)) if cap_seconds else base
+    exponent = max(0, int(attempt))
+    # Clamp the exponent so a huge retry_count cannot overflow float math.
+    raw = min(cap, base * float(2 ** min(exponent, 30)))
+    ratio = min(0.9, max(0.0, float(jitter_ratio)))
+    if ratio == 0.0 or raw == 0.0:
+        return raw
+    return raw * (1.0 - ratio + 2.0 * ratio * min(1.0, max(0.0, rand())))
+
+
+def compute_next_retry_at(now: datetime, delay_seconds: float) -> datetime:
+    """``now + delay`` as an aware UTC datetime (naive input assumed UTC)."""
+    base = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
+    return base.astimezone(UTC) + timedelta(seconds=max(0.0, float(delay_seconds)))
+
+
+def _retry_delay_from_settings(settings: object, attempt: int) -> float:
+    return finalize_retry_backoff_seconds(
+        attempt,
+        float(getattr(settings, "finalize_retry_delay_seconds", 30.0)),
+        cap_seconds=float(
+            getattr(
+                settings,
+                "finalize_retry_max_delay_seconds",
+                DEFAULT_RETRY_MAX_DELAY_SECONDS,
+            )
+        ),
+        jitter_ratio=float(
+            getattr(settings, "finalize_retry_jitter_ratio", DEFAULT_RETRY_JITTER_RATIO)
+        ),
+    )
+
+
+def is_finalize_infra_error(exc: BaseException) -> bool:
+    """Transient infrastructure failure that should not burn a finalize attempt.
+
+    DB lock/connection errors and network timeouts say nothing about the
+    recording itself; refunding the attempt (with backoff + the
+    finalize_max_finalizing_hours ceiling in the sweeper) keeps a 3-minute
+    outage from permanently failing healthy sessions. Flood-wait has its
+    own handler and is not classified here.
+    """
+    return isinstance(exc, (OperationalError, ConnectionError, TimeoutError))
+
+
 async def claim_finalize(session_id: uuid.UUID) -> int:
     """Claim quyen finalize duy nhat cho session, tra ve so lan da thu (>=1).
 
@@ -300,21 +407,36 @@ async def claim_finalize(session_id: uuid.UUID) -> int:
     settings = get_settings()
     stale = float(getattr(settings, "finalize_retry_stale_seconds", 300.0))
     cutoff = datetime.now(UTC) - timedelta(seconds=stale)
-    async with session_scope() as session:
+    # BEGIN IMMEDIATE: claim la diem nong read-modify-write, tranh
+    # SQLITE_BUSY_SNAPSHOT khi writer khac commit xen giua.
+    async with write_session_scope() as session:
         res = await session.execute(
             update(RecordingSession)
             .where(
                 RecordingSession.id == session_id,
+                # Whitelist: terminal sessions (completed/failed/finished)
+                # and pending ones can never be (re)claimed for finalize.
+                RecordingSession.status.in_(("claimed", "recording", "finalizing")),
                 or_(
                     RecordingSession.status != "finalizing",
                     RecordingSession.progress_updated_at.is_(None),
                     RecordingSession.progress_updated_at < cutoff,
+                ),
+                # Durable retry schedule is authoritative: a duplicate or
+                # manual enqueue must not finalize before flood/backoff due.
+                or_(
+                    RecordingSession.status != "finalizing",
+                    RecordingSession.next_retry_at.is_(None),
+                    RecordingSession.next_retry_at <= datetime.now(UTC),
                 ),
             )
             .values(
                 status="finalizing",
                 retry_count=RecordingSession.retry_count + 1,
                 progress_updated_at=datetime.now(UTC),
+                # Attempt moi da nhan viec: lich retry cu khong con y nghia,
+                # sweeper khong duoc enqueue trung khi lease dang tuoi.
+                next_retry_at=None,
             )
         )
         claimed = (res.rowcount or 0) > 0
@@ -325,65 +447,85 @@ async def claim_finalize(session_id: uuid.UUID) -> int:
         return int(row.retry_count) if row is not None else 1
 
 
-async def release_finalize_lease(session_id: uuid.UUID, error_message: str) -> None:
+async def release_finalize_lease(
+    session_id: uuid.UUID,
+    error_message: str,
+    attempt: int | None = None,
+    *,
+    next_retry_at: datetime | None = None,
+    refund_attempt: bool = False,
+) -> bool:
     """Nha lease sau mot lan thu that bai (NHUNG con se thu lai).
 
-    progress_updated_at = NULL la dieu kien de lan thu lai (delay 30s) vuot qua
-    CAS trong claim_finalize ma khong phai doi het cua so stale 300s. Neu
-    tien trinh chet truoc khi kip len lich thu lai, reconcile van cuu duoc
-    session vi status van la "finalizing" va RecordingFile chua ton tai.
+    progress_updated_at = NULL la dieu kien de lan thu lai vuot qua CAS trong
+    claim_finalize ma khong phai doi het cua so stale. ``next_retry_at`` duoc
+    persist cung transaction: day la lich retry BEN VUNG -- sweeper
+    backend-agnostic trong reconcile.py se enqueue lai khi den han, ke ca
+    sau restart / queue day / cancellation (khong con sleep-task trong RAM).
+    ``next_retry_at=None`` giu nguyen cot (caller cu); sweeper van cuu duoc
+    qua nhanh progress NULL + next_retry_at NULL.
+
+    ``refund_attempt`` tra lai attempt cho loi ha tang/flood/cancel: claim da
+    tang retry_count, refund giam xuong attempt-1 trong cung update co
+    fencing. Attempt ke tiep se nhan lai cung so hieu -- an toan vi attempt
+    cu da ket thuc han sau khi release (khong con code nao chay tiep voi
+    token do), va tran finalize_max_finalizing_hours o sweeper chan vong
+    refund vo han.
+
+    Tra ve True neu update duoc ap dung (dung fencing), False neu bi tu choi
+    hoac loi DB (da log, khong raise: release la best-effort).
     """
-    try:
-        async with session_scope() as session:
-            await session.execute(
-                update(RecordingSession)
-                .where(RecordingSession.id == session_id)
-                .values(
-                    phase="retrying",
-                    error_message=error_message[:500],
-                    progress_updated_at=None,
-                )
+    conditions = [
+        RecordingSession.id == session_id,
+        RecordingSession.status == "finalizing",
+    ]
+    if attempt is not None:
+        # Fencing: only the attempt that owns the lease (retry_count is the
+        # fencing token minted by claim_finalize) may release it. A stale
+        # attempt releasing here would null the live attempt's lease clock
+        # and invite a third parallel finalize.
+        conditions.append(RecordingSession.retry_count == attempt)
+    values: dict[str, object] = {
+        "phase": "retrying",
+        "error_message": error_message[:500],
+        "progress_updated_at": None,
+    }
+    if next_retry_at is not None:
+        values["next_retry_at"] = next_retry_at
+    if refund_attempt and attempt is not None and attempt >= 1:
+        values["retry_count"] = attempt - 1
+
+    async def _release_once() -> bool:
+        async with write_session_scope() as session:
+            res = await session.execute(
+                update(RecordingSession).where(*conditions).values(**values)
             )
+            return (res.rowcount or 0) == 1
+
+    try:
+        # Fenced update idempotent -> retry toan transaction khi SQLite busy.
+        return await retry_on_sqlite_busy(_release_once)
     except Exception as exc:  # noqa: BLE001
         log.warning(
             "finalize.lease_release_failed", session_id=str(session_id), err=str(exc)
         )
-
-
-_retry_tasks: set[asyncio.Task] = set()
+        return False
 
 
 def schedule_finalize_retry(session_id: uuid.UUID, delay_seconds: float, attempt: int) -> None:
-    """Len lich thu lai finalize sau delay, KHONG chan slot postprocess.
+    """Deprecated compat shim: retry gio la durable qua next_retry_at.
 
-    Task duoc giu tham chieu trong tap module-level (kem done-callback discard)
-    -- create_task ma khong giu reference co the bi garbage collect giua chung.
-    Neu worker chet truoc khi task kip chay, reconcile loop van dua session
-    vao hang doi lai (status="finalizing", RecordingFile NULL).
+    Truoc day ham nay tao sleep-task trong RAM (mat khi restart, khong cuu
+    duoc khi queue day). Caller phai persist lich qua
+    release_finalize_lease(next_retry_at=...); sweeper trong reconcile.py
+    enqueue lai khi den han. Ham giu lai de khong vo import/monkeypatch cu.
     """
-
-    async def _requeue_later() -> None:
-        await asyncio.sleep(max(0.0, delay_seconds))
-        pushed = await finalize_queue.put_unique("finalize", str(session_id))
-        if pushed:
-            log.info(
-                "finalize.retry_enqueued",
-                session_id=str(session_id),
-                attempt=attempt,
-                delay_seconds=delay_seconds,
-            )
-        else:
-            # Key con ket (job cu chua duoc ack, hoac da co ban khac trong hang
-            # doi): reconcile se don lai sau nay, khong can lam gi them.
-            log.info(
-                "finalize.retry_enqueue_skipped",
-                session_id=str(session_id),
-                attempt=attempt,
-            )
-
-    task = asyncio.create_task(_requeue_later())
-    _retry_tasks.add(task)
-    task.add_done_callback(_retry_tasks.discard)
+    log.info(
+        "finalize.retry_durable_scheduled",
+        session_id=str(session_id),
+        attempt=attempt,
+        delay_seconds=delay_seconds,
+    )
 
 
 async def prewarm_finalized_recording(
@@ -452,8 +594,11 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
     platform_code = "unknown"
     target_id = None
     attempt = 0  # so lan thu hien tai (0 = chua claim); duoc claim_finalize cap nhat
+    completed_committed = False  # post-commit errors must never flip completed->failed
     try:
-        async with session_scope() as session:
+        # Write scope: pin_session_storage_routing co the ghi snapshot routing
+        # (read-then-write) trong cung transaction ngan nay.
+        async with write_session_scope() as session:
             rec = await session.get(RecordingSession, session_id)
             if rec is None:
                 return
@@ -469,6 +614,18 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 .limit(1)
             )).scalar_one_or_none()
             if rec.status == "completed" or existing is not None:
+                if existing is not None and rec.status in (
+                    "claimed",
+                    "recording",
+                    "finalizing",
+                ):
+                    # Master file exists but a terminal CAS was lost earlier:
+                    # close out instead of stranding non-terminal (poller
+                    # would eventually fail a recording that exists).
+                    rec.status = "completed"
+                    rec.phase = "completed"
+                    if rec.ended_at is None:
+                        rec.ended_at = datetime.now(UTC)
                 log.info("finalize.already_completed", session_id=str(session_id))
                 return
             target = await session.get(Target, rec.target_id)
@@ -521,7 +678,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
         )
 
         if not is_hls and not parts:
-            await fail_session(session_id, "no segments to finalize")
+            await fail_session(session_id, "no segments to finalize", attempt=attempt)
             recordings_finished_total.labels(platform=platform_code, result="failed").inc()
             return
 
@@ -552,7 +709,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
 
                 await asyncio.to_thread(_remove_empty)
             if not segments:
-                await fail_session(session_id, "no playable segments to finalize")
+                await fail_session(session_id, "no playable segments to finalize", attempt=attempt)
                 recordings_finished_total.labels(platform=platform_code, result="failed").inc()
                 return
 
@@ -685,7 +842,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             last_written_time = time.monotonic()
 
             await update_progress(
-                session_id, "uploading", 0, total, 0, total_bytes
+                session_id, "uploading", 0, total, 0, total_bytes, attempt=attempt
             )
 
             # Upload SONG SONG thay vi tuan tu.
@@ -709,6 +866,11 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
 
             # Upload any CMAF init segments (`init.mp4`, `init_NNNNN.mp4`) before
             # media fragments and the playlist so players never hit 404 on #EXT-X-MAP.
+            # Names proven durable on storage: uploaded in a previous
+            # attempt (state="uploaded" + file_id) or uploaded just now.
+            # The completeness assert below refuses to publish a playlist
+            # referencing anything outside this set.
+            stored_names: set[str] = set(uploaded_names)
             local_inits = await asyncio.to_thread(hls_init_files, sdir)
             for init_name in local_inits:
                 if init_name in uploaded_names:
@@ -722,6 +884,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                         chat_id=user_chat_id,
                         bot_token=user_bot_token,
                     )
+                    stored_names.add(init_name)
 
             async def _upload_segment(name: str) -> None:
                 nonlocal bytes_done, done_count, last_written_done, last_written_time
@@ -738,6 +901,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                         await storage.upload_file(
                             seg_path, f"{base}/{name}", seg_mime, chat_id=user_chat_id, bot_token=user_bot_token
                         )
+                        stored_names.add(name)
                         if settings.stream_upload_enabled and settings.stream_upload_delete_after:
                             # Giai phong scratch ngay: khong co ly do giu lai mot
                             # ban sao sau khi object da nam an toan tren storage.
@@ -745,8 +909,13 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                                 os.remove(seg_path)
                             except OSError:
                                 pass
-                    elif name not in remote_sizes:
-                        # Khong co tren dia VA khong co tren storage -> that su mat.
+                    else:
+                        # Not on disk and not proven uploaded (no row, or a
+                        # pending/failed/uploading row, or uploaded without
+                        # file_id). remote_sizes alone is NOT proof of
+                        # storage. The completeness assert after the batch
+                        # turns this into a retryable failure instead of a
+                        # silently holed "completed" playlist.
                         log.error(
                             "finalize.segment_missing", name=name, session_id=str(session_id)
                         )
@@ -769,6 +938,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                             total,
                             bytes_done,
                             total_bytes,
+                            attempt=attempt,
                         )
                         last_written_done = index
                         last_written_time = now
@@ -803,11 +973,51 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 raise RuntimeError(
                     f"{len(_errors)}/{len(segments)} segments failed; first: {_errors[0]!r}"
                 ) from _errors[0]
+            # Completeness assert: every segment/init the final playlist
+            # references must be proven stored. On Telegram that proof is
+            # stored_names (uploaded+file_id, or uploaded in this run). On
+            # local/S3 there is no object row to consult and a previous
+            # attempt may already have moved the file off scratch, so only
+            # Telegram can distinguish "stored earlier" from "lost".
+            if (settings.storage_backend or "").strip().lower() == "telegram":
+                referenced = playlist_segments(sdir) + playlist_init_names(sdir)
+                missing = [n for n in referenced if n not in stored_names]
+                if missing:
+                    # Scoped keys only: a bare ``seg_00001.ts``/``init.mp4``
+                    # object could belong to another session and must not
+                    # prove this session's segment is stored.
+                    async with session_scope() as _db:
+                        bare_rows = (
+                            await _db.execute(
+                                select(TelegramObject.storage_key).where(
+                                    TelegramObject.storage_key.in_(
+                                        [f"{base}/{n}" for n in missing]
+                                        + [f"{session_id}/{n}" for n in missing]
+                                    ),
+                                    TelegramObject.state == "uploaded",
+                                    TelegramObject.file_id.is_not(None),
+                                )
+                            )
+                        ).scalars().all()
+                    proven = {key.rsplit("/", 1)[-1] for key in bare_rows}
+                    missing = [n for n in missing if n not in proven]
+                if missing:
+                    log.error(
+                        "finalize.incomplete_segments",
+                        session_id=str(session_id),
+                        missing_count=len(missing),
+                        missing_sample=missing[:5],
+                    )
+                    raise RuntimeError(
+                        f"finalize incomplete: {len(missing)} playlist segments "
+                        f"not stored (first: {missing[0]})"
+                    )
             # The playlist goes LAST on purpose: its presence is what makes the
             # recording discoverable, so publishing it before every segment is
             # stored would expose a manifest with 404-ing segments.
             await update_progress(
-                session_id, "finalizing", total, total, total_bytes, total_bytes
+                session_id, "finalizing", total, total, total_bytes, total_bytes,
+                attempt=attempt,
             )
             await storage.upload_file(
                 playlist, video_key, "application/vnd.apple.mpegurl", chat_id=user_chat_id, bot_token=user_bot_token
@@ -884,7 +1094,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             )
 
             video_key = f"{base}/final.mp4"
-            await update_progress(session_id, "finalizing", 0, 1, 0, os.path.getsize(final_mp4) if os.path.exists(final_mp4) else 0)
+            await update_progress(session_id, "finalizing", 0, 1, 0, os.path.getsize(final_mp4) if os.path.exists(final_mp4) else 0, attempt=attempt)
             upload = await storage.upload_file(
                 final_mp4, video_key, "video/mp4", chat_id=user_chat_id, bot_token=user_bot_token
             )
@@ -902,7 +1112,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             media_format = "mp4"
             segment_count = 0
             size_bytes = upload.size_bytes
-            await update_progress(session_id, "finalizing", 1, 1, size_bytes, size_bytes)
+            await update_progress(session_id, "finalizing", 1, 1, size_bytes, size_bytes, attempt=attempt)
 
         master_manifest_body: str | None = None
         if is_hls and await asyncio.to_thread(os.path.isfile, playlist):
@@ -932,13 +1142,20 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             master_audio_codec=probe["audio_codec"],
             master_format=media_format,
             master_segment_count=segment_count,
-            db_scope=session_scope,
+            # db_scope mac dinh cua window_finalize la write_session_scope
+            # cho cac doan DB ngan (mirror S3 tu dung session_scope).
         )
 
-        async with session_scope() as session:
-            await session.execute(
+        async with write_session_scope() as session:
+            # Terminal transition fenced by attempt: if a newer attempt has
+            # taken over (retry_count moved on), it owns completion.
+            completed_result = await session.execute(
                 update(RecordingSession)
-                .where(RecordingSession.id == session_id)
+                .where(
+                    RecordingSession.id == session_id,
+                    RecordingSession.status == "finalizing",
+                    RecordingSession.retry_count == attempt,
+                )
                 .values(
                     status="completed",
                     phase="done",
@@ -947,6 +1164,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                     progress_bytes_done=size_bytes,
                     progress_bytes_total=size_bytes,
                     progress_updated_at=datetime.now(UTC),
+                    next_retry_at=None,
                 )
             )
             non_clip_file_ids = [
@@ -954,6 +1172,13 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 for rf in created_files
                 if not rf.storage_key.rsplit("/", 1)[-1].startswith("clip_")
             ]
+            if (completed_result.rowcount or 0) != 1:
+                log.warning(
+                    "finalize.completed_cas_rejected",
+                    session_id=str(session_id),
+                    attempt=attempt,
+                )
+                return
             notify_user_ids: list[UUID] = []
             if non_clip_file_ids:
                 notify_user_ids = list(
@@ -968,6 +1193,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                     .all()
                 )
 
+        completed_committed = True
         recordings_finished_total.labels(platform=platform_code, result="completed").inc()
         if notify_user_ids:
             await dispatch_event(
@@ -1017,7 +1243,56 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             await prewarm_finalized_recording(
                 storage, video_key, settings, session_id=session_id
             )
+    except asyncio.CancelledError:
+        # Shutdown/deploy giua finalize: nha lease bang fencing + persist
+        # next_retry_at gan, roi re-raise. Queue ack o jobs.py khong lam mat
+        # viec vi sweeper se enqueue lai khi den han. Refund attempt: cancel
+        # la su kien ha tang, khong phai loi cua ban ghi.
+        if attempt >= 1 and not completed_committed:
+            delay = float(
+                getattr(
+                    settings,
+                    "finalize_cancel_retry_delay_seconds",
+                    DEFAULT_CANCEL_RETRY_DELAY_SECONDS,
+                )
+            )
+            next_retry = compute_next_retry_at(datetime.now(UTC), delay)
+            try:
+                # shield: mot cancel thu hai (shutdown gap) khong duoc cat
+                # ngang viec nha lease/persist lich retry.
+                released = await asyncio.shield(
+                    release_finalize_lease(
+                        session_id,
+                        "finalize cancelled (worker shutdown/restart)",
+                        attempt=attempt,
+                        next_retry_at=next_retry,
+                        refund_attempt=True,
+                    )
+                )
+            except asyncio.CancelledError:
+                released = False
+                log.warning(
+                    "finalize.cancel_release_interrupted",
+                    session_id=str(session_id),
+                    attempt=attempt,
+                )
+                raise
+            log.warning(
+                "finalize.cancelled_retry_scheduled",
+                session_id=str(session_id),
+                attempt=attempt,
+                released=released,
+                next_retry_at=next_retry.isoformat(),
+            )
+        raise
     except TelegramFloodWaitError as exc:
+        if completed_committed:
+            log.warning(
+                "finalize.post_commit_error_ignored",
+                session_id=str(session_id),
+                err=str(exc),
+            )
+            return
         # Telegram dang flood-limit tai khoan bot (co the keo dai hang gio):
         # day la TAM DUNG, khong phai mot lan thu that bai — khong tang attempt,
         # khong danh dau failed. Nha lease va lich thu lai; sau khi nut lu cat,
@@ -1046,19 +1321,28 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 finalizing_for_hours=round(finalizing_for_hours, 1),
                 retry_after=int(exc.retry_after),
             )
-            await fail_session(
-                session_id,
-                f"telegram flood wait exceeded {give_up_hours:.0f}h finalize window;"
-                " partial segments already on storage, target released for new sessions",
+            applied = (
+                await fail_session(
+                    session_id,
+                    f"telegram flood wait exceeded {give_up_hours:.0f}h finalize window;"
+                    " partial segments already on storage, target released for new sessions",
+                    attempt=attempt,
+                )
+                if attempt >= 1
+                else False
             )
-            recordings_finished_total.labels(
-                platform=platform_code, result="failed"
-            ).inc()
-            await dispatch_event(
-                EventType.RECORDING_FAILED.value,
-                target_id,
-                {"session_id": str(session_id), "error": "telegram flood wait finalize timeout"},
-            )
+            if applied:
+                recordings_finished_total.labels(
+                    platform=platform_code, result="failed"
+                ).inc()
+                await dispatch_event(
+                    EventType.RECORDING_FAILED.value,
+                    target_id,
+                    {
+                        "session_id": str(session_id),
+                        "error": "telegram flood wait finalize timeout",
+                    },
+                )
             return
         log.warning(
             "finalize.flood_wait_paused",
@@ -1066,21 +1350,44 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             retry_after=int(exc.retry_after),
             attempt=attempt,
         )
+        # Ton trong retry_after DAY DU (truoc day cap 600s khien sweeper/
+        # sleep-task requeue truoc han flood, dot attempt va keo dai limit).
+        # Tran duy nhat la finalize_max_finalizing_hours o tren + sweeper.
+        delay = max(
+            float(exc.retry_after),
+            float(getattr(settings, "finalize_retry_delay_seconds", 30.0)),
+        )
+        next_retry = compute_next_retry_at(datetime.now(UTC), delay)
         await release_finalize_lease(
-            session_id, f"telegram flood wait ({int(exc.retry_after)}s)"
+            session_id,
+            f"telegram flood wait ({int(exc.retry_after)}s)",
+            attempt=attempt,
+            next_retry_at=next_retry,
+            refund_attempt=True,
         )
-        delay = min(
-            max(
-                exc.retry_after,
-                float(getattr(settings, "finalize_retry_delay_seconds", 30.0)),
-            ),
-            600.0,
+        log.info(
+            "finalize.flood_retry_scheduled",
+            session_id=str(session_id),
+            attempt=attempt,
+            delay_seconds=delay,
+            next_retry_at=next_retry.isoformat(),
         )
-        schedule_finalize_retry(session_id, delay, attempt)
         recordings_finished_total.labels(
             platform=platform_code, result="retry_scheduled"
         ).inc()
     except Exception as exc:  # noqa: BLE001
+        if completed_committed:
+            # Webhook/mirror/scratch-cleanup/prewarm failures after the
+            # completed commit are best-effort side effects; they must not
+            # release the lease, schedule a retry, or flip the recording
+            # back to failed.
+            log.warning(
+                "finalize.post_commit_error_ignored",
+                session_id=str(session_id),
+                err=str(exc),
+                attempt=attempt,
+            )
+            return
         # exc_info giu lai toan bo cause chain: truoc day chi co str(exc) nen
         # nguyen nhan goc cua dung mot loi can debug nhat he thong bi mat.
         log.error(
@@ -1091,13 +1398,42 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             exc_info=True,
         )
         max_attempts = int(getattr(settings, "finalize_max_attempts", 5))
-        if attempt >= 1 and attempt < max_attempts:
+        infra_error = is_finalize_infra_error(exc)
+        if attempt == 0:
+            # Loi truoc khi claim (DB locked, target/platform hong...):
+            # chua so huu lease nen khong duoc fail session cua attempt/
+            # owner khac. Sweeper se dua lai vao hang doi; tran gio
+            # finalize_max_finalizing_hours chan vong lap vo han.
+            log.warning(
+                "finalize.pre_claim_error_deferred",
+                session_id=str(session_id),
+                err=str(exc),
+            )
+            return
+        if attempt >= 1 and (attempt < max_attempts or infra_error):
             # Con duoc phep thu lai: nha lease (de lan thu sau vuot qua CAS)
-            # va len lich dua lai vao hang doi sau delay. Footage van nguyen
-            # tren scratch + nhung segment da upload khong bi gui lai.
-            delay = float(getattr(settings, "finalize_retry_delay_seconds", 30.0))
-            await release_finalize_lease(session_id, str(exc))
-            schedule_finalize_retry(session_id, delay, attempt)
+            # + persist next_retry_at theo backoff mu + jitter. Sweeper
+            # enqueue lai khi den han; restart/queue-day khong mat lich.
+            # Loi ha tang duoc refund attempt (tran gio o sweeper chan vong
+            # vo han). Footage van nguyen tren scratch + segment da upload
+            # khong bi gui lai.
+            delay = _retry_delay_from_settings(settings, attempt)
+            next_retry = compute_next_retry_at(datetime.now(UTC), delay)
+            await release_finalize_lease(
+                session_id,
+                str(exc),
+                attempt=attempt,
+                next_retry_at=next_retry,
+                refund_attempt=infra_error,
+            )
+            log.info(
+                "finalize.retry_scheduled",
+                session_id=str(session_id),
+                attempt=attempt,
+                infra_error=infra_error,
+                delay_seconds=round(delay, 1),
+                next_retry_at=next_retry.isoformat(),
+            )
             recordings_finished_total.labels(
                 platform=platform_code, result="retry_scheduled"
             ).inc()
@@ -1105,13 +1441,16 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             # Het so lan thu (hoac loi xay ra truoc khi claim): that bai vinh
             # vien. Webhook RECORDING_FAILED chi phat o day -- truoc day moi
             # lan exception deu phat, spam webhook khi dang thu lai.
-            await fail_session(session_id, str(exc))
-            recordings_finished_total.labels(platform=platform_code, result="failed").inc()
-            await dispatch_event(
-                EventType.RECORDING_FAILED.value,
-                target_id,
-                {"session_id": str(session_id), "error": str(exc)},
-            )
+            applied = await fail_session(session_id, str(exc), attempt=attempt)
+            if applied:
+                recordings_finished_total.labels(
+                    platform=platform_code, result="failed"
+                ).inc()
+                await dispatch_event(
+                    EventType.RECORDING_FAILED.value,
+                    target_id,
+                    {"session_id": str(session_id), "error": str(exc)},
+                )
     finally:
         postprocess_duration_seconds.observe(time.monotonic() - started)
 

@@ -421,14 +421,20 @@ async def test_edge_salvage_numeric_sort_and_retryable_on_finalize_error(
 
     monkeypatch.setattr(edge_salvage, "finalize_session_recordings_for_windows", boom_finalize)
 
-    with pytest.raises(RuntimeError, match="transient finalize failure"):
-        await edge_salvage.salvage_edge_session(sid, spawn_continuation=False)
+    # Transient finalize errors are deliberately swallowed (logged as
+    # edge_salvage.transient_error): returning True marks the session as
+    # handled so callers do not redispatch/fail uploaded footage, and the
+    # next orphan/heartbeat sweep retries the salvage.
+    handled = await edge_salvage.salvage_edge_session(sid, spawn_continuation=False)
+    assert handled is True
 
-    # Session must NOT have been prematurely marked finished so retry stays possible
+    # Session must be handed back exactly as found (not stranded in
+    # finalizing/salvaging, not prematurely finished) so retry stays possible
     async with session_scope() as session:
         refreshed = await session.get(RecordingSession, sid)
         assert refreshed is not None
         assert refreshed.status == "recording"
+        assert refreshed.phase == "recording"
 
 
 @pytest.mark.asyncio

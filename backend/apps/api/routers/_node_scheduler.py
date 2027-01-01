@@ -6,7 +6,7 @@ total RAM, configured `max_slots`), live resource pressure (CPU/RAM/disk),
 region affinity, and anti-starvation safety windows.
 
 Tier hierarchy (lower number = higher priority):
-  - Tier 1 (Primary VPS / Docker / Linux SSH — unmetered): poll 1.5s
+  - Tier 1 (Primary VPS / Docker / Linux SSH — unmetered): poll 3s
   - Tier 2 (Free PaaS — Northflank / Koyeb / Render / Railway): poll 12..30s
   - Tier 3 (Metered Smol Machines — $0.05/GB egress): poll 32..36s
   - Tier 4 (Main VPS local recorder fallback): 45s grace window
@@ -45,11 +45,13 @@ _SMOL_HOST_RE = re.compile(
 _SMOL_PROVIDER_RE = re.compile(r"smol", re.IGNORECASE)
 
 # Recommended claim-poll intervals per tier (seconds).
-VPS_DEFAULT_CLAIM_POLL_SECONDS = 1.5
+# 3s (was 1.5s): master poller discovers live on a 60s cadence, so 1.5s
+# claim-poll only doubled origin request load on the 1GB VPS (audit F9).
+VPS_DEFAULT_CLAIM_POLL_SECONDS = 3.0
 PAAS_BASE_CLAIM_POLL_SECONDS = 12.0
 PAAS_STEP_CLAIM_POLL_SECONDS = 3.0
 PAAS_MAX_CLAIM_POLL_SECONDS = 30.0
-# Tier 3 stays behind VPS (1.5s) and free PaaS (12..30s), yet strictly below the
+# Tier 3 stays behind VPS (3s) and free PaaS (12..30s), yet strictly below the
 # 45s Main VPS local-recorder grace window even at +15% jitter (36 * 1.15 = 41.4s).
 SMOL_BASE_CLAIM_POLL_SECONDS = 32.0
 SMOL_STEP_CLAIM_POLL_SECONDS = 2.0
@@ -154,12 +156,26 @@ def is_paas_worker_node(
 
 def classify_node_tier(
     node_name: str | None,
-    hostname: str | None,
-    system_info: dict[str, Any] | None,
+    hostname: str | None = None,
+    system_info: dict[str, Any] | None = None,
+    admin_tier: int | None = None,
 ) -> int:
-    if is_smol_worker_node(node_name, hostname, system_info):
+    """Resolve scheduling tier without trusting node-reported identity.
+
+    ``admin_tier`` (set by an admin at provision/PATCH) wins. The fallback
+    heuristic looks only at ``node_name`` -- chosen by the admin at provision
+    and immutable for the node (register enforces identity match) -- never at
+    node-reported hostname/system_info, so a node cannot re-tier itself
+    (e.g. claim free-PaaS/Smol priority, or shed tier-1 export duty) by
+    lying in register/heartbeat. Existing nodes whose tier came only from
+    hostname/provider should get an explicit admin_tier.
+    """
+    if admin_tier in (TIER_PRIMARY_VPS, TIER_FREE_PAAS, TIER_SMOL_CLOUD):
+        return int(admin_tier)
+    name = (node_name or "").strip()
+    if _SMOL_NODE_RE.search(name):
         return TIER_SMOL_CLOUD
-    if is_paas_worker_node(node_name, hostname, system_info):
+    if _PAAS_NODE_RE.search(name):
         return TIER_FREE_PAAS
     return TIER_PRIMARY_VPS
 
@@ -333,8 +349,9 @@ def build_node_scheduling_state(
     memory_usage_pct: float | None,
     disk_free_gb: float | None,
     system_info: dict[str, Any] | None,
+    admin_tier: int | None = None,
 ) -> NodeSchedulingState:
-    tier = classify_node_tier(node_name, hostname, system_info)
+    tier = classify_node_tier(node_name, hostname, system_info, admin_tier=admin_tier)
     safe_slots = max(1, int(max_slots or 1))
     hw_weight = compute_hardware_weight(safe_slots, system_info)
     health, disk_crit = compute_health_multiplier(

@@ -813,7 +813,7 @@ async def test_nodes_ssrf_pinning_header_strip_and_notify_user_scoping(monkeypat
             StreamRendition(
                 quality="source",
                 protocol="flv",
-                url="https://cdn.example/stream.flv",
+                url="https://pull-flv-a.tiktokcdn.com/stream.flv",
                 headers={
                     "Cookie": "secret_session=abc",
                     "Authorization": "Bearer supersecret",

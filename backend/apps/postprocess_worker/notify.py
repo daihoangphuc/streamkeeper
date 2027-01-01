@@ -92,6 +92,17 @@ def _summarize_fields(event_type: str, target_id, payload: dict) -> list[tuple[s
     return fields
 
 
+def _redacted_webhook_url(url: str) -> str:
+    """Scheme+host+provider only: webhook path/query is itself a credential
+    (Discord/Slack) and must never reach logs."""
+    try:
+        parsed = urlsplit((url or "").strip())
+        host = parsed.hostname or "?"
+        scheme = parsed.scheme or "?"
+    except Exception:  # noqa: BLE001
+        return "?://? (unparseable)"
+    return f"{scheme}://{host} ({detect_webhook_provider(url)})"
+
 def build_webhook_request(
     url: str,
     event_type: str,
@@ -236,19 +247,19 @@ async def dispatch_event(
             # loop cua worker (cung dang giu heartbeat recorder va ffmpeg
             # supervision). Day xuong thread de loop luon thoang.
             if not await asyncio.to_thread(_is_safe_url, hook.url):
-                log.warning("notify.blocked_unsafe_url", url=hook.url)
+                log.warning("notify.blocked_unsafe_url", url=_redacted_webhook_url(hook.url))
                 continue
             try:
                 signing_secret = decrypt_db_secret(hook.secret) or ""
             except ValueError as exc:
-                log.warning("notify.secret_decrypt_failed", url=hook.url, err=str(exc))
+                log.warning("notify.secret_decrypt_failed", url=_redacted_webhook_url(hook.url), err=str(exc))
                 continue
             _provider, wire_body, headers = build_webhook_request(
                 hook.url, event_type, target_id, payload, signing_secret
             )
             for attempt in range(3):
                 if attempt > 0 and not await asyncio.to_thread(_is_safe_url, hook.url):
-                    log.warning("notify.blocked_unsafe_url_on_retry", url=hook.url)
+                    log.warning("notify.blocked_unsafe_url_on_retry", url=_redacted_webhook_url(hook.url))
                     break
                 try:
                     if hasattr(client, "stream"):
@@ -267,7 +278,7 @@ async def dispatch_event(
                     if attempt < 2:
                         await asyncio.sleep(0.25 * (2**attempt))
                         continue
-                    log.warning("notify.failed", url=hook.url, err=str(exc))
+                    log.warning("notify.failed", url=_redacted_webhook_url(hook.url), err=str(exc))
                 except Exception as exc:  # noqa: BLE001
-                    log.warning("notify.failed", url=hook.url, err=str(exc))
+                    log.warning("notify.failed", url=_redacted_webhook_url(hook.url), err=str(exc))
                     break

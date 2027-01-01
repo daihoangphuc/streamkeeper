@@ -230,9 +230,13 @@ class TelegramClient:
             and bool(getattr(settings, "telegram_http2_enabled", False))
             and self._api_base.lower().startswith("https://")
         )
+        # Pool sized to real concurrency (upload semaphore 4 + API calls),
+        # not 32: idle TLS sockets/buffers are RAM+fd held in BOTH the api
+        # and worker processes on a 1 GiB box. 12 still leaves burst room
+        # for deletes/getFile alongside 4 uploads.
         limits = httpx.Limits(
-            max_connections=32,
-            max_keepalive_connections=32,
+            max_connections=12,
+            max_keepalive_connections=8,
             keepalive_expiry=300.0,
         )
         timeout = httpx.Timeout(self._request_timeout, connect=15.0, pool=15.0)
@@ -244,8 +248,8 @@ class TelegramClient:
         # multi-MB sendDocument uploads so live recording bursts never evict playback
         # keep-alive TLS connections or exhaust pool slots.
         download_limits = httpx.Limits(
-            max_connections=24,
-            max_keepalive_connections=12,
+            max_connections=8,
+            max_keepalive_connections=4,
             keepalive_expiry=120.0,
         )
         self._download_client = httpx.AsyncClient(

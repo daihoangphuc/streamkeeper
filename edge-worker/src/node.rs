@@ -24,7 +24,7 @@ use crate::error::{EdgeError, Result};
 use crate::exporter::run_export_job;
 use crate::master_client::MasterClient;
 use crate::recorder::{run_recording_job, RecordingContext};
-use crate::retained::{retained_sweeper_loop, FloodGate};
+use crate::retained::{retained_session_ids, retained_sweeper_loop, FloodGate};
 use crate::telemetry::TelemetryCollector;
 use crate::tiktok_resolver::build_public_client;
 
@@ -399,6 +399,7 @@ impl EdgeWorkerNode {
             .sample_telemetry(&self.config.scratch_dir)
             .await;
         let active_session_ids = self.active_job_ids();
+        let retained_ids = retained_session_ids(&self.config.scratch_dir).await;
         let system_info = if include_system_info {
             Some(self.collect_system_info_and_update_region().await)
         } else {
@@ -412,6 +413,7 @@ impl EdgeWorkerNode {
             disk_free_gb: telemetry.disk_free,
             active_slots: active_session_ids.len(),
             active_session_ids,
+            retained_session_ids: retained_ids,
             system_info,
         };
 

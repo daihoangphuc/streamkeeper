@@ -333,15 +333,17 @@ fn is_hls_init_filename(path: &Path) -> bool {
     (5..=8).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-pub fn media_cache_control(path: &Path) -> &'static str {
+pub fn media_cache_control(path: &Path, exp_unix: Option<i64>, now_unix: i64) -> String {
+    // Cache lifetime never outlives the signed URL that authorized it.
+    let remaining = exp_unix.map(|exp| (exp - now_unix).max(0)).unwrap_or(0);
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return "private, max-age=3600";
+        return format!("private, max-age={}", remaining.min(3600));
     };
-    if ext.eq_ignore_ascii_case("mp4") {
+    let (cap, immutable) = if ext.eq_ignore_ascii_case("mp4") {
         if is_hls_init_filename(path) {
-            "private, max-age=604800, stale-while-revalidate=86400, immutable"
+            (604800, true)
         } else {
-            "private, max-age=3600, stale-while-revalidate=86400"
+            (3600, false)
         }
     } else if ext.eq_ignore_ascii_case("ts")
         || ext.eq_ignore_ascii_case("m4s")
@@ -350,9 +352,15 @@ pub fn media_cache_control(path: &Path) -> &'static str {
         || ext.eq_ignore_ascii_case("jpeg")
         || ext.eq_ignore_ascii_case("png")
     {
-        "private, max-age=604800, stale-while-revalidate=86400, immutable"
+        (604800, true)
     } else {
-        "private, max-age=3600"
+        (3600, false)
+    };
+    let max_age = remaining.min(cap);
+    if immutable && max_age > 0 {
+        format!("private, max-age={max_age}, immutable")
+    } else {
+        format!("private, max-age={max_age}")
     }
 }
 

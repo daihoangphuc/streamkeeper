@@ -133,6 +133,64 @@ def is_safe_url(
     return bool(resolve_public_ips(parsed.hostname, getaddrinfo_fn=getaddrinfo_fn))
 
 
+# TikTok live-stream CDN host suffixes observed in code/tests/fixtures.
+# Operators can extend via TIKTOK_STREAM_HOST_SUFFIXES (comma-separated).
+TIKTOK_STREAM_HOST_SUFFIXES = (
+    ".tiktok.com",
+    ".tiktokcdn.com",
+    ".tiktokcdn-us.com",
+    ".tiktokcdn-eu.com",
+    ".tiktokv.com",
+    ".muscdn.com",
+    ".ibytedtos.com",
+    ".byteimg.com",
+    ".byteoversea.com",
+)
+
+
+def _normalize_host_suffixes(extra: str | None) -> tuple[str, ...]:
+    suffixes = list(TIKTOK_STREAM_HOST_SUFFIXES)
+    for raw in (extra or "").split(","):
+        item = raw.strip().lower().rstrip(".")
+        if not item:
+            continue
+        if not item.startswith("."):
+            item = "." + item
+        if item not in suffixes:
+            suffixes.append(item)
+    return tuple(suffixes)
+
+
+def is_tiktok_stream_host(hostname: str | None, extra_suffixes: str | None = None) -> bool:
+    host = (hostname or "").strip().lower().rstrip(".")
+    if not host or is_internal_hostname(host):
+        return False
+    return any(host.endswith(suffix) for suffix in _normalize_host_suffixes(extra_suffixes))
+
+
+def is_allowed_tiktok_stream_url(
+    url: str,
+    *,
+    extra_suffixes: str | None = None,
+    resolve: bool = False,
+    getaddrinfo_fn: Callable[..., Any] = socket.getaddrinfo,
+) -> bool:
+    """HTTPS + TikTok CDN host allowlist (+ public-IP check when resolve)."""
+    try:
+        parsed = urlparse(url)
+        _ = parsed.port
+    except Exception:  # noqa: BLE001
+        return False
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    if not is_tiktok_stream_host(parsed.hostname, extra_suffixes):
+        return False
+    if resolve:
+        return bool(resolve_public_ips(parsed.hostname, getaddrinfo_fn=getaddrinfo_fn))
+    return True
+
 def create_ssrf_safe_transport(
     *,
     proxy: str | None = None,
@@ -183,8 +241,16 @@ def create_ssrf_safe_transport(
     return transport
 
 
-def is_trusted_proxy_peer(peer_ip: str | None, *, trust_all: bool = False) -> bool:
-    """Return True when the immediate TCP peer is a trusted reverse proxy."""
+def is_trusted_proxy_peer(
+    peer_ip: str | None, *, trust_all: bool = False, cidrs: str | None = None
+) -> bool:
+    """Return True when the immediate TCP peer is a trusted reverse proxy.
+
+    When ``cidrs`` (comma-separated, from TRUSTED_PROXY_CIDRS) is configured
+    it is authoritative: only peers inside those networks may assert proxy
+    headers. Empty keeps the legacy loopback/private-peer behaviour so
+    existing gateway/tunnel deploys keep working until tightened.
+    """
     if trust_all:
         return True
     if not peer_ip:
@@ -192,6 +258,23 @@ def is_trusted_proxy_peer(peer_ip: str | None, *, trust_all: bool = False) -> bo
     cleaned = peer_ip.strip().lower()
     if not cleaned:
         return False
+    networks = []
+    for part in (cidrs or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            continue
+    if networks:
+        try:
+            ip = ipaddress.ip_address(cleaned)
+        except ValueError:
+            return False
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return any(ip.version == net.version and ip in net for net in networks)
     if cleaned in ("testclient", "localhost", "::1", "caddy", "gateway"):
         return True
     try:

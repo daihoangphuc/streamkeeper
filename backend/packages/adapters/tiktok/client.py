@@ -11,6 +11,7 @@ import asyncio
 import json
 import time
 from collections import OrderedDict
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -27,6 +28,7 @@ from tenacity import (
 )
 
 from packages.core.logging import _mask_string, get_logger
+from packages.core.net import is_tiktok_stream_host
 from packages.core.proxy_manager import ProxyEntry, get_proxy_pool
 from packages.core.settings import Settings, get_settings
 
@@ -69,7 +71,9 @@ _DEFAULT_HEADERS = {
 
 
 class TikTokClient:
-    _MAX_CACHED_CLIENTS = 16
+    # 8 (tu 16): moi client giu pool + TLS context rieng; poller
+    # concurrency chi 5 nen 8 client theo proxy/cookie la du.
+    _MAX_CACHED_CLIENTS = 8
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -169,8 +173,10 @@ class TikTokClient:
             headers=headers,
             timeout=15.0,
             proxy=proxy_url,
-            follow_redirects=True,
-            limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
+            follow_redirects=False,
+            # 10/5 (tu 50/20): poller concurrency 5, pool lon hon chi giu
+            # socket TLS idle trong worker 448m.
+            limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
         )
         self._clients[key] = client
         return client
@@ -179,7 +185,7 @@ class TikTokClient:
         client = self._resolver_client_instance
         if client is None or client.is_closed:
             client = httpx.AsyncClient(
-                follow_redirects=True,
+                follow_redirects=False,
                 limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
             )
             self._resolver_client_instance = client
@@ -223,6 +229,32 @@ class TikTokClient:
             headers["Cookie"] = cookie
         return headers
 
+    async def _get_tiktok(self, client, url: str, *, params, with_cookie: bool):
+        """GET with manual, re-validated redirects (max 3 hops).
+
+        Every hop must stay HTTPS on a TikTok host; the session Cookie is
+        stripped when the host changes so it cannot leak cross-origin.
+        """
+        extra = getattr(self.settings, "tiktok_stream_host_suffixes", "")
+        current = url
+        current_params = params
+        for _hop in range(4):
+            parsed = urlsplit(current)
+            if parsed.scheme != "https" or not is_tiktok_stream_host(parsed.hostname, extra):
+                raise ValueError(f"blocked non-TikTok URL host: {parsed.hostname or '?'}")
+            headers = self._headers() if with_cookie else dict(_DEFAULT_HEADERS)
+            if parsed.hostname not in ("www.tiktok.com", "webcast.tiktok.com", "tiktok.com"):
+                headers.pop("Cookie", None)
+            resp = await client.get(current, params=current_params, headers=headers)
+            if resp.status_code not in (301, 302, 303, 307, 308):
+                return resp
+            location = resp.headers.get("location")
+            if not location:
+                return resp
+            current = urljoin(current, location)
+            current_params = None
+        raise ValueError("too many TikTok redirects")
+
     async def _send(
         self, url: str, params: dict | None, with_cookie: bool, *, as_json: bool
     ) -> dict | str:
@@ -240,7 +272,7 @@ class TikTokClient:
             client.cookies.clear()
         t0 = time.perf_counter()
         try:
-            resp = await client.get(url, params=params)
+            resp = await self._get_tiktok(client, url, params=params, with_cookie=with_cookie)
             latency_ms = (time.perf_counter() - t0) * 1000.0
             if resp.status_code in (403, 429):
                 if proxy:
@@ -370,6 +402,26 @@ class TikTokClient:
                 cache.pop(next(iter(cache)), None)
         cache[cache_key] = (now_m + self._RESOLVER_CACHE_TTL_SECONDS, dict(data))
 
+    async def _get_resolver(self, client, url: str, req_kwargs: dict):
+        """Resolver GET: redirects only within the same origin, so the
+        X-Resolver-Key header can never leak cross-origin."""
+        current = url
+        kwargs = dict(req_kwargs)
+        for _hop in range(4):
+            resp = await client.get(current, **kwargs)
+            if resp.status_code not in (301, 302, 303, 307, 308):
+                return resp
+            location = resp.headers.get("location")
+            if not location:
+                return resp
+            nxt = urljoin(current, location)
+            cur_p, nxt_p = urlsplit(current), urlsplit(nxt)
+            if (nxt_p.scheme, nxt_p.netloc) != (cur_p.scheme, cur_p.netloc):
+                raise ValueError("blocked cross-origin resolver redirect")
+            current = nxt
+            kwargs.pop("params", None)
+        raise ValueError("too many resolver redirects")
+
     async def resolve_via_worker(
         self,
         username: str,
@@ -423,7 +475,7 @@ class TikTokClient:
                     req_kwargs: dict[str, object] = {"params": params, "timeout": timeout}
                     if headers:
                         req_kwargs["headers"] = headers
-                    resp = await client.get(target_url, **req_kwargs)
+                    resp = await self._get_resolver(client, target_url, req_kwargs)
                     if resp.status_code == 200:
                         data = resp.json()
                         if isinstance(data, dict) and _worker_result_usable(data):

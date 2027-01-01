@@ -363,7 +363,11 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
         .unwrap()
         .as_secs() as i64
         + 3600;
-    let psig = sign(&format!("prefix:tiktok/alice/sess1:{exp}"), secret);
+    // Non-range prefix grants are manifest-bound; bare p=1 is rejected.
+    let psig = sign(
+        &format!("prefix:tiktok/alice/sess1:{exp}:manifest:index.m3u8"),
+        secret,
+    );
 
     let r_media_denied = send_http(
         gw_port,
@@ -397,7 +401,7 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     let r_media_hit = send_http(
         gw_port,
         &format!(
-            "GET /media/tiktok/alice/sess1/seg_00000.ts?exp={exp}&sig={psig}&p=1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            "GET /media/tiktok/alice/sess1/seg_00000.ts?exp={exp}&sig={psig}&p=1&m=index.m3u8 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
         ),
     )
     .await;
@@ -422,7 +426,7 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     let r_media_range = send_http(
         gw_port,
         &format!(
-            "GET /media/tiktok/alice/sess1/seg_00000.ts?exp={exp}&sig={psig}&p=1 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=2-5\r\nConnection: close\r\n\r\n"
+            "GET /media/tiktok/alice/sess1/seg_00000.ts?exp={exp}&sig={psig}&p=1&m=index.m3u8 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=2-5\r\nConnection: close\r\n\r\n"
         ),
     )
     .await;
@@ -441,7 +445,7 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     let r_media_miss = send_http(
         gw_port,
         &format!(
-            "GET /media/tiktok/alice/sess1/seg_00099.ts?exp={exp}&sig={psig}&p=1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            "GET /media/tiktok/alice/sess1/seg_00099.ts?exp={exp}&sig={psig}&p=1&m=index.m3u8 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
         ),
     )
     .await;
@@ -528,7 +532,7 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     let r_416 = send_http(
         gw_port,
         &format!(
-            "GET /media/tiktok/alice/sess1/seg_00000.ts?exp={exp}&sig={psig}&p=1 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=9999-\r\nConnection: close\r\n\r\n"
+            "GET /media/tiktok/alice/sess1/seg_00000.ts?exp={exp}&sig={psig}&p=1&m=index.m3u8 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=9999-\r\nConnection: close\r\n\r\n"
         ),
     )
     .await;
@@ -547,7 +551,7 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     let r_media_miss_range = send_http(
         gw_port,
         &format!(
-            "GET /media/tiktok/alice/sess1/seg_00099.ts?exp={exp}&sig={psig}&p=1 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-63\r\nx-sk-progressive: 1\r\nConnection: close\r\n\r\n"
+            "GET /media/tiktok/alice/sess1/seg_00099.ts?exp={exp}&sig={psig}&p=1&m=index.m3u8 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-63\r\nx-sk-progressive: 1\r\nConnection: close\r\n\r\n"
         ),
     )
     .await;
@@ -563,7 +567,7 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     let r_media_miss_m4s = send_http(
         gw_port,
         &format!(
-            "GET /media/tiktok/alice/sess1/seg_00099.m4s?exp={exp}&sig={psig}&p=1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            "GET /media/tiktok/alice/sess1/seg_00099.m4s?exp={exp}&sig={psig}&p=1&m=index.m3u8 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
         ),
     )
     .await;

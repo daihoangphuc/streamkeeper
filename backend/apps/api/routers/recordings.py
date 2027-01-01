@@ -11,8 +11,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import and_, delete, func, literal, or_, select, update
+from sqlalchemy import Boolean, and_, delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.expression import FunctionElement
 
 from apps.api.auth import (
     ensure_not_suspended,
@@ -78,6 +80,7 @@ from packages.db.models import (
     Target,
     User,
     UserRecording,
+    UserRecordingWindow,
     UserTarget,
     WorkerNode,
 )
@@ -232,6 +235,86 @@ async def _run_export_job_after_node_grace(
     await _run_export_job(job_id, recording_id, storage_key, file_size_bytes, seg_range)
 
 
+class _JoinedWithinGrace(FunctionElement):
+    """``added_at <= session_created_at + grace_seconds``, dialect-portable.
+
+    Plain ``created_at + timedelta(seconds=60)`` compiles to
+    ``created_at + ?``; on SQLite (prod) that is numeric addition on a
+    datetime string (``'2027-01-01 ...' + '0:01:00'`` -> ``2027``), so the
+    comparison was always false and legacy recordings were invisible even
+    to members who joined the target before the session started.
+    """
+
+    type = Boolean()
+    inherit_cache = True
+
+
+@compiles(_JoinedWithinGrace, "sqlite")
+def _joined_within_grace_sqlite(element, compiler, **kw):
+    added_at, created_at, grace_seconds = list(element.clauses)
+    return (
+        f"((julianday({compiler.process(added_at, **kw)})"
+        f" - julianday({compiler.process(created_at, **kw)})) * 86400.0"
+        f" <= {compiler.process(grace_seconds, **kw)})"
+    )
+
+
+@compiles(_JoinedWithinGrace)  # PostgreSQL / interval-capable dialects
+def _joined_within_grace_default(element, compiler, **kw):
+    added_at, created_at, grace_seconds = list(element.clauses)
+    return (
+        f"({compiler.process(added_at, **kw)}"
+        f" <= {compiler.process(created_at, **kw)}"
+        f" + ({compiler.process(grace_seconds, **kw)} * interval '1 second'))"
+    )
+
+
+def _legacy_unheld_visible_clause(user_id: UUID):
+    """Legacy/unheld recording visible only if it was created after the user
+    joined the target (60s grace, mirroring session history) and is not
+    already being deleted. Prevents a member who joins a public target
+    today from viewing/exporting/deleting older unheld recordings."""
+    has_user_rec = (
+        select(literal(1))
+        .select_from(UserRecording)
+        .where(UserRecording.recording_file_id == RecordingFile.id)
+        .correlate(RecordingFile)
+        .exists()
+    )
+    # Session start (not finalize/file time) is the boundary: joining
+    # mid-stream must not grant pre-join footage. A recording window is
+    # the legitimate proof of mid-stream watching.
+    joined_before_session = (
+        select(literal(1))
+        .select_from(UserTarget)
+        .where(
+            UserTarget.target_id == Target.id,
+            UserTarget.user_id == user_id,
+            UserTarget.status == "active",
+            _JoinedWithinGrace(UserTarget.added_at, RecordingSession.created_at, 60),
+        )
+        .correlate(Target, RecordingSession)
+        .exists()
+    )
+    has_window = (
+        select(literal(1))
+        .select_from(UserRecordingWindow)
+        .where(
+            UserRecordingWindow.session_id == RecordingSession.id,
+            UserRecordingWindow.user_id == user_id,
+            UserRecordingWindow.status != "empty",
+        )
+        .correlate(RecordingSession)
+        .exists()
+    )
+    return (
+        RecordingFile.owner_user_id.is_(None)
+        & ~has_user_rec
+        & (RecordingFile.state != "deleting")
+        & (joined_before_session | has_window)
+    )
+
+
 def _owned_stmt(user: User, *, scope: str = "mine"):
     if scope == "all" and is_admin_user(user):
         return (
@@ -308,16 +391,6 @@ def _owned_stmt(user: User, *, scope: str = "mine"):
                 ),
             )
         )
-    user_watches_target = (
-        select(literal(1))
-        .select_from(UserTarget)
-        .where(
-            UserTarget.target_id == Target.id,
-            UserTarget.user_id == user.id,
-        )
-        .correlate(Target)
-        .exists()
-    )
     return (
         select(RecordingFile)
         .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
@@ -332,11 +405,7 @@ def _owned_stmt(user: User, *, scope: str = "mine"):
             or_(
                 UserRecording.user_id.isnot(None),
                 RecordingFile.owner_user_id == user.id,
-                (
-                    RecordingFile.owner_user_id.is_(None)
-                    & ~has_user_rec
-                    & user_watches_target
-                ),
+                _legacy_unheld_visible_clause(user.id),
             ),
         )
     )
@@ -346,15 +415,21 @@ async def _has_active_primary_export_node(session: AsyncSession) -> bool:
     """Return whether a tier 1 node is online and polling in this API process."""
     nodes = (
         await session.execute(
-            select(WorkerNode.node_name, WorkerNode.hostname, WorkerNode.system_info).where(
+            select(
+                WorkerNode.node_name,
+                WorkerNode.hostname,
+                WorkerNode.system_info,
+                WorkerNode.admin_tier,
+            ).where(
                 WorkerNode.status == "online"
             )
         )
     ).all()
     return any(
-        classify_node_tier(node_name, hostname, system_info) == TIER_PRIMARY_VPS
+        classify_node_tier(node_name, hostname, system_info, admin_tier=admin_tier)
+        == TIER_PRIMARY_VPS
         and is_active_claimer(node_name, TIER_PRIMARY_VPS)
-        for node_name, hostname, system_info in nodes
+        for node_name, hostname, system_info, admin_tier in nodes
     )
 
 
@@ -364,7 +439,7 @@ def _owner_exclusive_recording_clause(user: User):
     Mirrors the RBAC guard in ``_owned_recording`` so regular admins cannot
     bypass it through ``GET /recordings?scope=all`` (which would otherwise leak
     metadata, storage keys, and presigned thumbnail URLs for owner-only rows).
-    Overview aggregate counters/storage intentionally stay platform-wide.
+    Overview aggregates apply the same exclusion for regular admins.
     """
     admin_emails = sorted(get_settings().admin_emails_set)
     owner_holder = func.lower(User.role) == "owner"
@@ -407,23 +482,6 @@ def _owner_exclusive_recording_clause(user: User):
 
 def _inspected_user_recordings_stmt(target_user_id: UUID):
     """Exact read-only recording scope visible to a specific inspected user."""
-    has_user_rec = (
-        select(literal(1))
-        .select_from(UserRecording)
-        .where(UserRecording.recording_file_id == RecordingFile.id)
-        .correlate(RecordingFile)
-        .exists()
-    )
-    user_watches_target = (
-        select(literal(1))
-        .select_from(UserTarget)
-        .where(
-            UserTarget.target_id == Target.id,
-            UserTarget.user_id == target_user_id,
-        )
-        .correlate(Target)
-        .exists()
-    )
     return (
         select(RecordingFile)
         .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
@@ -438,11 +496,7 @@ def _inspected_user_recordings_stmt(target_user_id: UUID):
             or_(
                 UserRecording.user_id.isnot(None),
                 RecordingFile.owner_user_id == target_user_id,
-                (
-                    RecordingFile.owner_user_id.is_(None)
-                    & ~has_user_rec
-                    & user_watches_target
-                ),
+                _legacy_unheld_visible_clause(target_user_id),
             ),
         )
     )

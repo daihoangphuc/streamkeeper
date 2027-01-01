@@ -9,6 +9,8 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.logging import get_logger
+from packages.core.net import is_allowed_tiktok_stream_url
+from packages.core.settings import get_settings
 from packages.db.models import RecordingSession, Target
 
 log = get_logger("api.nodes")
@@ -38,17 +40,29 @@ def _sanitize_stream_headers(headers: dict[str, str] | None) -> dict[str, str]:
     return cleaned or dict(DEFAULT_STREAM_HEADERS)
 
 
-def renditions_to_candidates(renditions) -> list[dict[str, Any]]:
-    """Map adapter `StreamRendition` objects into edge worker candidate dicts."""
-    return [
-        {
-            "quality": r.quality,
-            "protocol": getattr(r, "protocol", "flv" if ".flv" in r.url else "hls"),
-            "url": r.url,
-            "headers": _sanitize_stream_headers(r.headers),
-        }
-        for r in renditions
-    ]
+def renditions_to_candidates(renditions, *, platform_code: str = "tiktok") -> list[dict[str, Any]]:
+    """Map adapter `StreamRendition` objects into edge worker candidate dicts.
+
+    TikTok candidates must pass the CDN host allowlist so a poisoned
+    upstream response cannot turn edge nodes into SSRF probes.
+    """
+    extra = getattr(get_settings(), "tiktok_stream_host_suffixes", "")
+    out: list[dict[str, Any]] = []
+    for r in renditions:
+        if platform_code == "tiktok" and not is_allowed_tiktok_stream_url(
+            r.url, extra_suffixes=extra
+        ):
+            log.warning("nodes.stream_candidate_blocked_host", quality=r.quality)
+            continue
+        out.append(
+            {
+                "quality": r.quality,
+                "protocol": getattr(r, "protocol", "flv" if ".flv" in r.url else "hls"),
+                "url": r.url,
+                "headers": _sanitize_stream_headers(r.headers),
+            }
+        )
+    return out
 
 
 async def resolve_session_stream_candidates(
@@ -104,7 +118,7 @@ async def resolve_session_stream_candidates(
             renditions = await asyncio.wait_for(
                 adapter.get_stream_renditions(resolved), timeout=resolve_timeout
             )
-            candidates = renditions_to_candidates(renditions)
+            candidates = renditions_to_candidates(renditions, platform_code=platform_code)
         except Exception as exc:
             log.warning(f"{log_prefix}.renditions_resolve_failed", error=str(exc))
 
@@ -118,7 +132,7 @@ async def resolve_session_stream_candidates(
                 fresh_renditions = await asyncio.wait_for(
                     adapter.get_stream_renditions(fresh_resolved), timeout=fallback_timeout
                 )
-                candidates = renditions_to_candidates(fresh_renditions)
+                candidates = renditions_to_candidates(fresh_renditions, platform_code=platform_code)
                 if candidates and fresh_resolved.room_id:
                     updated_room_id = fresh_resolved.room_id
                     if db is not None:

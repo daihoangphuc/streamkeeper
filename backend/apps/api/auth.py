@@ -269,7 +269,7 @@ def ensure_not_suspended(user: User, lang: str = "en") -> User:
         reason = (getattr(user, "suspended_reason", None) or "").strip()
         base_msg = "Your account has been suspended due to a policy violation."
         detail = f"{base_msg} ({reason})" if reason else base_msg
-        raise HTTPException(status_code=403, detail=detail)
+        raise HTTPException(status_code=403, detail=detail, headers={"X-SK-Account-Suspended": "1"})
     return user
 
 

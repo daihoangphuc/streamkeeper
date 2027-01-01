@@ -196,8 +196,17 @@ export async function verifySignedMediaAtEdge(
         if (!isClipManifest && !inRangeTs && !isInitMp4) return false;
         message = `prefix:${prefix}:${expNum}:${canonicalRange}`;
       }
+    } else if (rawManifest) {
+      // Manifest-bound grant (no range): only this manifest plus
+      // segment/init siblings.
+      if (!isSafeManifestName(rawManifest)) return false;
+      const isSegment = parseSegmentIndex(cleanKey) !== null;
+      const isInitMp4 = INIT_FILE_RE.test(filename);
+      if (filename !== rawManifest && !isSegment && !isInitMp4) return false;
+      message = `prefix:${prefix}:${expNum}:manifest:${rawManifest}`;
     } else {
-      message = `prefix:${prefix}:${expNum}`;
+      // Bare prefix grants are no longer accepted.
+      return false;
     }
   } else {
     message = `${cleanKey}:${expNum}:${isDownload ? 1 : 0}`;
@@ -408,10 +417,15 @@ export async function tryServeSignedR2Asset(
     if (!object || !object.body) return null;
   }
 
+  // Cache lifetime never outlives the signed URL that authorized it.
+  const expNum = Number(url.searchParams.get("exp") ?? "");
+  const remaining = Number.isSafeInteger(expNum)
+    ? Math.max(0, expNum - Math.floor(Date.now() / 1000))
+    : 0;
   const cacheControl =
     lookup.kind === "export_mp4"
-      ? "private, max-age=3600, stale-while-revalidate=86400"
-      : "private, max-age=604800, stale-while-revalidate=86400, immutable";
+      ? `private, max-age=${Math.min(3600, remaining)}`
+      : `private, max-age=${Math.min(604800, remaining)}${remaining > 0 ? ", immutable" : ""}`;
   const sourceTag =
     lookup.kind === "hot_segment"
       ? "r2-hot-edge"

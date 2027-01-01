@@ -8,8 +8,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, desc, distinct, func, literal, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, is_admin_user
-from apps.api.routers.recordings import _owned_stmt
+from apps.api.auth import get_current_user, is_admin_user, is_owner_privileged
+from apps.api.routers.recordings import _owned_stmt, _owner_exclusive_recording_clause
+from apps.api.target_service import owner_exclusive_target_clause
 from packages.core.logging import get_logger
 from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
 from packages.db.session import get_session
@@ -51,7 +52,10 @@ class ArchiveStorageOut(BaseModel):
 def _visible_target_scope(user: User, *, scope: str = "mine", active_only: bool = False):
     """Target IDs the caller may see. Archived rows are history tombstones."""
     if scope == "all" and is_admin_user(user):
-        return select(Target.id.label("target_id")).where(Target.status != "archived")
+        stmt = select(Target.id.label("target_id")).where(Target.status != "archived")
+        if not is_owner_privileged(user):
+            stmt = stmt.where(~owner_exclusive_target_clause(user))
+        return stmt
     if is_admin_user(user):
         has_any_watcher = (
             select(literal(1))
@@ -83,10 +87,18 @@ def _visible_target_scope(user: User, *, scope: str = "mine", active_only: bool 
     return stmt
 
 
+def _archive_scope_stmt(user: User, *, scope: str = "mine"):
+    """Recording scope for archive aggregates, owner-exclusive-safe."""
+    stmt = _owned_stmt(user, scope=scope)
+    if scope == "all" and is_admin_user(user) and not is_owner_privileged(user):
+        stmt = stmt.where(~_owner_exclusive_recording_clause(user))
+    return stmt
+
+
 def _archive_totals_stmt(user: User, *, scope: str = "mine"):
     """Archive scope shared by the storage KPI and the diagnostics counters."""
     return (
-        _owned_stmt(user, scope=scope)
+        _archive_scope_stmt(user, scope=scope)
         .with_only_columns(
             func.coalesce(func.sum(RecordingFile.file_size_bytes), 0).label("bytes"),
             func.count(RecordingFile.id).label("count"),
@@ -218,7 +230,7 @@ async def overview_storage(
     # One SQL GROUP BY returns at most `days` rows instead of pulling every
     # recording in the window into Python. CASE keeps this portable across the
     # SQLite (dev/prod) and Postgres dialects without DATE_TRUNC/STRFTIME forks.
-    scoped = _owned_stmt(user, scope=scope_val).subquery()
+    scoped = _archive_scope_stmt(user, scope=scope_val).subquery()
     day_expr = case(
         *[
             ((scoped.c.created_at >= start) & (scoped.c.created_at < end), key)

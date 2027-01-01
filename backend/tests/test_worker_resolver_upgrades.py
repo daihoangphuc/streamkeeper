@@ -200,10 +200,10 @@ async def test_strategy_skips_vps_webcast_when_edge_worker_v2_verifies_room_and_
             "is_live": True,
             "room_id": "8888888888",
             "room_checked": True,
-            "stream_url": "https://cdn.example/origin.flv",
+            "stream_url": "https://pull-flv-origin.tiktokcdn.com/origin.flv",
             "stream_urls": [
-                {"url": "https://cdn.example/origin.flv", "protocol": "flv", "quality": "source"},
-                {"url": "https://cdn.example/origin.m3u8", "protocol": "hls", "quality": "source"},
+                {"url": "https://pull-flv-origin.tiktokcdn.com/origin.flv", "protocol": "flv", "quality": "source"},
+                {"url": "https://pull-hls-origin.tiktokcdn.com/origin.m3u8", "protocol": "hls", "quality": "source"},
             ],
         }
     )

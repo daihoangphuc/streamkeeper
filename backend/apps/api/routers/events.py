@@ -19,6 +19,7 @@ from apps.api.schemas import EventsTicketOut
 from apps.api.sse_broadcaster import (
     DROPPABLE_EVENT_TYPES,
     SSEBroadcaster,
+    SSESubscriberLimitError,
     UploadStartTimes,
     compat_snapshot,
     format_sse,
@@ -39,6 +40,7 @@ broadcaster = SSEBroadcaster()
 __all__ = [
     "DROPPABLE_EVENT_TYPES",
     "SSEBroadcaster",
+    "SSESubscriberLimitError",
     "UploadStartTimes",
     "_authenticate_ticket",
     "_snapshot",
@@ -131,7 +133,20 @@ async def stream(
 
     scope_val = scope if isinstance(scope, str) else "mine"
     effective_scope = "all" if (scope_val == "all" and is_admin_user(user)) else "mine"
-    ch = broadcaster.subscribe(user.id, scope=effective_scope)
+    try:
+        ch = broadcaster.subscribe(user.id, scope=effective_scope)
+    except SSESubscriberLimitError as exc:
+        # Only the NEW stream is rejected; existing subscribers keep theirs.
+        # 429 = this user holds too many streams (close a tab), 503 = the
+        # server-wide cap is full. EventSource retries on its own schedule.
+        log.warning(
+            "sse.subscriber_limit", user_id=str(user.id), scope=exc.scope, limit=exc.limit
+        )
+        raise HTTPException(
+            status_code=429 if exc.scope == "per_user" else 503,
+            detail="too many event streams",
+            headers={"Retry-After": "5"},
+        ) from None
     closed = broadcaster.close_event(ch)
     log.info("sse.stream_opened", user_id=str(user.id), subscribers=broadcaster.subscriber_count)
 

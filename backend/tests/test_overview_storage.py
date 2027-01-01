@@ -79,14 +79,26 @@ def test_storage_totals_are_all_time_and_days_are_windowed():
             )
             db.add(target)
             await db.flush()
-            db.add(UserTarget(user_id=user.id, target_id=target.id, status="active"))
 
             now = datetime.now(timezone.utc)
             yesterday = now - timedelta(days=1)
             too_old = now - timedelta(days=30)
+            # Legacy/unheld rows are only visible to a member who joined the
+            # target before (or within 60s after) the session started, so
+            # model that explicitly instead of relying on insert timing.
+            db.add(
+                UserTarget(
+                    user_id=user.id,
+                    target_id=target.id,
+                    status="active",
+                    added_at=too_old - timedelta(days=1),
+                )
+            )
 
             async def add_recording(created_at, size, duration, state="active"):
-                session = RecordingSession(target_id=target.id, status="completed")
+                session = RecordingSession(
+                    target_id=target.id, status="completed", created_at=created_at
+                )
                 db.add(session)
                 await db.flush()
                 db.add(
@@ -202,8 +214,16 @@ def test_per_day_offsets_move_a_record_across_a_dst_boundary(monkeypatch: pytest
             )
             db.add(target)
             await db.flush()
-            db.add(UserTarget(user_id=user.id, target_id=target.id, status="active"))
-            session = RecordingSession(target_id=target.id, status="completed")
+            # Joined before the session started: legacy/unheld visibility.
+            db.add(
+                UserTarget(
+                    user_id=user.id,
+                    target_id=target.id,
+                    status="active",
+                    added_at=created - timedelta(days=1),
+                )
+            )
+            session = RecordingSession(target_id=target.id, status="completed", created_at=created)
             db.add(session)
             await db.flush()
             db.add(
@@ -262,8 +282,18 @@ def test_top_targets_include_id_status_and_recordings_date_filter_respects_tz_of
             db.add(target)
             await db.flush()
             seeded_target_id["id"] = str(target.id)
-            db.add(UserTarget(user_id=user.id, target_id=target.id, status="active"))
-            session = RecordingSession(target_id=target.id, status="completed")
+            # Joined before the session started: legacy/unheld visibility.
+            db.add(
+                UserTarget(
+                    user_id=user.id,
+                    target_id=target.id,
+                    status="active",
+                    added_at=created_utc - timedelta(days=1),
+                )
+            )
+            session = RecordingSession(
+                target_id=target.id, status="completed", created_at=created_utc
+            )
             db.add(session)
             await db.flush()
             db.add(

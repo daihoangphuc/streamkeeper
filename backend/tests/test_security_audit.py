@@ -136,7 +136,10 @@ async def test_webhook_create_rejects_unsafe_ssrf_url() -> None:
     uid = uuid4()
     raw_key = "test_key_for_ssrf"
     async with session_scope() as session:
-        user = User(id=uid, email="ssrf@test.local", api_key_hash=hash_api_key(raw_key))
+        # Webhook CRUD is admin/owner-only; role must be explicit now that
+        # User.role defaults to "member" (a member correctly gets 403 before
+        # the SSRF check this test exercises).
+        user = User(id=uid, email="ssrf@test.local", role="owner", api_key_hash=hash_api_key(raw_key))
         session.add(user)
 
     client = TestClient(app)

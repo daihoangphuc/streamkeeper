@@ -1401,10 +1401,15 @@ async def create_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Vai trò '{clean_role}' không hợp lệ. Các vai trò cho phép: {', '.join(sorted(ALLOWED_ROLES))}",
         )
-    if clean_role == "owner" and not is_owner_privileged(current_user):
+    if (
+        clean_role in ("admin", "owner")
+        or clean_email in get_settings().admin_emails_set
+    ) and not is_owner_privileged(current_user):
+        # Regular admins must not mint peer admins (persistence) or accounts
+        # that ADMIN_EMAILS would silently promote to owner.
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chỉ owner mới có quyền tạo tài khoản owner.",
+            detail="Chỉ owner mới có quyền tạo tài khoản admin/owner.",
         )
 
     existing = (
@@ -1480,13 +1485,13 @@ async def inspect_user_workspace(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
     target_user: User = row[0]
     if (
-        (target_user.role == "owner" or is_configured_super_admin(target_user))
+        (target_user.role in ("admin", "owner") or is_configured_super_admin(target_user))
         and target_user.id != current_user.id
         and not is_owner_privileged(current_user)
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chỉ owner mới có quyền xem không gian của tài khoản owner khác.",
+            detail="Chỉ owner mới có quyền xem không gian của tài khoản admin/owner khác.",
         )
 
     target_rows = (
@@ -1623,10 +1628,14 @@ async def update_user(
     target_user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
     if not target_user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
-    if (target_user.role == "owner" or is_configured_super_admin(target_user)) and not is_owner_privileged(current_user):
+    if (
+        (target_user.role in ("admin", "owner") or is_configured_super_admin(target_user))
+        and target_user.id != current_user.id
+        and not is_owner_privileged(current_user)
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chỉ owner mới có quyền chỉnh sửa tài khoản owner.",
+            detail="Chỉ owner mới có quyền chỉnh sửa tài khoản admin/owner khác.",
         )
 
     if payload.role is not None:
@@ -1636,10 +1645,15 @@ async def update_user(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Vai trò '{clean_role}' không hợp lệ. Các vai trò cho phép: {', '.join(sorted(ALLOWED_ROLES))}",
             )
-        if clean_role == "owner" and not is_owner_privileged(current_user):
+        if (
+            clean_role in ("admin", "owner")
+            or target_user.role in ("admin", "owner")
+        ) and not is_owner_privileged(current_user):
+            # Granting or revoking admin/owner is owner-only, including
+            # self-demotion, so a compromised admin cannot reshape peers.
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Chỉ owner mới có quyền gán vai trò owner.",
+                detail="Chỉ owner mới có quyền gán hoặc thu hồi vai trò admin/owner.",
             )
         if is_configured_super_admin(target_user) and clean_role not in ("admin", "owner"):
             raise HTTPException(
@@ -1945,12 +1959,16 @@ async def merge_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Không thể gộp và xóa tài khoản đang được cấu hình trong biến môi trường ADMIN_EMAILS.",
         )
-    if (source_user.role == "owner" or target_user.role == "owner") and not is_owner_privileged(
-        current_user
-    ):
+    if (
+        source_user.role in ("admin", "owner")
+        or (
+            (target_user.role in ("admin", "owner") or is_configured_super_admin(target_user))
+            and target_user.id != current_user.id
+        )
+    ) and not is_owner_privileged(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chỉ owner mới có quyền gộp tài khoản owner.",
+            detail="Chỉ owner mới có quyền gộp tài khoản admin/owner.",
         )
 
     return await merge_user_into(db, source_user, target_user, operator_email=current_user.email)
@@ -1978,10 +1996,10 @@ async def delete_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Không thể xóa tài khoản đang được cấu hình trong biến môi trường ADMIN_EMAILS.",
         )
-    if target_user.role == "owner" and not is_owner_privileged(current_user):
+    if target_user.role in ("admin", "owner") and not is_owner_privileged(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chỉ owner mới có quyền xóa tài khoản owner.",
+            detail="Chỉ owner mới có quyền xóa tài khoản admin/owner.",
         )
 
     user_email = target_user.email

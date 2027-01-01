@@ -331,7 +331,7 @@ class SmolAutoWakeController:
         for node in all_nodes:
             last_hb = as_utc(node.last_heartbeat_at)
             is_online = bool(last_hb and last_hb >= online_cutoff)
-            tier = classify_node_tier(node.node_name, node.hostname, node.system_info)
+            tier = classify_node_tier(node.node_name, node.hostname, node.system_info, admin_tier=getattr(node, "admin_tier", None))
             max_slots = max(1, int(node.max_slots or 1))
             active_cnt = active_by_worker.get(node.node_name, 0)
             is_smol = tier == TIER_SMOL_CLOUD or is_smol_worker_node(

@@ -12,7 +12,7 @@ import time
 import uuid
 import weakref
 from datetime import timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 from fastapi import (
@@ -126,18 +126,21 @@ _UPLOAD_INGRESS_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, async
 
 
 def _get_upload_ingress_semaphore() -> asyncio.Semaphore:
-    """Bound concurrent Edge Node segment uploads entering the 256-300 MB API container.
+    """Bound concurrent Edge Node segment uploads entering the 256 MB API container.
 
-    Prevents Starlette multipart parsers and temp files from piling up in RAM
-    when multiple Edge Nodes push segments concurrently while Telegram uploads
-    are throttled; excess requests receive fast 429 backpressure and retry cleanly.
+    Each admitted upload holds one tempfile (up to 64 MiB on disk) for the
+    whole Telegram upload, while the Telegram semaphore only lets
+    ``telegram_upload_concurrency`` (default 4) through at once. Ingress is
+    therefore upload_concurrency + 1 = 5 by default (down from 8): one
+    request may wait with its file on disk, the rest get fast 429
+    backpressure and retry cleanly instead of piling up tempfiles.
     """
     loop = asyncio.get_running_loop()
     sem = _UPLOAD_INGRESS_SEMS.get(loop)
     if sem is None:
         settings = get_settings()
         upload_conc = max(1, int(getattr(settings, "telegram_upload_concurrency", 4) or 4))
-        sem = asyncio.Semaphore(max(6, upload_conc * 2))
+        sem = asyncio.Semaphore(max(2, upload_conc + 1))
         _UPLOAD_INGRESS_SEMS[loop] = sem
     return sem
 
@@ -148,21 +151,42 @@ _SALVAGE_LAST_ATTEMPT: dict[str, float] = {}
 _SALVAGE_COOLDOWN_SECONDS = 120.0
 _MAX_SALVAGE_REDISPATCH = 3
 _NODE_SCOPES = ["heartbeat", "jobs", "progress", "upload", "export"]
+# Export remux is reserved for tier-1 nodes (see claim_export_job), so tokens
+# issued to PaaS/Smol nodes do not carry the export scope at all.
+_NODE_SCOPES_NO_EXPORT = ["heartbeat", "jobs", "progress", "upload"]
 _NODE_TOKEN_TTL = timedelta(days=90)
 _NODE_TOKEN_RENEW_THRESHOLD = timedelta(days=45)
+# Absolute credential lifetime: sliding renewal never extends a token past
+# created_at + 180 days; an admin must rotate-token after that. Bounds the
+# blast radius of a leaked node token while keeping unattended nodes alive
+# for two full TTL windows between rotations.
+_NODE_TOKEN_ABSOLUTE_TTL = timedelta(days=180)
+
+
+def _scopes_for_node(node_name: str | None, admin_tier: int | None) -> list[str]:
+    tier = classify_node_tier(node_name, admin_tier=admin_tier)
+    return list(_NODE_SCOPES if tier == TIER_PRIMARY_VPS else _NODE_SCOPES_NO_EXPORT)
+
+
+def _node_token_absolute_deadline(token_row: Any) -> Any:
+    created_at = as_utc(getattr(token_row, "created_at", None))
+    return created_at + _NODE_TOKEN_ABSOLUTE_TTL if created_at is not None else None
 
 
 def _maybe_slide_node_token_expiry(token_row: Any, now_utc: Any) -> bool:
-    """Slide an active, unrevoked node token's expiry forward once past its halfway mark.
-
-    Keeps unattended edge nodes alive indefinitely while continuously active,
-    while abandoned/idle tokens still expire after 90 days and revocations stay immediate.
-    """
+    """Slide an active token's expiry forward once past its halfway mark,
+    capped at the absolute deadline (created_at + 180 days)."""
     expires_at = as_utc(token_row.expires_at)
-    if expires_at is not None and (expires_at - now_utc) < _NODE_TOKEN_RENEW_THRESHOLD:
-        token_row.expires_at = now_utc + _NODE_TOKEN_TTL
-        return True
-    return False
+    if expires_at is None or (expires_at - now_utc) >= _NODE_TOKEN_RENEW_THRESHOLD:
+        return False
+    candidate = now_utc + _NODE_TOKEN_TTL
+    deadline = _node_token_absolute_deadline(token_row)
+    if deadline is not None:
+        candidate = min(candidate, deadline)
+    if candidate <= expires_at:
+        return False
+    token_row.expires_at = candidate
+    return True
 
 __all__ = [
     "AuthenticatedNode",
@@ -197,7 +221,7 @@ def _normalized_hls_container() -> str:
 
 
 async def _recommended_claim_poll_seconds(db: AsyncSession, node: WorkerNode) -> float:
-    """Compute tiered claim poll interval: 1.5s VPS, 12..30s free PaaS, 32..36s Smol metered."""
+    """Compute tiered claim poll interval: 3s VPS, 12..30s free PaaS, 32..36s Smol metered."""
     is_smol = _is_smol_worker_node(node.node_name, node.hostname, node.system_info)
     is_paas = not is_smol and _is_paas_worker_node(node.node_name, node.hostname, node.system_info)
     if not is_smol and not is_paas:
@@ -298,6 +322,13 @@ async def require_node_auth(
         node = await db.get(WorkerNode, token_row.node_id)
         if node is None:
             raise HTTPException(status_code=401, detail="Invalid node auth token")
+        deadline = _node_token_absolute_deadline(token_row)
+        if deadline is not None and utc_now() >= deadline:
+            log.warning("edge_node.token_absolute_expired", node_id=str(node.id))
+            raise HTTPException(
+                status_code=401,
+                detail="Node token exceeded absolute lifetime; admin must rotate-token",
+            )
         scopes = list(token_row.scopes or [])
 
         now_mono = time.monotonic()
@@ -334,7 +365,8 @@ async def require_node_auth(
     path = request.url.path
     required_scope = (
         "heartbeat" if path.endswith("/heartbeat") else
-        "jobs" if path.endswith(("/claim-job", "/refresh-stream", "/claim-export-job")) else
+        "jobs" if path.endswith(("/claim-job", "/refresh-stream")) else
+        "export" if path.endswith("/claim-export-job") else
         "progress" if path.endswith(("/report-progress", "/finish-job")) else
         "upload" if path.endswith(("/upload-segment", "/upload-manifest", "/upload-export-file", "/complete-export-job")) else
         "export" if path.endswith(("/report-export-progress", "/fail-export-job")) else None
@@ -404,6 +436,12 @@ async def register_node(
         raise HTTPException(status_code=403, detail="Node token identity mismatch")
     if "heartbeat" not in (existing.scopes or []):
         raise HTTPException(status_code=403, detail="Node token scope does not allow registration")
+    deadline = _node_token_absolute_deadline(existing)
+    if deadline is not None and now >= deadline:
+        raise HTTPException(
+            status_code=401,
+            detail="Node token exceeded absolute lifetime; admin must rotate-token",
+        )
 
     now_mono = time.monotonic()
     cutoff = now_mono - 60
@@ -468,6 +506,7 @@ async def provision_node(
         hostname=req.hostname,
         version=req.version,
         status="online",
+        admin_tier=req.admin_tier,
     )
     db.add(node)
     await db.flush()
@@ -477,7 +516,7 @@ async def provision_node(
         EdgeNodeToken(
             node_id=node.id,
             token_hash=_hash_node_token(token),
-            scopes=_NODE_SCOPES,
+            scopes=_scopes_for_node(node.node_name, node.admin_tier),
             expires_at=expires_at,
         )
     )
@@ -530,26 +569,56 @@ async def _reconcile_dropped_edge_sessions(
                 node_name=node_name,
             )
             continue
+        # CAS fallback: salvage may have raced a live owner coming back.
+        # Only redispatch/fail if the session is still owned by this node,
+        # still claimed/recording, and its heartbeat is still stale.
+        stale_before = now - timedelta(seconds=60)
         async with session_scope() as sdb:
             row = await sdb.get(RecordingSession, dropped_id)
-            if row is not None and row.worker_id == node_name and row.status in ("claimed", "recording"):
-                if not row.stop_requested and (row.retry_count or 0) < _MAX_SALVAGE_REDISPATCH:
-                    row.status = "pending"
-                    row.worker_id = None
-                    row.phase = "failover_reassigned"
-                    row.heartbeat_at = now
-                    row.retry_count = (row.retry_count or 0) + 1
+            if row is None or row.worker_id != node_name or row.status not in ("claimed", "recording"):
+                continue
+            base_where = (
+                RecordingSession.id == dropped_id,
+                RecordingSession.worker_id == node_name,
+                RecordingSession.status.in_(("claimed", "recording")),
+                or_(
+                    RecordingSession.heartbeat_at.is_(None),
+                    RecordingSession.heartbeat_at < stale_before,
+                ),
+            )
+            if not row.stop_requested and (row.retry_count or 0) < _MAX_SALVAGE_REDISPATCH:
+                result = await sdb.execute(
+                    update(RecordingSession)
+                    .where(*base_where)
+                    .values(
+                        status="pending",
+                        worker_id=None,
+                        phase="failover_reassigned",
+                        heartbeat_at=now,
+                        retry_count=RecordingSession.retry_count + 1,
+                    )
+                )
+                if (result.rowcount or 0) == 1:
                     log.warning(
                         "heartbeat.redispatched_dropped_session",
                         session_id=str(dropped_id),
                         node_name=node_name,
-                        attempt=row.retry_count,
+                        attempt=(row.retry_count or 0) + 1,
                     )
-                else:
-                    row.status = "failed"
-                    row.phase = "failed"
-                    row.error_message = f"orphaned: dropped by node {node_name} after restart/crash"
-                    row.ended_at = now
+            else:
+                result = await sdb.execute(
+                    update(RecordingSession)
+                    .where(*base_where)
+                    .values(
+                        status="failed",
+                        phase="failed",
+                        error_message=(
+                            f"orphaned: dropped by node {node_name} after restart/crash"
+                        ),
+                        ended_at=now,
+                    )
+                )
+                if (result.rowcount or 0) == 1:
                     log.warning(
                         "heartbeat.reconciled_orphaned_session",
                         session_id=str(dropped_id),
@@ -590,13 +659,25 @@ async def heartbeat_node(
             valid_uuids.append(uuid.UUID(sid))
         except (ValueError, AttributeError, TypeError):
             continue
-    if valid_uuids:
+    # Retained sessions hold the only copy of their tail segments on this
+    # node's disk. Touching heartbeat_at keeps orphan recovery from stealing
+    # them while the node is alive; older edge workers omit the field and are
+    # covered by the node-heartbeat check in recover_orphans instead.
+    retained_uuids: list[uuid.UUID] = []
+    for sid in req.retained_session_ids:
+        try:
+            retained_uuids.append(uuid.UUID(sid))
+        except (ValueError, AttributeError, TypeError):
+            continue
+    touch_uuids = list(dict.fromkeys([*valid_uuids, *retained_uuids]))
+    if touch_uuids:
         try:
             await db.execute(
                 update(RecordingSession)
                 .where(
-                    RecordingSession.id.in_(valid_uuids),
+                    RecordingSession.id.in_(touch_uuids),
                     RecordingSession.worker_id == node_name,
+                    RecordingSession.status.in_(("claimed", "recording", "finalizing")),
                 )
                 .values(heartbeat_at=now)
             )
@@ -605,18 +686,23 @@ async def heartbeat_node(
 
     dropped_for_salvage: list[tuple[uuid.UUID, bool]] = []
     try:
+        # A session is only "dropped" when its own heartbeat is stale. The
+        # previous predicate also matched started_at, which never advances
+        # during a recording, so any session older than 60s omitted from one
+        # heartbeat (e.g. a duplicate instance during deploy overlap) was
+        # salvaged/redispatched while the real owner was still recording.
         claim_grace = now - timedelta(seconds=60)
         reconcile_query = select(RecordingSession).where(
             RecordingSession.worker_id == node_name,
             RecordingSession.status.in_(("claimed", "recording")),
             or_(
-                RecordingSession.started_at < claim_grace,
+                RecordingSession.heartbeat_at.is_(None),
                 RecordingSession.heartbeat_at < claim_grace,
             ),
         )
         orphans = (await db.execute(reconcile_query)).scalars().all()
         for orphaned_sess in orphans:
-            if orphaned_sess.id not in valid_uuids:
+            if orphaned_sess.id not in touch_uuids:
                 dropped_for_salvage.append(
                     (orphaned_sess.id, bool(orphaned_sess.stop_requested))
                 )
@@ -704,6 +790,7 @@ async def claim_job_for_node(
             memory_usage_pct=node.memory_usage_pct,
             disk_free_gb=node.disk_free_gb,
             system_info=node.system_info,
+            admin_tier=getattr(node, "admin_tier", None),
         )
 
         row = candidates[0]
@@ -734,6 +821,7 @@ async def claim_job_for_node(
                     memory_usage_pct=peer.memory_usage_pct,
                     disk_free_gb=peer.disk_free_gb,
                     system_info=peer.system_info,
+                    admin_tier=getattr(peer, "admin_tier", None),
                 )
                 if not is_active_claimer(peer.node_name, peer_state.tier, now_mono=now_mono):
                     continue
@@ -915,6 +1003,213 @@ async def report_progress(
     return {"status": "ok", "should_stop": bool(sess.stop_requested)}
 
 
+class _StreamedUploadForm(NamedTuple):
+    """Result of streaming one upload-segment multipart body to disk."""
+
+    fields: dict[str, str]
+    tmp_path: str | None
+    file_content_type: str | None
+    head: bytes  # first up-to-64 KiB of the file part, for magic checks
+    total_len: int
+
+
+_UPLOAD_TEXT_FIELD_MAX_BYTES = 4096
+_UPLOAD_FORM_MAX_PARTS = 32
+_UPLOAD_HEADER_MAX_BYTES = 8192
+_UPLOAD_MAX_HEADERS_PER_PART = 32
+_UPLOAD_FORM_OVERHEAD_MAX_BYTES = 1024 * 1024
+
+
+async def _stream_multipart_upload(
+    request: Request, *, max_file_bytes: int
+) -> _StreamedUploadForm:
+    """Stream a multipart body into ONE tempfile in a single pass.
+
+    ``request.form()`` spools the whole file to a Starlette
+    ``SpooledTemporaryFile`` first, and the old code then copied it chunk by
+    chunk into a second tempfile because ``storage.upload_file`` needs a
+    real path (getsize/sha256/split/Telegram open by path) while the spool
+    is an unnamed temporary file with no usable path. That was 2x disk
+    writes + 2x reads per segment on the same disk as SQLite WAL/scratch.
+    Parsing with python-multipart (already a dependency, it is what
+    Starlette uses) writes the file part directly to the one tempfile that
+    storage later reads.
+
+    Caller must authenticate BEFORE calling this (the endpoint's dependency
+    does), so unauthenticated clients cannot trigger disk writes. The first
+    file part named ``file`` wins; other file parts are discarded; text
+    fields are capped. Raises HTTP 413 when the file (or body) exceeds the
+    cap and HTTP 400 on malformed multipart; the tempfile is removed on any
+    error. A non-multipart body yields an empty form so the endpoint raises
+    its usual 422, matching the old ``request.form()`` behaviour.
+    """
+    try:
+        from multipart.exceptions import MultipartParseError
+        from multipart.multipart import MultipartParser, parse_options_header
+    except ImportError:  # pragma: no cover - older python-multipart layouts
+        from multipart import MultipartParser  # type: ignore[attr-defined]
+        from multipart.multipart import parse_options_header
+
+        MultipartParseError = ValueError  # type: ignore[assignment,misc]
+
+    content_type = request.headers.get("content-type", "")
+    disposition, options = parse_options_header(content_type)
+    if disposition.lower() != b"multipart/form-data":
+        return _StreamedUploadForm({}, None, None, b"", 0)
+    boundary = options.get(b"boundary")
+    if not boundary:
+        raise HTTPException(status_code=400, detail="Invalid multipart body")
+
+    fields: dict[str, str] = {}
+    tmp_path: str | None = None
+    fh: Any = None
+    file_content_type: str | None = None
+    file_seen = False
+    total_len = 0
+    head = bytearray()
+    pending = bytearray()  # file bytes awaiting the next to_thread flush
+    parts_seen = 0
+    ended = False
+
+    # Per-part parser state, reset by the callbacks below.
+    part_headers: dict[bytes, bytes] = {}
+    header_field = bytearray()
+    header_value = bytearray()
+    part_role = "discard"  # "file" | "text" | "discard"
+    part_name = ""
+    text_buf = bytearray()
+
+    def _cleanup_tmp() -> None:
+        nonlocal fh
+        if fh is not None:
+            try:
+                fh.close()
+            except Exception:  # noqa: BLE001
+                pass
+            fh = None
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+    def on_part_begin() -> None:
+        nonlocal parts_seen, part_role, part_name
+        parts_seen += 1
+        if parts_seen > _UPLOAD_FORM_MAX_PARTS:
+            raise HTTPException(status_code=400, detail="Too many form parts")
+        part_headers.clear()
+        part_role = "discard"
+        part_name = ""
+        text_buf.clear()
+
+    def on_header_begin() -> None:
+        header_field.clear()
+        header_value.clear()
+
+    def on_header_field(data: bytes, start: int, end: int) -> None:
+        # Header bytes live in RAM (unlike the file part): cap them so an
+        # authenticated node cannot OOM the 256m API with a giant header.
+        if len(header_field) + (end - start) > _UPLOAD_HEADER_MAX_BYTES:
+            raise HTTPException(status_code=400, detail="Multipart header too large")
+        header_field.extend(data[start:end])
+
+    def on_header_value(data: bytes, start: int, end: int) -> None:
+        if len(header_value) + (end - start) > _UPLOAD_HEADER_MAX_BYTES:
+            raise HTTPException(status_code=400, detail="Multipart header too large")
+        header_value.extend(data[start:end])
+
+    def on_header_end() -> None:
+        if len(part_headers) >= _UPLOAD_MAX_HEADERS_PER_PART:
+            raise HTTPException(status_code=400, detail="Too many multipart headers")
+        part_headers[bytes(header_field).strip().lower()] = bytes(header_value).strip()
+
+    def on_headers_finished() -> None:
+        nonlocal part_role, part_name, file_seen, file_content_type, tmp_path, fh
+        disp, opts = parse_options_header(part_headers.get(b"content-disposition", b""))
+        if disp.lower() != b"form-data":
+            return
+        part_name = opts.get(b"name", b"").decode("utf-8", "replace")
+        if b"filename" in opts:
+            if part_name == "file" and not file_seen:
+                file_seen = True
+                part_role = "file"
+                raw_ct = part_headers.get(b"content-type", b"").decode("latin-1").strip()
+                file_content_type = raw_ct or None
+                tmp_path, fh = _create_upload_tempfile()
+            # Any other file part is streamed to /dev/null (discard role).
+        else:
+            part_role = "text"
+
+    def on_part_data(data: bytes, start: int, end: int) -> None:
+        nonlocal total_len
+        if part_role == "file":
+            chunk_len = end - start
+            total_len += chunk_len
+            if total_len > max_file_bytes:
+                raise HTTPException(status_code=413, detail="Upload too large")
+            if len(head) < 64 * 1024:
+                head.extend(data[start : start + min(chunk_len, 64 * 1024 - len(head))])
+            pending.extend(data[start:end])
+        elif part_role == "text" and len(text_buf) <= _UPLOAD_TEXT_FIELD_MAX_BYTES:
+            keep = min(end, start + _UPLOAD_TEXT_FIELD_MAX_BYTES + 1 - len(text_buf))
+            text_buf.extend(data[start:keep])
+
+    def on_part_end() -> None:
+        if part_role == "text" and part_name and part_name not in fields:
+            fields[part_name] = bytes(text_buf).decode("utf-8", "replace")
+
+    def on_end() -> None:
+        nonlocal ended
+        ended = True
+
+    parser = MultipartParser(
+        boundary,
+        {
+            "on_part_begin": on_part_begin,
+            "on_part_data": on_part_data,
+            "on_part_end": on_part_end,
+            "on_header_begin": on_header_begin,
+            "on_header_field": on_header_field,
+            "on_header_value": on_header_value,
+            "on_header_end": on_header_end,
+            "on_headers_finished": on_headers_finished,
+            "on_end": on_end,
+        },
+    )
+    overall_len = 0
+    try:
+        async for chunk in request.stream():
+            overall_len += len(chunk)
+            if overall_len > max_file_bytes + _UPLOAD_FORM_OVERHEAD_MAX_BYTES:
+                raise HTTPException(status_code=413, detail="Upload too large")
+            parser.write(chunk)
+            if pending and fh is not None:
+                # Flush off the event loop, as the old copy loop did.
+                await asyncio.to_thread(fh.write, bytes(pending))
+                pending.clear()
+        parser.finalize()
+        if pending and fh is not None:
+            await asyncio.to_thread(fh.write, bytes(pending))
+            pending.clear()
+        if not ended:
+            raise HTTPException(status_code=400, detail="Invalid multipart body")
+    except HTTPException:
+        _cleanup_tmp()
+        raise
+    except MultipartParseError:
+        _cleanup_tmp()
+        raise HTTPException(status_code=400, detail="Invalid multipart body") from None
+    except BaseException:
+        # Client disconnect / disk error: never leak the tempfile.
+        _cleanup_tmp()
+        raise
+    if fh is not None:
+        await asyncio.to_thread(fh.close)
+        fh = None
+    return _StreamedUploadForm(fields, tmp_path, file_content_type, bytes(head), total_len)
+
+
 def _create_upload_tempfile():
     tmp_fh = tempfile.NamedTemporaryFile(mode="wb", delete=False, suffix=".media")
     return tmp_fh.name, tmp_fh
@@ -928,10 +1223,11 @@ async def upload_segment(
     """Receives a recorded .ts segment or thumbnail from an Edge Node and stores it.
 
     Multipart parsing is intentionally performed AFTER `require_node_auth` succeeds
-    so unauthenticated clients cannot trigger pre-auth SpooledTemporaryFile disk/RAM
-    exhaustion. DB lookup uses a short-lived `session_scope()` released BEFORE
-    `storage.upload_file(...)` so concurrent Telegram uploads can NEVER deadlock the
-    bounded SQLite QueuePool.
+    so unauthenticated clients cannot trigger pre-auth tempfile disk exhaustion.
+    The body is streamed into ONE tempfile (see `_stream_multipart_upload`) instead
+    of spooling via `request.form()` and copying to a second tempfile. DB lookup
+    uses a short-lived `session_scope()` released BEFORE `storage.upload_file(...)`
+    so concurrent Telegram uploads can NEVER deadlock the bounded SQLite QueuePool.
     """
     ingress_sem = _get_upload_ingress_semaphore()
     try:
@@ -945,119 +1241,93 @@ async def upload_segment(
 
     tmp_path: str | None = None
     try:
-        form = await request.form()
-        file: StarletteUploadFile | None = None
-        try:
-            raw_sid = form.get("session_id")
-            raw_filename = form.get("filename")
-            raw_file = form.get("file")
-            if (
-                not isinstance(raw_sid, str)
-                or not isinstance(raw_filename, str)
-                or not isinstance(raw_file, StarletteUploadFile)
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="Missing required form fields: session_id, filename, file",
-                )
-            session_id = raw_sid
-            filename = raw_filename
-            file = raw_file
-            session_uuid = _parse_uuid_or_400(session_id, "session UUID")
-            if not _SEG_FILENAME_RE.match(filename):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid segment filename"
-                )
-
-            max_size = 64 * 1024 * 1024
-            init_mp4_max_size = 1 * 1024 * 1024
-            chunk_bytes = 64 * 1024
-            # Peek first 64 KiB chunk in RAM to validate file magic BEFORE spooling full payload to disk.
-            first_chunk = await file.read(chunk_bytes)
-            head_bytes = first_chunk[: 5 * 188]
-            ts_magic_head = (
-                len(head_bytes) >= 188
-                and all(
-                    head_bytes[offset] == 0x47
-                    for offset in range(0, len(head_bytes) - (len(head_bytes) % 188), 188)
-                )
+        streamed = await _stream_multipart_upload(
+            request, max_file_bytes=64 * 1024 * 1024
+        )
+        tmp_path = streamed.tmp_path
+        session_id = streamed.fields.get("session_id")
+        filename = streamed.fields.get("filename")
+        if (
+            not isinstance(session_id, str)
+            or not isinstance(filename, str)
+            or tmp_path is None
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Missing required form fields: session_id, filename, file",
             )
-            box_size = int.from_bytes(head_bytes[:4], "big") if len(head_bytes) >= 8 else 0
-            box_type = head_bytes[4:8] if len(head_bytes) >= 8 else b""
-            valid_bmff_size = box_size >= 8 or (box_size == 1 and len(head_bytes) >= 16)
-            fmp4_init_magic = valid_bmff_size and box_type == b"ftyp"
-            fmp4_frag_magic = valid_bmff_size and box_type in (b"styp", b"moof", b"sidx", b"ftyp")
-            detected_ext = os.path.splitext(filename)[1].lower()
-            detected_type = (
-                "video/mp2t" if ts_magic_head else
-                "video/iso.segment" if detected_ext == ".m4s" and fmp4_frag_magic else
-                "video/mp4" if detected_ext == ".mp4" and fmp4_init_magic else
-                "image/jpeg" if head_bytes.startswith(b"\xff\xd8\xff") else
-                "image/png" if head_bytes.startswith(b"\x89PNG\r\n\x1a\n") else
-                "image/webp" if len(head_bytes) >= 12 and head_bytes[:4] == b"RIFF" and head_bytes[8:12] == b"WEBP" else
-                None
+        session_uuid = _parse_uuid_or_400(session_id, "session UUID")
+        if not _SEG_FILENAME_RE.match(filename):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid segment filename"
             )
-            expected_exts = {
-                "video/mp2t": {".ts"},
-                "video/iso.segment": {".m4s"},
-                "video/mp4": {".mp4"},
-                "image/jpeg": {".jpg", ".jpeg"},
-                "image/png": {".png"},
-                "image/webp": {".webp"},
-            }
-            if (
-                detected_type is None
-                or file.content_type != detected_type
-                or detected_ext not in expected_exts[detected_type]
-            ):
-                raise HTTPException(status_code=415, detail="Invalid media content")
 
-            from packages.db.storage_routing import get_session_storage_credentials
+        max_size = 64 * 1024 * 1024
+        init_mp4_max_size = 1 * 1024 * 1024
+        # Head bytes were captured while streaming; validate magic from them.
+        first_chunk = streamed.head
+        head_bytes = first_chunk[: 5 * 188]
+        ts_magic_head = (
+            len(head_bytes) >= 188
+            and all(
+                head_bytes[offset] == 0x47
+                for offset in range(0, len(head_bytes) - (len(head_bytes) % 188), 188)
+            )
+        )
+        box_size = int.from_bytes(head_bytes[:4], "big") if len(head_bytes) >= 8 else 0
+        box_type = head_bytes[4:8] if len(head_bytes) >= 8 else b""
+        valid_bmff_size = box_size >= 8 or (box_size == 1 and len(head_bytes) >= 16)
+        fmp4_init_magic = valid_bmff_size and box_type == b"ftyp"
+        fmp4_frag_magic = valid_bmff_size and box_type in (b"styp", b"moof", b"sidx", b"ftyp")
+        detected_ext = os.path.splitext(filename)[1].lower()
+        detected_type = (
+            "video/mp2t" if ts_magic_head else
+            "video/iso.segment" if detected_ext == ".m4s" and fmp4_frag_magic else
+            "video/mp4" if detected_ext == ".mp4" and fmp4_init_magic else
+            "image/jpeg" if head_bytes.startswith(b"\xff\xd8\xff") else
+            "image/png" if head_bytes.startswith(b"\x89PNG\r\n\x1a\n") else
+            "image/webp" if len(head_bytes) >= 12 and head_bytes[:4] == b"RIFF" and head_bytes[8:12] == b"WEBP" else
+            None
+        )
+        expected_exts = {
+            "video/mp2t": {".ts"},
+            "video/iso.segment": {".m4s"},
+            "video/mp4": {".mp4"},
+            "image/jpeg": {".jpg", ".jpeg"},
+            "image/png": {".png"},
+            "image/webp": {".webp"},
+        }
+        if (
+            detected_type is None
+            or streamed.file_content_type != detected_type
+            or detected_ext not in expected_exts[detected_type]
+        ):
+            raise HTTPException(status_code=415, detail="Invalid media content")
 
-            async with session_scope() as db:
-                owned_session = (
-                    await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
-                ).scalar_one_or_none()
-                if owned_session is None or owned_session.worker_id != auth.node.node_name:
-                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
-                if owned_session.status not in ("claimed", "recording", "finalizing"):
-                    raise HTTPException(status_code=409, detail="Session is not active")
-                chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
+        from packages.db.storage_routing import get_session_storage_credentials
 
-            total_len = len(first_chunk)
-            if detected_type.startswith("image/"):
-                size_limit = 8 * 1024 * 1024
-            elif detected_type == "video/mp4":
-                size_limit = init_mp4_max_size
-            else:
-                size_limit = max_size
-            if total_len > size_limit:
-                raise HTTPException(status_code=413 if total_len > max_size else 415, detail="Upload too large")
+        async with session_scope() as db:
+            owned_session = (
+                await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
+            ).scalar_one_or_none()
+            if owned_session is None or owned_session.worker_id != auth.node.node_name:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+            if owned_session.status not in ("claimed", "recording", "finalizing"):
+                raise HTTPException(status_code=409, detail="Session is not active")
+            chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
 
-            tmp_path, fh = await asyncio.to_thread(_create_upload_tempfile)
-            try:
-                await asyncio.to_thread(fh.write, first_chunk)
-                while True:
-                    chunk = await file.read(chunk_bytes)
-                    if not chunk:
-                        break
-                    total_len += len(chunk)
-                    if total_len > max_size:
-                        raise HTTPException(status_code=413, detail="Upload too large")
-                    if total_len > size_limit:
-                        raise HTTPException(status_code=415, detail="Invalid media content")
-                    await asyncio.to_thread(fh.write, chunk)
-            finally:
-                await asyncio.to_thread(fh.close)
+        total_len = streamed.total_len
+        if detected_type.startswith("image/"):
+            size_limit = 8 * 1024 * 1024
+        elif detected_type == "video/mp4":
+            size_limit = init_mp4_max_size
+        else:
+            size_limit = max_size
+        if total_len > size_limit:
+            raise HTTPException(status_code=413 if total_len > max_size else 415, detail="Upload too large")
 
-            if detected_type == "video/mp2t" and total_len % 188 != 0:
-                raise HTTPException(status_code=415, detail="Invalid media content")
-        finally:
-            # Release Starlette's SpooledTemporaryFile (up to 1 MiB RAM + temp fd)
-            # IMMEDIATELY before waiting 3-15s on outbound Telegram upload.
-            if file is not None:
-                await file.close()
-            await form.close()
+        if detected_type == "video/mp2t" and total_len % 188 != 0:
+            raise HTTPException(status_code=415, detail="Invalid media content")
 
         canonical_sid = str(session_uuid)
         storage_key = f"{canonical_sid}/{filename}"
@@ -1255,57 +1525,101 @@ def _sanitize_media_meta(
     return clean_res, clean_vcodec, clean_acodec
 
 
+async def _finish_job_create_recording_files(
+    req: FinishJobRequest,
+    session_uuid: uuid.UUID,
+    target_id: uuid.UUID,
+) -> None:
+    """Create RecordingFile rows for a finished edge session (idempotent)."""
+    from apps.postprocess_worker.window_finalize import (
+        finalize_session_recordings_for_windows,
+    )
+    from packages.storage import get_storage
+
+    master_manifest_body: str | None = None
+    try:
+        st = get_storage()
+        if hasattr(st, "cache_path_for") and req.storage_key:
+            cached_m = st.cache_path_for(req.storage_key)
+            if await asyncio.to_thread(os.path.isfile, cached_m):
+                def _read_m(path: str) -> str:
+                    with open(path, encoding="utf-8", errors="ignore") as fh:
+                        return fh.read()
+
+                master_manifest_body = await asyncio.to_thread(_read_m, cached_m)
+    except Exception:  # noqa: BLE001
+        master_manifest_body = None
+
+    clean_res, clean_vcodec, clean_acodec = _sanitize_media_meta(
+        req.resolution, req.video_codec, req.audio_codec
+    )
+    await finalize_session_recordings_for_windows(
+        session_uuid,
+        target_id=target_id,
+        master_storage_key=req.storage_key or f"{session_uuid}/index.m3u8",
+        master_manifest_body=master_manifest_body,
+        master_thumb_key=req.thumbnail_key,
+        master_file_size=req.file_size_bytes,
+        master_duration=req.duration_seconds,
+        master_resolution=clean_res,
+        master_video_codec=clean_vcodec,
+        master_audio_codec=clean_acodec,
+        master_format=req.format,
+        master_segment_count=req.segment_count or 0,
+    )
+
+
+async def _finish_job_has_recording_file(db: AsyncSession, session_uuid: uuid.UUID) -> bool:
+    existing = (
+        await db.execute(
+            select(RecordingFile.id)
+            .where(
+                RecordingFile.session_id == session_uuid,
+                or_(
+                    RecordingFile.storage_key.like("%/index.m3u8"),
+                    RecordingFile.format == "mp4",
+                ),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return existing is not None
+
+
 @router.post("/finish-job", response_model=dict[str, Any])
 async def finish_job(
     req: FinishJobRequest,
     auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """Marks a session as finished or failed and creates RecordingFile record."""
+    """Marks a session as finished or failed and creates RecordingFile record.
+
+    Idempotent and crash-safe: RecordingFile rows are created BEFORE the
+    terminal status commit, and a terminal retry verifies a RecordingFile
+    actually exists, rerunning window finalize when it does not. The old
+    order (commit "finished", then finalize, retry returns ok blindly)
+    could strand a recording with segments on storage but no file row.
+    """
     session_uuid = _parse_uuid_or_400(req.session_id, "session UUID")
+    node_name = auth.node.node_name
     now = utc_now()
-    sess = (await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))).scalar_one_or_none()
+    sess = (
+        await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
+    ).scalar_one_or_none()
     if not sess:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
-    if sess.worker_id is not None and sess.worker_id != auth.node.node_name:
+    if sess.worker_id is not None and sess.worker_id != node_name:
         log.warning(
             "finish_job.ownership_rejected",
             session_id=req.session_id,
             owner=sess.worker_id,
-            reporter=auth.node.node_name,
+            reporter=node_name,
         )
         raise HTTPException(status_code=403, detail="Session belongs to another node")
-    if sess.worker_id is None:
-        if sess.status != "pending":
-            log.warning(
-                "finish_job.unowned_non_pending_rejected",
-                session_id=req.session_id,
-                status=sess.status,
-                reporter=auth.node.node_name,
-            )
-            raise HTTPException(status_code=403, detail="Session is not assigned to this node")
-        if auth.node.status in ("paused", "draining", "offline"):
-            raise HTTPException(status_code=409, detail=f"Node is {auth.node.status}")
-        if (
-            auth.node.region
-            and auth.node.region != "default"
-            and sess.node_region not in (None, auth.node.region)
-        ):
-            raise HTTPException(status_code=403, detail="Node region mismatch")
-        # Auto-failover resets worker_id=None and status="pending". Bind ownership to the
-        # reporting node so retries remain idempotent while blocking other nodes.
-        sess.worker_id = auth.node.node_name
-    elif sess.status in ("finished", "completed", "failed"):
-        requested_eff = (
-            "failed"
-            if (req.status == "finished" and ((req.file_size_bytes or 0) <= 0 or (req.segment_count or 0) <= 0))
-            else req.status
-        )
-        if requested_eff == sess.status or (sess.status == "completed" and requested_eff == "finished"):
-            return {"status": "ok", "final_status": sess.status}
-        raise HTTPException(status_code=409, detail=f"Session already in terminal state: {sess.status}")
 
+    # Validate keys before any state transition (also on terminal retry,
+    # which may need storage_key to recreate a missing RecordingFile).
     expected_storage_key = f"{session_uuid}/index.m3u8"
     if req.storage_key is not None and req.storage_key != expected_storage_key:
         log.warning(
@@ -1313,7 +1627,7 @@ async def finish_job(
             session_id=req.session_id,
             provided=req.storage_key,
             expected=expected_storage_key,
-            reporter=auth.node.node_name,
+            reporter=node_name,
         )
         raise HTTPException(status_code=400, detail="Invalid storage_key for session")
     if req.thumbnail_key is not None and not re.fullmatch(
@@ -1324,13 +1638,15 @@ async def finish_job(
             "finish_job.thumbnail_key_rejected",
             session_id=req.session_id,
             provided=req.thumbnail_key,
-            reporter=auth.node.node_name,
+            reporter=node_name,
         )
         raise HTTPException(status_code=400, detail="Invalid thumbnail_key for session")
 
     effective_status = req.status
     error_msg = req.error_message
-    if effective_status == "finished" and ((req.file_size_bytes or 0) <= 0 or (req.segment_count or 0) <= 0):
+    if effective_status == "finished" and (
+        (req.file_size_bytes or 0) <= 0 or (req.segment_count or 0) <= 0
+    ):
         effective_status = "failed"
         error_msg = error_msg or "Recording ended with 0 bytes or 0 segments"
         log.warning(
@@ -1339,62 +1655,184 @@ async def finish_job(
             size=req.file_size_bytes,
             segments=req.segment_count,
         )
+    if effective_status == "finished" and not req.storage_key:
+        # Without a manifest key there is nothing to create a RecordingFile
+        # from; marking finished would strand the recording invisibly.
+        raise HTTPException(status_code=400, detail="storage_key is required for finished jobs")
 
     previous_status = sess.status
     sess_target_id = sess.target_id
-    sess.status = effective_status
-    sess.ended_at = now
-    sess.error_message = error_msg
-    await db.commit()
 
-    if effective_status == "finished" and req.storage_key:
-        from apps.postprocess_worker.window_finalize import (
-            finalize_session_recordings_for_windows,
-        )
-        from packages.storage import get_storage
-
-        master_manifest_body: str | None = None
-        try:
-            st = get_storage()
-            if hasattr(st, "cache_path_for"):
-                cached_m = st.cache_path_for(req.storage_key)
-                if await asyncio.to_thread(os.path.isfile, cached_m):
-                    def _read_m(path: str) -> str:
-                        with open(path, encoding="utf-8", errors="ignore") as fh:
-                            return fh.read()
-                    master_manifest_body = await asyncio.to_thread(_read_m, cached_m)
-        except Exception:  # noqa: BLE001
-            master_manifest_body = None
-
-        clean_res, clean_vcodec, clean_acodec = _sanitize_media_meta(
-            req.resolution, req.video_codec, req.audio_codec
+    if sess.status in ("finished", "completed", "failed"):
+        if effective_status == sess.status or (
+            sess.status == "completed" and effective_status == "finished"
+        ):
+            if effective_status == "finished" and not await _finish_job_has_recording_file(
+                db, session_uuid
+            ):
+                # Terminal commit landed in a previous attempt but
+                # RecordingFile creation did not. Recreate it now instead
+                # of blindly acknowledging the retry.
+                log.warning(
+                    "finish_job.terminal_missing_recording_file_repair",
+                    session_id=req.session_id,
+                    reporter=node_name,
+                )
+                await _finish_job_create_recording_files(req, session_uuid, sess_target_id)
+            return {"status": "ok", "final_status": sess.status}
+        raise HTTPException(
+            status_code=409, detail=f"Session already in terminal state: {sess.status}"
         )
 
-        await finalize_session_recordings_for_windows(
-            session_uuid,
-            target_id=sess_target_id,
-            master_storage_key=req.storage_key,
-            master_manifest_body=master_manifest_body,
-            master_thumb_key=req.thumbnail_key,
-            master_file_size=req.file_size_bytes,
-            master_duration=req.duration_seconds,
-            master_resolution=clean_res,
-            master_video_codec=clean_vcodec,
-            master_audio_codec=clean_acodec,
-            master_format=req.format,
-            master_segment_count=req.segment_count or 0,
+    if sess.worker_id is None:
+        if sess.status != "pending":
+            log.warning(
+                "finish_job.unowned_non_pending_rejected",
+                session_id=req.session_id,
+                status=sess.status,
+                reporter=node_name,
+            )
+            raise HTTPException(status_code=403, detail="Session is not assigned to this node")
+        if auth.node.status in ("paused", "draining", "offline"):
+            raise HTTPException(status_code=409, detail=f"Node is {auth.node.status}")
+        if effective_status == "failed" and sess.phase != "failover_reassigned":
+            # A delayed failed finish from a previous owner must not kill a
+            # fresh pending session it never claimed. Only sessions that
+            # were explicitly redispatched after failover may be failed by
+            # an unbound node; finished binds stay allowed so retained
+            # footage can always land.
+            raise HTTPException(
+                status_code=403, detail="Session is not assigned to this node"
+            )
+        if (
+            auth.node.region
+            and auth.node.region != "default"
+            and sess.node_region not in (None, auth.node.region)
+        ):
+            raise HTTPException(status_code=403, detail="Node region mismatch")
+        # Auto-failover resets worker_id=None and status="pending". Bind by
+        # CAS so two nodes finishing the same pending session cannot both
+        # win, and a session claimed in the meantime is not stolen.
+        bind_result = await db.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id == session_uuid,
+                RecordingSession.status == "pending",
+                RecordingSession.worker_id.is_(None),
+            )
+            .values(
+                worker_id=node_name,
+                status="finalizing" if effective_status == "finished" else "failed",
+                phase="finishing" if effective_status == "finished" else "failed",
+                ended_at=now,
+                error_message=error_msg,
+                heartbeat_at=now,
+            )
         )
+        await db.commit()
+        if (bind_result.rowcount or 0) != 1:
+            raise HTTPException(
+                status_code=409, detail="Session was claimed by another node"
+            )
+    elif effective_status == "finished":
+        # Move to finalizing (not terminal) before creating RecordingFile
+        # rows, so a crash/failure below stays retryable via finish-job.
+        claim_result = await db.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id == session_uuid,
+                RecordingSession.worker_id == node_name,
+                RecordingSession.status.in_(("claimed", "recording", "finalizing")),
+            )
+            .values(status="finalizing", phase="finishing", ended_at=now, heartbeat_at=now)
+        )
+        await db.commit()
+        if (claim_result.rowcount or 0) != 1:
+            raise HTTPException(
+                status_code=409, detail="Session is no longer owned by this node"
+            )
+    else:
+        fail_result = await db.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id == session_uuid,
+                RecordingSession.worker_id == node_name,
+                RecordingSession.status.in_(("claimed", "recording", "finalizing")),
+            )
+            .values(
+                status="failed", phase="failed", ended_at=now, error_message=error_msg
+            )
+        )
+        await db.commit()
+        if (fail_result.rowcount or 0) != 1:
+            raise HTTPException(
+                status_code=409, detail="Session is no longer owned by this node"
+            )
+        log.info(
+            "edge_job.status_transition",
+            node_id=str(auth.node.id),
+            session_id=req.session_id,
+            status_before=previous_status,
+            status_after="failed",
+            committed=True,
+            at=now.isoformat(),
+        )
+        return {"status": "ok", "final_status": "failed"}
+
+    if effective_status == "failed":
+        # Pending auto-bind path already committed the failed transition.
+        log.info(
+            "edge_job.status_transition",
+            node_id=str(auth.node.id),
+            session_id=req.session_id,
+            status_before=previous_status,
+            status_after="failed",
+            committed=True,
+            at=now.isoformat(),
+        )
+        return {"status": "ok", "final_status": "failed"}
+
+    # RecordingFile first, terminal status last. If window finalize raises,
+    # the session stays finalizing/finishing and the node's retry (or the
+    # retained sweeper) can safely rerun this endpoint.
+    await _finish_job_create_recording_files(req, session_uuid, sess_target_id)
+
+    async with session_scope() as sdb:
+        terminal_result = await sdb.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id == session_uuid,
+                RecordingSession.worker_id == node_name,
+                RecordingSession.status == "finalizing",
+            )
+            .values(
+                status="finished",
+                phase="finished",
+                ended_at=now,
+                error_message=error_msg,
+            )
+        )
+        if (terminal_result.rowcount or 0) != 1:
+            # Someone else transitioned it (e.g. salvage completed it);
+            # RecordingFile exists either way, so acknowledge idempotently.
+            current = await sdb.get(RecordingSession, session_uuid)
+            current_status = current.status if current is not None else "finished"
+            if current_status in ("finished", "completed"):
+                return {"status": "ok", "final_status": current_status}
+            raise HTTPException(
+                status_code=409, detail=f"Session already in state: {current_status}"
+            )
 
     log.info(
         "edge_job.status_transition",
         node_id=str(auth.node.id),
         session_id=req.session_id,
         status_before=previous_status,
-        status_after=effective_status,
+        status_after="finished",
         committed=True,
         at=now.isoformat(),
     )
-    return {"status": "ok", "final_status": effective_status}
+    return {"status": "ok", "final_status": "finished"}
 
 
 @router.post("/claim-export-job", response_model=dict[str, Any])
@@ -1412,6 +1850,7 @@ async def claim_export_job(
             node.node_name,
             getattr(node, "hostname", None),
             getattr(node, "system_info", None),
+            admin_tier=getattr(node, "admin_tier", None),
         )
         != TIER_PRIMARY_VPS
     ):
@@ -1683,7 +2122,7 @@ async def rotate_node_token(
         EdgeNodeToken(
             node_id=node_uuid,
             token_hash=_hash_node_token(token),
-            scopes=_NODE_SCOPES,
+            scopes=_scopes_for_node(node.node_name, getattr(node, "admin_tier", None)),
             expires_at=expires_at,
         )
     )
@@ -1726,6 +2165,7 @@ def _build_scheduler_snapshots(
             memory_usage_pct=n.memory_usage_pct if is_online else 0.0,
             disk_free_gb=n.disk_free_gb,
             system_info=n.system_info,
+            admin_tier=getattr(n, "admin_tier", None),
         )
         states_by_id[nid] = st
         if is_online and n.status == "online":
@@ -1782,6 +2222,7 @@ async def list_nodes(
                 created_at=n.created_at,
                 updated_at=n.updated_at,
                 system_info=n.system_info or _build_fallback_system_info(n),
+                admin_tier=getattr(n, "admin_tier", None),
                 scheduler=sched_map.get(nid),
             )
         )
@@ -1884,6 +2325,7 @@ async def get_node_detail(
         active_sessions=active_items,
         recent_completed_count=completed_count,
         system_info=effective_system_info,
+        admin_tier=getattr(node, "admin_tier", None),
         scheduler=sched_info,
         env_config=env_config,
     )
@@ -1908,6 +2350,8 @@ async def update_node(
         node.max_slots = req.max_slots
     if req.region:
         node.region = req.region
+    if req.admin_tier is not None:
+        node.admin_tier = req.admin_tier or None
 
     node.updated_at = utc_now()
     await db.commit()

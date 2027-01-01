@@ -131,6 +131,17 @@ def unregister(path: str) -> None:
             _total_bytes = max(0, _total_bytes - size)
 
 
+def total_bytes() -> int:
+    """Current accounted cache size in O(1) (no dict copy).
+
+    The eviction loop checks the running total once per victim; calling
+    ``snapshot()`` there copied the whole file-size dict per file, making
+    eviction O(N^2) on a populated cache (thousands of segments).
+    """
+    with _lock:
+        return _total_bytes
+
+
 def snapshot() -> tuple[dict[str, int], int, bool, str | None]:
     """Consistent view of ``(file_sizes, total_bytes, ready, baseline_dir)``."""
     with _lock:

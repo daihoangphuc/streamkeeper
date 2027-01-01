@@ -137,8 +137,14 @@ async def test_delete_endpoint_idempotent_when_already_deleting() -> None:
         session.add(rec_session)
         await session.flush()
 
+        # Prod model: the first delete call stamps owner_user_id=user when it
+        # flips the row to "deleting" (see delete_recording), so an
+        # already-deleting legacy row owned by nobody is not a state the
+        # initiating user can retry against -- legacy visibility excludes
+        # state="deleting" rows on purpose.
         rec_file = RecordingFile(
             session_id=rec_session.id,
+            owner_user_id=user.id,
             storage_key=f"recordings/test_idem_{uuid4().hex[:8]}/index.m3u8",
             format="hls",
             state="deleting",

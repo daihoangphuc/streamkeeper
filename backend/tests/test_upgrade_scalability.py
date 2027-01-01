@@ -363,7 +363,10 @@ async def test_targets_bulk_create_and_unlimited_quota():
     try:
         async with session_scope() as session:
             plat = Platform(code=f"tk_{uuid4().hex[:6]}", display_name="TikTok", adapter_class="dummy")
-            user = User(email=f"bulk_{uuid4().hex[:6]}@ex.com", api_key_hash=uuid4().hex)
+            # Explicit owner: only privileged roles follow
+            # settings.max_targets_per_user (0 = unlimited); a default
+            # "member" is capped by the free-plan limit regardless.
+            user = User(email=f"bulk_{uuid4().hex[:6]}@ex.com", role="owner", api_key_hash=uuid4().hex)
             session.add_all([plat, user])
             await session.flush()
             plat_code = plat.code
