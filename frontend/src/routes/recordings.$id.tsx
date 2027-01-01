@@ -87,44 +87,77 @@ export const Route = createFileRoute("/recordings/$id")({
 
 const EMPTY_RECORDINGS: RecordingOut[] = [];
 
-function findCachedRecording(recordingId: string): RecordingOut | undefined {
+type CachedRecording = {
+  recording: RecordingOut;
+  /**
+   * When the source list query last fetched (epoch ms), 0 when unknown.
+   * RecordingOut has no updated_at field, so the list fetch time is the
+   * honest freshness stamp for A-P4 (initialDataUpdatedAt).
+   */
+  dataUpdatedAt: number;
+};
+
+function findCachedRecording(recordingId: string): CachedRecording | undefined {
   const qc = getGlobalQueryClient();
   if (!qc) return undefined;
-  for (const [, data] of qc.getQueriesData<{
+  const wrap = (
+    queryKey: readonly unknown[],
+    recording: RecordingOut | undefined,
+  ): CachedRecording | undefined =>
+    recording
+      ? { recording, dataUpdatedAt: qc.getQueryState(queryKey)?.dataUpdatedAt ?? 0 }
+      : undefined;
+  for (const [queryKey, data] of qc.getQueriesData<{
     recordings?: RecordingOut[];
     rows?: Array<{ recording?: RecordingOut }>;
   }>({
     queryKey: ["recordings-page"],
   })) {
-    const rawHit = data?.recordings?.find((item) => item?.id === recordingId);
-    if (rawHit) return rawHit;
-    const hit = data?.rows?.find((item) => item?.recording?.id === recordingId)?.recording;
+    const hit = wrap(
+      queryKey,
+      data?.recordings?.find((item) => item?.id === recordingId) ??
+        data?.rows?.find((item) => item?.recording?.id === recordingId)?.recording,
+    );
     if (hit) return hit;
   }
-  for (const [, data] of qc.getQueriesData<{ rows?: RecordingOut[] }>({
+  for (const [queryKey, data] of qc.getQueriesData<{ rows?: RecordingOut[] }>({
     queryKey: ["target-recordings-page"],
   })) {
-    const hit = data?.rows?.find((item) => item?.id === recordingId);
+    const hit = wrap(
+      queryKey,
+      data?.rows?.find((item) => item?.id === recordingId),
+    );
     if (hit) return hit;
   }
-  for (const [, data] of qc.getQueriesData<RecordingOut[]>({
+  for (const [queryKey, data] of qc.getQueriesData<RecordingOut[]>({
     queryKey: ["target-recordings-sidebar"],
   })) {
     if (Array.isArray(data)) {
-      const hit = data.find((item) => item?.id === recordingId);
+      const hit = wrap(
+        queryKey,
+        data.find((item) => item?.id === recordingId),
+      );
       if (hit) return hit;
     }
   }
-  for (const [, data] of qc.getQueriesData<RecordingOut[]>({ queryKey: ["recordings"] })) {
+  for (const [queryKey, data] of qc.getQueriesData<RecordingOut[]>({
+    queryKey: ["recordings"],
+  })) {
     if (Array.isArray(data)) {
-      const hit = data.find((item) => item?.id === recordingId);
+      const hit = wrap(
+        queryKey,
+        data.find((item) => item?.id === recordingId),
+      );
       if (hit) return hit;
     }
   }
-  for (const [, data] of qc.getQueriesData<{ recordings?: RecordingOut[] }>({
+  for (const [queryKey, data] of qc.getQueriesData<{ recordings?: RecordingOut[] }>({
     queryKey: ["overview"],
   })) {
-    const hit = data?.recordings?.find((item) => item?.id === recordingId);
+    const hit = wrap(
+      queryKey,
+      data?.recordings?.find((item) => item?.id === recordingId),
+    );
     if (hit) return hit;
   }
   return undefined;
@@ -153,11 +186,18 @@ function RecordingDetail() {
     preloadHlsModule();
   }, []);
 
+  // Snapshot the list-cache entry once per recording id so initialData and
+  // its freshness stamp always describe the same fetch.
+  const cachedRecording = useMemo(() => findCachedRecording(id), [id]);
   const recordingQuery = useQuery<RecordingOut, Error>({
     queryKey: qk.recording(id),
-    queryFn: () => recordingsRepository.get(id),
-    initialData: () => findCachedRecording(id),
-    initialDataUpdatedAt: 0,
+    queryFn: () => recordingsRepository.get(id, { priority: "high" }),
+    initialData: () => cachedRecording?.recording,
+    // A-P4: stamp initialData with the source list's real fetch time instead
+    // of 0, so clicking through from a fresh list (< staleTime) no longer
+    // triggers a redundant background GET /recordings/{id}. Unknown stamp
+    // (0) keeps the old always-refetch behaviour.
+    initialDataUpdatedAt: () => cachedRecording?.dataUpdatedAt,
     staleTime: 30_000,
     gcTime: 600_000,
     retry: (failureCount, error) => {
@@ -176,7 +216,7 @@ function RecordingDetail() {
     queryFn: () => {
       const startSeconds = getResumeSeconds(getWatchProgress(id)) ?? undefined;
       return recordingsRepository
-        .playback(id, startSeconds ? { startSeconds } : undefined)
+        .playback(id, { ...(startSeconds ? { startSeconds } : {}), priority: "high" })
         .catch(() => null);
     },
     staleTime: 30 * 60 * 1000,
@@ -269,7 +309,10 @@ function RecordingDetail() {
     queryFn: () =>
       sessionId
         ? sessionsRepository
-            .get(sessionId, inspectUserId ? { scope: "all" } : undefined)
+            .get(sessionId, {
+              ...(inspectUserId ? { scope: "all" as const } : {}),
+              priority: "low",
+            })
             .catch(() => null)
         : null,
     enabled: Boolean(sessionId && (showAdminUi || !recording?.target_id)),
@@ -284,7 +327,10 @@ function RecordingDetail() {
     queryFn: () =>
       targetId
         ? targetsRepository
-            .get(targetId, inspectUserId ? { userId: inspectUserId } : undefined)
+            .get(targetId, {
+              ...(inspectUserId ? { userId: inspectUserId } : {}),
+              priority: "low",
+            })
             .catch(() => null)
         : null,
     initialData: () => {
@@ -307,6 +353,8 @@ function RecordingDetail() {
             target_id: targetId,
             limit: 31,
             user_id: inspectUserId ?? undefined,
+            // Sidebar must not compete with manifest/first segment (A-P7).
+            priority: "low",
           })
         : Promise.resolve([]),
     enabled: Boolean(targetId),
@@ -709,71 +757,21 @@ function RecordingDetail() {
     };
   }, [jobId, exportJob?.state]);
 
-  if (initialLoading) {
-    return (
-      <>
-        <Topbar title={tr("page.recording.title")} subtitle={tr("page.recording.loading")} />
-        <div className="page-container">
-          <div className="flex items-center justify-between gap-2">
-            <div className="sk-shimmer h-7 w-32 rounded" />
-            <div className="flex items-center gap-2">
-              <div className="sk-shimmer h-9 w-24 rounded-md lg:h-7" />
-              <div className="sk-shimmer h-9 w-16 rounded-md lg:h-7" />
-            </div>
-          </div>
-          <div className="sk-fade-in grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
-            <div className="panel overflow-hidden">
-              <div className="relative aspect-video w-full overflow-hidden bg-black">
-                <div className="sk-shimmer absolute inset-0 opacity-30" />
-                <div className="absolute inset-0 grid place-items-center">
-                  <div className="flex items-center gap-2 rounded-full bg-background/85 px-4 py-2 font-mono text-xs text-muted-foreground">
-                    <span
-                      aria-hidden="true"
-                      className="sk-spinner inline-block h-4 w-4 rounded-full border-2 border-muted-foreground/30 border-t-primary"
-                    />
-                    <span>{tr("recording.preparingPlayer")}</span>
-                  </div>
-                </div>
-              </div>
-              <div className="space-y-3 border-t border-border p-4 sm:p-5">
-                <div className="sk-shimmer h-5 w-3/4 rounded" />
-                <div className="sk-shimmer h-3 w-48 rounded" />
-                <div className="flex items-center gap-3 border-t border-border/70 pt-4">
-                  <div className="sk-shimmer h-10 w-10 rounded-full" />
-                  <div className="space-y-1.5">
-                    <div className="sk-shimmer h-4 w-28 rounded" />
-                    <div className="sk-shimmer h-3 w-36 rounded" />
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className="space-y-4">
-              {isAdmin ? (
-                <div className="panel space-y-2 p-3.5">
-                  <div className="sk-shimmer h-3 w-24 rounded" />
-                  <div className="sk-shimmer h-3.5 w-full rounded" />
-                </div>
-              ) : null}
-              <div className="panel space-y-2.5 p-3.5">
-                <div className="sk-shimmer h-4 w-36 rounded" />
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <div key={i} className="flex gap-2.5">
-                    <div className="sk-shimmer aspect-video w-28 shrink-0 rounded-md" />
-                    <div className="flex-1 space-y-1.5 py-0.5">
-                      <div className="sk-shimmer h-3.5 w-5/6 rounded" />
-                      <div className="sk-shimmer h-3 w-2/3 rounded" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </>
-    );
-  }
+  // A-P3: the player mounts as soon as the route renders (and starts loading
+  // the moment the playback URL resolves) instead of waiting for the
+  // recording detail query. Detail loads in parallel and only fills in the
+  // surrounding chrome (title, poster, storyboard, sidebar, actions).
+  // The player element below keeps a stable position in this single render
+  // tree across pending -> loaded -> detail-error transitions, so React
+  // never remounts it (a remount would refetch manifest/segments).
+  const detailPending = initialLoading;
+  const detailFailed = Boolean(recordingQuery.error) && !recording;
 
-  if (recordingQuery.error || !recording) {
+  // Full-page error only when playback also failed: if the signed playback
+  // URL resolved, the user is authorized and the player works, so a detail
+  // failure degrades to an inline error under the player instead of
+  // unmounting it. While playback is still pending we keep the shell.
+  if (detailFailed && !playbackQuery.data && !playbackQuery.isPending) {
     return (
       <>
         <Topbar title={tr("page.recording.title")} subtitle={tr("recording.detailsSubtitle")} />
@@ -786,10 +784,14 @@ function RecordingDetail() {
     );
   }
 
-  const segmented = isSegmented(recording);
-  const deleting = isDeleting(recording);
-  const displayTitle = formatRecordingTitle({ recording, session, target, lang });
-  const hasSidebar = showAdminUi || Boolean(targetId);
+  const segmented = recording ? isSegmented(recording) : false;
+  const deleting = recording ? isDeleting(recording) : false;
+  const displayTitle = recording
+    ? formatRecordingTitle({ recording, session, target, lang })
+    : tr("page.recording.title");
+  // While detail is pending, reserve the sidebar column (skeleton) so the
+  // player does not resize when the sidebar arrives.
+  const hasSidebar = showAdminUi || Boolean(targetId) || detailPending;
 
   return (
     <>
@@ -806,9 +808,11 @@ function RecordingDetail() {
       <Topbar
         title={tr("page.recording.title")}
         subtitle={
-          showAdminUi
+          showAdminUi && recording
             ? `${recording.format} · ${recording.storage_tier} · ${recording.id}`
-            : undefined
+            : detailPending
+              ? tr("page.recording.loading")
+              : undefined
         }
       />
 
@@ -884,87 +888,96 @@ function RecordingDetail() {
             </Link>
           )}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {segmented ? (
-              <Button
-                type="button"
-                size="sm"
-                variant={canExportMp4 ? "default" : "outline"}
-                className="touch-44"
-                onClick={startExport}
-                disabled={busy !== null}
-                title={
-                  !canExportMp4
-                    ? billingVisible
-                      ? tr("recording.requiresProTitle")
-                      : isPlanExpired
-                        ? tr("recording.trialExpiredTitle")
-                        : tr("recording.featureLockedTitle")
-                    : undefined
-                }
-              >
-                {busy === "export" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : !canExportMp4 ? (
-                  <Lock className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
+            {recording ? (
+              <>
+                {segmented ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={canExportMp4 ? "default" : "outline"}
+                    className="touch-44"
+                    onClick={startExport}
+                    disabled={busy !== null}
+                    title={
+                      !canExportMp4
+                        ? billingVisible
+                          ? tr("recording.requiresProTitle")
+                          : isPlanExpired
+                            ? tr("recording.trialExpiredTitle")
+                            : tr("recording.featureLockedTitle")
+                        : undefined
+                    }
+                  >
+                    {busy === "export" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : !canExportMp4 ? (
+                      <Lock className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
+                    ) : (
+                      <FileVideo className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{tr("common.export")}</span>
+                    {!canExportMp4 && billingVisible ? (
+                      <span className="rounded bg-warn/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-warn">
+                        PRO
+                      </span>
+                    ) : null}
+                  </Button>
                 ) : (
-                  <FileVideo className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={canExportMp4 ? "default" : "outline"}
+                    className="touch-44"
+                    onClick={startDirectDownload}
+                    disabled={busy !== null}
+                    title={
+                      !canExportMp4
+                        ? billingVisible
+                          ? tr("recording.requiresProTitle")
+                          : isPlanExpired
+                            ? tr("recording.trialExpiredTitle")
+                            : tr("recording.featureLockedTitle")
+                        : undefined
+                    }
+                  >
+                    {busy === "download" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : !canExportMp4 ? (
+                      <Lock className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{tr("common.download")}</span>
+                    {!canExportMp4 && billingVisible ? (
+                      <span className="rounded bg-warn/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-warn">
+                        PRO
+                      </span>
+                    ) : null}
+                  </Button>
                 )}
-                <span>{tr("common.export")}</span>
-                {!canExportMp4 && billingVisible ? (
-                  <span className="rounded bg-warn/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-warn">
-                    PRO
-                  </span>
+                {!inspectUserId ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="touch-44 border-destructive/40 text-destructive hover:bg-destructive/10"
+                    onClick={() => setConfirmOpen(true)}
+                    disabled={busy !== null}
+                  >
+                    {busy === "delete" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{tr("common.delete")}</span>
+                  </Button>
                 ) : null}
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                variant={canExportMp4 ? "default" : "outline"}
-                className="touch-44"
-                onClick={startDirectDownload}
-                disabled={busy !== null}
-                title={
-                  !canExportMp4
-                    ? billingVisible
-                      ? tr("recording.requiresProTitle")
-                      : isPlanExpired
-                        ? tr("recording.trialExpiredTitle")
-                        : tr("recording.featureLockedTitle")
-                    : undefined
-                }
-              >
-                {busy === "download" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : !canExportMp4 ? (
-                  <Lock className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
-                ) : (
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>{tr("common.download")}</span>
-                {!canExportMp4 && billingVisible ? (
-                  <span className="rounded bg-warn/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-warn">
-                    PRO
-                  </span>
-                ) : null}
-              </Button>
-            )}
-            {!inspectUserId ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="touch-44 border-destructive/40 text-destructive hover:bg-destructive/10"
-                onClick={() => setConfirmOpen(true)}
-                disabled={busy !== null}
-              >
-                {busy === "delete" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>{tr("common.delete")}</span>
-              </Button>
+              </>
+            ) : detailPending ? (
+              <>
+                <div className="sk-shimmer h-9 w-24 rounded-md lg:h-7" />
+                <div className="sk-shimmer h-9 w-16 rounded-md lg:h-7" />
+              </>
             ) : null}
           </div>
         </div>
@@ -994,7 +1007,7 @@ function RecordingDetail() {
           />
         ) : null}
 
-        {deleting ? (
+        {deleting && recording ? (
           <div
             role="status"
             aria-live="polite"
@@ -1040,11 +1053,11 @@ function RecordingDetail() {
         >
           <section className="panel overflow-hidden">
             <RecordingPlayer
-              recordingId={recording.id}
+              recordingId={id}
               initialSource={playbackQuery.data ?? null}
               initialSourcePending={playbackQuery.isPending && playbackQuery.data === undefined}
-              poster={recording.thumbnail_url ?? null}
-              storyboardUrl={segmented ? recordingsRepository.urls.storyboard(recording.id) : null}
+              poster={recording?.thumbnail_url ?? null}
+              storyboardUrl={segmented ? recordingsRepository.urls.storyboard(id) : null}
               title={displayTitle}
               artist={target ? target.display_name || `@${target.username}` : undefined}
               isAdmin={showAdminUi}
@@ -1053,80 +1066,103 @@ function RecordingDetail() {
               onDurationResolved={handleDurationResolved}
             />
             <div className="space-y-4 border-t border-border-subtle p-4 sm:p-5">
-              <div className="min-w-0">
-                <h2 className="font-display break-words text-lg font-bold leading-snug tracking-[-0.02em] sm:text-xl">
-                  {displayTitle}
-                </h2>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
-                  <span>{fmtAgo(recording.created_at)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{fmtDuration(displayDurationSeconds)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{fmtBytes(recording.file_size_bytes)}</span>
-                  {!showAdminUi && recording.resolution ? (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{recording.resolution}</span>
-                    </>
-                  ) : null}
-                </div>
-              </div>
-              {target ? (
-                <Link
-                  to="/targets/$id"
-                  params={{ id: target.id }}
-                  search={
-                    (inspectUserId
-                      ? {
-                          inspectUser: inspectUserId,
-                          ...(inspectEmail ? { inspectEmail } : {}),
-                          ...(isUserPreview ? { preview: "user" } : {}),
-                        }
-                      : undefined) as never
-                  }
-                  className="flex min-w-0 items-center gap-3 border-t border-border/70 pt-4 hover:text-primary"
-                >
-                  <TargetAvatar
-                    username={target.username}
-                    displayName={target.display_name}
-                    avatarUrl={target.avatar_url}
-                    live={target.is_live}
-                    size={40}
-                  />
+              {recording ? (
+                <>
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-medium">
-                      {target.display_name || `@${target.username}`}
-                    </div>
-                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                      <PlatformDot platform={target.platform} />
-                      <span dir="ltr" className="min-w-0 truncate">
-                        @{target.username}
-                      </span>
+                    <h2 className="font-display break-words text-lg font-bold leading-snug tracking-[-0.02em] sm:text-xl">
+                      {displayTitle}
+                    </h2>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                      <span>{fmtAgo(recording.created_at)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{fmtDuration(displayDurationSeconds)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{fmtBytes(recording.file_size_bytes)}</span>
+                      {!showAdminUi && recording.resolution ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{recording.resolution}</span>
+                        </>
+                      ) : null}
                     </div>
                   </div>
-                </Link>
-              ) : null}
-              {showAdminUi ? (
-                <details className="border-t border-border/70 pt-3">
-                  <summary className="cursor-pointer data-label hover:text-foreground">
-                    storage_key
-                  </summary>
-                  <div className="mt-2 break-all font-mono text-xs">{recording.storage_key}</div>
-                </details>
-              ) : null}
+                  {target ? (
+                    <Link
+                      to="/targets/$id"
+                      params={{ id: target.id }}
+                      search={
+                        (inspectUserId
+                          ? {
+                              inspectUser: inspectUserId,
+                              ...(inspectEmail ? { inspectEmail } : {}),
+                              ...(isUserPreview ? { preview: "user" } : {}),
+                            }
+                          : undefined) as never
+                      }
+                      className="flex min-w-0 items-center gap-3 border-t border-border/70 pt-4 hover:text-primary"
+                    >
+                      <TargetAvatar
+                        username={target.username}
+                        displayName={target.display_name}
+                        avatarUrl={target.avatar_url}
+                        live={target.is_live}
+                        size={40}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium">
+                          {target.display_name || `@${target.username}`}
+                        </div>
+                        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                          <PlatformDot platform={target.platform} />
+                          <span dir="ltr" className="min-w-0 truncate">
+                            @{target.username}
+                          </span>
+                        </div>
+                      </div>
+                    </Link>
+                  ) : null}
+                  {showAdminUi ? (
+                    <details className="border-t border-border/70 pt-3">
+                      <summary className="cursor-pointer data-label hover:text-foreground">
+                        storage_key
+                      </summary>
+                      <div className="mt-2 break-all font-mono text-xs">
+                        {recording.storage_key}
+                      </div>
+                    </details>
+                  ) : null}
+                </>
+              ) : detailFailed ? (
+                <LoadError
+                  error={recordingQuery.error}
+                  onRetry={() => void recordingQuery.refetch()}
+                />
+              ) : (
+                <div className="space-y-3" aria-hidden="true">
+                  <div className="sk-shimmer h-5 w-3/4 rounded" />
+                  <div className="sk-shimmer h-3 w-48 rounded" />
+                  <div className="flex items-center gap-3 border-t border-border/70 pt-4">
+                    <div className="sk-shimmer h-10 w-10 rounded-full" />
+                    <div className="space-y-1.5">
+                      <div className="sk-shimmer h-4 w-28 rounded" />
+                      <div className="sk-shimmer h-3 w-36 rounded" />
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </section>
 
           {hasSidebar ? (
             <aside className="space-y-4">
-              {showAdminUi ? (
+              {showAdminUi && recording ? (
                 <RecordingMetadataSidebar
                   recording={recording}
                   displayDurationSeconds={displayDurationSeconds}
                   session={session}
                 />
               ) : null}
-              {targetId ? (
+              {targetId && recording ? (
                 <TargetRecordingsList
                   target={target}
                   recordings={targetRecordings}
@@ -1140,11 +1176,25 @@ function RecordingDetail() {
                   isUserPreview={isUserPreview}
                 />
               ) : null}
+              {detailPending ? (
+                <div className="panel space-y-2.5 p-3.5" aria-hidden="true">
+                  <div className="sk-shimmer h-4 w-36 rounded" />
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div key={i} className="flex gap-2.5">
+                      <div className="sk-shimmer aspect-video w-28 shrink-0 rounded-md" />
+                      <div className="flex-1 space-y-1.5 py-0.5">
+                        <div className="sk-shimmer h-3.5 w-5/6 rounded" />
+                        <div className="sk-shimmer h-3 w-2/3 rounded" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </aside>
           ) : null}
         </div>
 
-        {!showAdminUi ? (
+        {recording && !showAdminUi ? (
           <div className={hasSidebar ? "w-full" : "mx-auto w-full max-w-5xl"}>
             <AdSlot placement="player_below" hidden={showAdminUi} />
           </div>

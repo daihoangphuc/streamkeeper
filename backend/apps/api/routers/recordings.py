@@ -176,6 +176,47 @@ async def _write_botapi_export_playlist(storage, storage_key: str, out_dir: str)
     return await write_botapi_export_playlist(storage, storage_key, out_dir, get_settings())
 
 
+# Latest A-P10 warm token per storage key (bounded; see _warm_unless_r2_mirrored).
+_WARM_UNLESS_TOKENS: dict[str, int] = {}
+
+
+def _warm_unless_r2_mirrored(
+    storage,
+    storage_key: str,
+    target_segment: int,
+    window: int,
+    warm_factory,
+):
+    """A-P10: run the R2-mirrored check inside the background warm task.
+
+    Playback/seek-hint used to await this DB query before responding, adding
+    a SQLite round trip to time-to-first-frame / the 202. The response
+    contract is unchanged; only the skip decision moved off the request path.
+    ``warm_factory`` is a zero-arg callable returning the warm coroutine, so
+    no coroutine is created (and left unawaited) when the window is mirrored.
+
+    A per-key latest-wins token (assigned synchronously at spawn time) stops
+    a slow wrapper from an earlier seek/playback starting its warm after a
+    newer one registered -- warm_* cancels stale same/other-prefix tasks, so
+    an out-of-order start could cancel the current target's warm.
+    """
+    if len(_WARM_UNLESS_TOKENS) > 512:
+        _WARM_UNLESS_TOKENS.clear()
+    token = _WARM_UNLESS_TOKENS.get(storage_key, 0) + 1
+    _WARM_UNLESS_TOKENS[storage_key] = token
+
+    async def _runner() -> None:
+        from apps.api.routers._telegram_media import segment_window_r2_mirrored
+
+        if await segment_window_r2_mirrored(storage, storage_key, target_segment, window):
+            return
+        if _WARM_UNLESS_TOKENS.get(storage_key) != token:
+            return
+        await warm_factory()
+
+    return _runner()
+
+
 async def _run_export_job(
     job_id: str,
     recording_id: UUID,
@@ -867,31 +908,39 @@ async def playback_recording(
                 _spawn_background_task(_warm_from_resume())
             elif seg_start is not None and seg_start > 0:
                 seek_window = 0 if is_prefetch else 3
-                if not await segment_window_r2_mirrored(
-                    storage, row.storage_key, int(seg_start), seek_window
-                ):
-                    _spawn_background_task(
-                        warm_seek_cache(
+                # A-P10: R2-mirrored check runs inside the background task,
+                # not awaited on the playback response path.
+                _spawn_background_task(
+                    _warm_unless_r2_mirrored(
+                        storage,
+                        row.storage_key,
+                        int(seg_start),
+                        seek_window,
+                        lambda: warm_seek_cache(
                             storage,
                             row.storage_key,
                             storage.settings,
                             seg_start,
                             window=seek_window,
-                        )
+                        ),
                     )
+                )
             else:
                 opening_window = 2 if is_prefetch else 6
-                if not await segment_window_r2_mirrored(
-                    storage, row.storage_key, 0, opening_window
-                ):
-                    _spawn_background_task(
-                        warm_playback_cache(
+                _spawn_background_task(
+                    _warm_unless_r2_mirrored(
+                        storage,
+                        row.storage_key,
+                        0,
+                        opening_window,
+                        lambda: warm_playback_cache(
                             storage,
                             row.storage_key,
                             storage.settings,
                             max_segments=opening_window,
-                        )
+                        ),
                     )
+                )
     else:
         url = await storage.presign_download(row.storage_key)
     return {"url": url, "format": row.format}
@@ -944,11 +993,7 @@ async def seek_hint(
         segment = resolved
     elif has_clip_range and (segment < int(seg_start) or segment > int(seg_end)):
         raise HTTPException(status_code=403, detail="segment out of recording range")
-    from apps.api.routers._telegram_media import (
-        segment_window_r2_mirrored,
-        warm_ahead_cache,
-        warm_seek_cache,
-    )
+    from apps.api.routers._telegram_media import warm_ahead_cache, warm_seek_cache
 
     is_ahead = ahead is True
     is_hover = hover is True
@@ -957,13 +1002,11 @@ async def seek_hint(
         warm_window = min(warm_window, max(0, int(seg_end) - int(segment)))
     # In full R2 mode the edge Worker serves every mirrored segment straight
     # from R2; waking the VPS origin warm path would only burn CPU/bandwidth.
-    if await segment_window_r2_mirrored(
-        storage, row.storage_key, segment, warm_window
-    ):
-        return Response(status_code=202)
-    if is_ahead:
-        _spawn_background_task(
-            warm_ahead_cache(
+    # A-P10: that check now runs inside the background task so the 202 is not
+    # gated on a DB query; the response contract is identical either way.
+    warm_factory = (
+        (
+            lambda: warm_ahead_cache(
                 storage,
                 row.storage_key,
                 storage.settings,
@@ -971,9 +1014,9 @@ async def seek_hint(
                 window=warm_window,
             )
         )
-    else:
-        _spawn_background_task(
-            warm_seek_cache(
+        if is_ahead
+        else (
+            lambda: warm_seek_cache(
                 storage,
                 row.storage_key,
                 storage.settings,
@@ -981,6 +1024,12 @@ async def seek_hint(
                 window=warm_window,
             )
         )
+    )
+    _spawn_background_task(
+        _warm_unless_r2_mirrored(
+            storage, row.storage_key, int(segment), warm_window, warm_factory
+        )
+    )
     return Response(status_code=202)
 
 
@@ -1512,11 +1561,21 @@ async def export_download(
     if not job.file_path or not await asyncio.to_thread(os.path.exists, job.file_path):
         raise HTTPException(status_code=404, detail="file not found")
 
+    # A-P9: private browser cache bounded by the signed link's remaining
+    # lifetime (cap 1h); never public, never past exp.
+    try:
+        exp_remaining = int(exp) - int(time.time())
+    except (TypeError, ValueError):
+        exp_remaining = 0
+    max_age = max(0, min(3600, exp_remaining))
     return FileResponse(
         job.file_path,
         media_type="video/mp4",
         filename=f"{recording_id}.mp4",
-        headers={"Accept-Ranges": "bytes"},
+        headers={
+            "Accept-Ranges": "bytes",
+            "Cache-Control": f"private, max-age={max_age}",
+        },
     )
 
 

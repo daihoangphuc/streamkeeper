@@ -8,7 +8,7 @@ import type {
   TargetOut,
   TargetUpdate,
 } from "@/lib/api-types";
-import { api } from "@/lib/api-client";
+import { api, type FetchPriority } from "@/lib/api-client";
 
 export const targetsRepository = {
   async list(options?: { scope?: "mine" | "all"; userId?: string }): Promise<TargetOut[]> {
@@ -22,9 +22,14 @@ export const targetsRepository = {
     ).data;
   },
 
-  async get(id: string, options?: { userId?: string }): Promise<TargetOut> {
+  async get(
+    id: string,
+    options?: { userId?: string; priority?: FetchPriority },
+  ): Promise<TargetOut> {
     const query = options?.userId ? { user_id: options.userId } : undefined;
-    return (await api.get<TargetOut>(`/api/v1/targets/${id}`, { query })).data;
+    return (
+      await api.get<TargetOut>(`/api/v1/targets/${id}`, { query, priority: options?.priority })
+    ).data;
   },
 
   async create(payload: TargetCreate): Promise<TargetOut> {

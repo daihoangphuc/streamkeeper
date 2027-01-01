@@ -310,8 +310,12 @@ async def _open_session(target_id, room_id: str | None, title: str | None = None
             return False
         raise exc
     log.info("session.opened", target_id=str(target_id))
+    from apps.worker.queue import notify_session_opened
     from apps.worker.smol_autowake import notify_smol_wake_needed
 
+    # A-R2: recorder claim loop shares this process/event loop; wake it now
+    # instead of letting it sleep out the 8s idle poll.
+    notify_session_opened()
     notify_smol_wake_needed()
     return True
 

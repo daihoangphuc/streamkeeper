@@ -4,7 +4,7 @@ import type {
   RecordingListQuery,
   RecordingOut,
 } from "@/lib/api-types";
-import { api, apiUrl } from "@/lib/api-client";
+import { api, apiUrl, type FetchPriority } from "@/lib/api-client";
 import { registerCachePurger } from "@/lib/query-client";
 
 /** Cache URL thumbnail da ky theo recording id (co TTL & gioi han kich thuoc). */
@@ -65,6 +65,8 @@ export const recordingsRepository = {
       date_to?: string;
       scope?: "mine" | "all";
       user_id?: string;
+      /** Fetch-priority hint (e.g. "low" for the detail-page sidebar). */
+      priority?: FetchPriority;
     } = {},
   ): Promise<RecordingOut[]> {
     return (await recordingsRepository.listPage(query)).rows;
@@ -77,6 +79,7 @@ export const recordingsRepository = {
       date_to?: string;
       scope?: "mine" | "all";
       user_id?: string;
+      priority?: FetchPriority;
     } = {},
   ): Promise<{ rows: RecordingOut[]; hasMore: boolean; total: number | null }> {
     const limit = query.limit ?? 50;
@@ -96,6 +99,7 @@ export const recordingsRepository = {
         scope: query.scope || undefined,
         user_id: query.user_id || undefined,
       },
+      priority: query.priority,
     });
     const result = res.data;
     for (const r of result) {
@@ -117,8 +121,10 @@ export const recordingsRepository = {
     return { rows: result, hasMore, total };
   },
 
-  async get(id: string): Promise<RecordingOut> {
-    const item = (await api.get<RecordingOut>(`/api/v1/recordings/${id}`)).data;
+  async get(id: string, opts?: { priority?: FetchPriority }): Promise<RecordingOut> {
+    const item = (
+      await api.get<RecordingOut>(`/api/v1/recordings/${id}`, { priority: opts?.priority })
+    ).data;
     if (item.thumbnail_url) {
       setCachedThumb(item.id, apiUrl(item.thumbnail_url));
     }
@@ -178,7 +184,12 @@ export const recordingsRepository = {
 
   async playback(
     id: string,
-    opts?: { prefetch?: boolean; startSeconds?: number; signal?: AbortSignal },
+    opts?: {
+      prefetch?: boolean;
+      startSeconds?: number;
+      signal?: AbortSignal;
+      priority?: FetchPriority;
+    },
   ): Promise<{ url: string; format?: string }> {
     const query: Record<string, string | boolean> = {};
     if (opts?.prefetch) query.prefetch = true;
@@ -193,6 +204,7 @@ export const recordingsRepository = {
       await api.get<{ url: string; format?: string }>(`/api/v1/recordings/${id}/playback`, {
         query: Object.keys(query).length > 0 ? query : undefined,
         signal: opts?.signal,
+        priority: opts?.priority,
       })
     ).data;
   },

@@ -849,9 +849,14 @@ async def test_tg_obj_mem_cache_eliminates_duplicate_db_lookup_and_invalidates_o
             )
             resp = await tm.serve_media_telegram(store, key, "123", "sig", dl=0, p=1, request=req)
             assert isinstance(resp, StreamingResponse)
+            # Segment metadata came from RAM: zero DB lookups to produce headers.
+            assert db_calls == 0
             got = b"".join([chunk async for chunk in resp.body_iterator])
             assert got == payload
-            assert db_calls == 0
+            # A-P2: prefetch of N+1/N+2 now spawns after the first chunk, so
+            # its single next-key lookup may land during the drain. That is
+            # the only DB call allowed; the segment lookup itself stays at 0.
+            assert db_calls <= 1
 
             # Deleting cache entries must invalidate the RAM metadata snapshot
             await store._remove_cache_entries_batch([key])

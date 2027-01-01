@@ -445,7 +445,9 @@ async def write_botapi_export_playlist(
                     continue
             entries.append((line, f"{prefix}/{relative}", False))
 
-        keys = {key for _, key, _ in entries if key}
+        # Manifest order, deduplicated: the first key doubles as the local
+        # probe below, so keep it deterministic.
+        keys = list(dict.fromkeys(key for _, key, _ in entries if key))
         if not keys:
             return None
         async with session_scope() as session:
@@ -478,10 +480,42 @@ async def write_botapi_export_playlist(
                     return None
                 return key, path.replace("\\", "/")
 
-        resolved = await asyncio.gather(*(resolve_local_path(key) for key in keys))
-        if any(item is None for item in resolved):
+        # A-R5: probe the first segment before resolving the rest. On the
+        # public Bot API (or any missing local file) the old code paid a
+        # getFile (~2.3s each, concurrency 2) for EVERY segment, then threw
+        # the whole result away and warmed from scratch. One probe decides
+        # the common all-remote case; if it is local, resolve the remainder
+        # and cancel outstanding resolves at the first None instead of
+        # waiting for the full gather.
+        probe = await resolve_local_path(keys[0])
+        if probe is None:
             return None
-        local_paths.update(item for item in resolved if item is not None)
+        local_paths[probe[0]] = probe[1]
+        remaining = keys[1:]
+        if remaining:
+            tasks = {
+                asyncio.create_task(resolve_local_path(key)) for key in remaining
+            }
+            try:
+                while tasks:
+                    done, tasks = await asyncio.wait(
+                        tasks, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for task in done:
+                        item = task.result()
+                        if item is None:
+                            for pending in tasks:
+                                pending.cancel()
+                            if tasks:
+                                await asyncio.gather(*tasks, return_exceptions=True)
+                            return None
+                        local_paths[item[0]] = item[1]
+            except BaseException:
+                for pending in tasks:
+                    pending.cancel()
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                raise
 
         rewritten = [
             f'#EXT-X-MAP:URI="{local_paths[key]}"' if (key and is_map) else (local_paths[key] if key else line)
@@ -493,6 +527,21 @@ async def write_botapi_export_playlist(
     except Exception as exc:  # noqa: BLE001
         log.debug("export.botapi_playlist_unavailable", error=str(exc))
         return None
+
+
+def export_disk_needed_bytes(file_size_bytes: int | None) -> int:
+    """Free bytes an export must have before it starts (A-R7).
+
+    Warming every segment into tg_cache (~1.0x source) + the remux output
+    (~1.0x) + faststart moov relocation headroom puts the real peak near
+    2.2x the source size; the old 1.5x check let exports start on disks
+    that then filled mid-remux. The flat 512 MiB covers playlist/scratch
+    and size-estimate error. Zero-copy botapi/local exports need less, but
+    that is only known after the slot is acquired, so the check stays
+    conservative rather than failing halfway.
+    """
+    size = max(0, int(file_size_bytes or 0))
+    return (size * 22) // 10 + 512 * 1024 * 1024
 
 
 def export_job_cancelled(job_id: str) -> bool:
@@ -543,7 +592,7 @@ async def run_export_job(
             free_bytes = await asyncio.to_thread(_free_bytes, tmp_root)
         except OSError:
             free_bytes = 0
-        needed = int((file_size_bytes or 0) * 1.5) + 512 * 1024 * 1024
+        needed = export_disk_needed_bytes(file_size_bytes)
         if free_bytes and free_bytes < needed:
             default_tmp = tempfile.gettempdir()
             if tmp_root != default_tmp:

@@ -1,14 +1,18 @@
 import type { SessionOut } from "@/lib/api-types";
-import { api } from "@/lib/api-client";
+import { api, type FetchPriority } from "@/lib/api-client";
 
 /**
  * Sessions repository.
  */
 export const sessionsRepository = {
-  async get(id: string, options?: { scope?: "mine" | "all" }): Promise<SessionOut> {
+  async get(
+    id: string,
+    options?: { scope?: "mine" | "all"; priority?: FetchPriority },
+  ): Promise<SessionOut> {
     return (
       await api.get<SessionOut>(`/api/v1/sessions/${id}`, {
         query: options?.scope ? { scope: options.scope } : undefined,
+        priority: options?.priority,
       })
     ).data;
   },

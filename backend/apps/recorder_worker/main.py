@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import and_, exists, func, or_, select, text, update
 
 from apps.recorder_worker import supervisor
+from apps.worker.queue import wait_session_opened_or_timeout
 from packages.adapters.base import AdapterError, ResolvedTarget, TargetNotFoundError
 from packages.adapters.registry import AdapterRegistry
 from packages.core.logging import bind_session, clear_context, configure_logging, get_logger
@@ -1628,13 +1629,20 @@ async def run() -> None:
                     # Idle (no active recordings) is the common state on a single-user
                     # box: poll slowly instead of hammering SQLite/disk 43k times/day.
                     claim_errors = 0
-                    await asyncio.sleep(_CLAIM_IDLE_SLEEP_SECONDS if idle else 2)
+                    await wait_session_opened_or_timeout(
+                        _CLAIM_IDLE_SLEEP_SECONDS if idle else 2
+                    )
                     continue
                 async with session_scope() as session:
                     session_id = await claim_session(session)
                 claim_errors = 0
                 if session_id is None:
-                    await asyncio.sleep(_CLAIM_IDLE_SLEEP_SECONDS if idle else 2)
+                    # A-R2: wake immediately when the poller (same process)
+                    # opens a session; otherwise keep the timed poll so
+                    # sessions created by other processes are still claimed.
+                    await wait_session_opened_or_timeout(
+                        _CLAIM_IDLE_SLEEP_SECONDS if idle else 2
+                    )
                     continue
                 task = asyncio.create_task(run_session(registry, settings, session_id))
                 running[task] = session_id

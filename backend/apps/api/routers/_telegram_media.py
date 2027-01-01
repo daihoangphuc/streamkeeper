@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import gzip
+import hashlib
 import math
 import os
 import random
@@ -444,6 +445,20 @@ _VOD_MANIFEST_MEM_CACHE_MAX = 128
 _VOD_MANIFEST_MEM_CACHE: OrderedDict[
     tuple[str, int, int], tuple[str, list[float], list[int]]
 ] = OrderedDict()
+# A-P8: rewritten (+gzipped) VOD manifest payloads. The rewrite embeds the
+# caller's signed query (exp/sig/r/m) into every segment line, so the cache key
+# MUST carry the exact exp AND sig (plus r/m and a fingerprint of the clean
+# body): an entry is only ever returned to a request presenting the identical
+# grant, and never after that grant's exp. Bounded for the 256 MB API process:
+# <=64 entries, <=4 MiB total, single payloads >512 KiB are never cached.
+_REWRITTEN_MANIFEST_CACHE_MAX_ENTRIES = 64
+_REWRITTEN_MANIFEST_CACHE_MAX_BYTES = 4 * 1024 * 1024
+_REWRITTEN_MANIFEST_CACHE_MAX_ENTRY_BYTES = 512 * 1024
+# key -> (payload, is_gzipped, exp_unix); insertion order doubles as LRU order.
+_REWRITTEN_MANIFEST_CACHE: OrderedDict[
+    tuple[str, str, str, str, str, bytes, bool], tuple[bytes, bool, int]
+] = OrderedDict()
+_REWRITTEN_MANIFEST_CACHE_BYTES = 0
 _TG_OBJ_MEM_CACHE_MAX = 2048
 _TG_OBJ_MEM_CACHE_TTL_SEC = 300.0
 
@@ -716,6 +731,7 @@ class _InFlightSegment:
         "owner_task",
         "finalized",
         "cleaned",
+        "prefetch_spawned",
     )
 
     def __init__(
@@ -746,6 +762,9 @@ class _InFlightSegment:
         self.owner_task = owner_task
         self.finalized = False
         self.cleaned = False
+        # A-P2: look-ahead prefetch is spawned once, right after the first
+        # cut-through chunk, instead of after the whole cold segment lands.
+        self.prefetch_spawned = False
 
 
 _INFLIGHT_SEGMENTS: dict[str, _InFlightSegment] = {}
@@ -3059,27 +3078,126 @@ def _safe_disposition_filename(key: str) -> str:
     return cleaned[:128] if cleaned else "recording.bin"
 
 
-def _signed_cache_control(exp: str | None, cap_seconds: int = 604800) -> str:
+def _signed_cache_control(
+    exp: str | None, cap_seconds: int = 604800, *, immutable: bool = True
+) -> str:
     """Cache lifetime never outlives the signed URL that authorized it."""
     try:
         remaining = int(exp) - int(time.time()) if exp else 0
     except (TypeError, ValueError):
         remaining = 0
     max_age = max(0, min(cap_seconds, remaining))
-    return f"private, max-age={max_age}" + (", immutable" if max_age > 0 else "")
+    return f"private, max-age={max_age}" + (
+        ", immutable" if immutable and max_age > 0 else ""
+    )
+
+
+def _is_plain_mp4_key(key: str) -> bool:
+    """True for a downloadable/streamable MP4 (not an fMP4 init segment)."""
+    return key.lower().endswith(".mp4") and not is_safe_hls_init(os.path.basename(key))
 
 
 def _build_media_headers(
     key: str, dl: int, source_label: str, exp: str | None = None
 ) -> dict[str, str]:
+    # A-P9: plain MP4s get a short private cache bounded by the signed exp
+    # (same pattern as the local-storage route in media.py), never the 7-day
+    # immutable lifetime HLS segments/init/thumbnails use.
+    cache_control = (
+        _signed_cache_control(exp, 3600, immutable=False)
+        if _is_plain_mp4_key(key)
+        else _signed_cache_control(exp)
+    )
     headers = {
         "Accept-Ranges": "bytes",
-        "Cache-Control": _signed_cache_control(exp),
+        "Cache-Control": cache_control,
         "X-StreamKeeper-Media-Source": source_label,
     }
     if dl:
         headers["Content-Disposition"] = f'attachment; filename="{_safe_disposition_filename(key)}"'
     return headers
+
+
+def _is_open_ended_zero_range(range_header: str) -> bool:
+    """True only for ``Range: bytes=0-`` (whole file, open-ended).
+
+    A-P1: Safari/AVPlayer cold-seek segment fetches use this form; answering
+    200 cut-through instead of materializing the whole segment first is legal
+    HTTP (a server MAY ignore Range) and the payload is byte-identical to the
+    206 body. Bounded (``bytes=0-999``), suffix, offset and multi-range forms
+    keep the existing materialize-then-206 path untouched.
+    """
+    return re.fullmatch(r"bytes\s*=\s*0\s*-\s*", range_header or "", re.IGNORECASE) is not None
+
+
+def _rewrite_manifest_payload(
+    body: str,
+    exp: str,
+    sig: str,
+    seg_range: str | None,
+    manifest_name: str | None,
+    accept_gzip: bool,
+) -> tuple[bytes, bool]:
+    """Rewrite + optionally gzip a manifest. Pure CPU work; run via to_thread."""
+    rewritten = _rewrite_manifest(
+        body, exp, sig, seg_range=seg_range, manifest_name=manifest_name
+    )
+    payload = rewritten.encode("utf-8") if isinstance(rewritten, str) else bytes(rewritten)
+    if accept_gzip and len(payload) >= 2048:
+        return gzip.compress(payload, compresslevel=6), True
+    return payload, False
+
+
+def _rewritten_manifest_cache_get(
+    cache_key: tuple[str, str, str, str, str, bytes, bool],
+) -> tuple[bytes, bool] | None:
+    entry = _REWRITTEN_MANIFEST_CACHE.get(cache_key)
+    if entry is None:
+        return None
+    payload, is_gzipped, exp_unix = entry
+    if exp_unix <= int(time.time()):
+        _rewritten_manifest_cache_discard(cache_key)
+        return None
+    _REWRITTEN_MANIFEST_CACHE.move_to_end(cache_key)
+    return payload, is_gzipped
+
+
+def _rewritten_manifest_cache_discard(
+    cache_key: tuple[str, str, str, str, str, bytes, bool],
+) -> None:
+    global _REWRITTEN_MANIFEST_CACHE_BYTES
+    entry = _REWRITTEN_MANIFEST_CACHE.pop(cache_key, None)
+    if entry is not None:
+        _REWRITTEN_MANIFEST_CACHE_BYTES -= len(entry[0])
+
+
+def _rewritten_manifest_cache_put(
+    cache_key: tuple[str, str, str, str, str, bytes, bool],
+    payload: bytes,
+    is_gzipped: bool,
+    exp_unix: int,
+) -> None:
+    global _REWRITTEN_MANIFEST_CACHE_BYTES
+    if (
+        exp_unix <= int(time.time())
+        or len(payload) > _REWRITTEN_MANIFEST_CACHE_MAX_ENTRY_BYTES
+    ):
+        return
+    _rewritten_manifest_cache_discard(cache_key)
+    now = int(time.time())
+    # Prune expired grants first so dead entries never crowd out live ones.
+    for stale_key in [
+        k for k, (_p, _g, stale_exp) in _REWRITTEN_MANIFEST_CACHE.items() if stale_exp <= now
+    ]:
+        _rewritten_manifest_cache_discard(stale_key)
+    _REWRITTEN_MANIFEST_CACHE[cache_key] = (payload, is_gzipped, exp_unix)
+    _REWRITTEN_MANIFEST_CACHE_BYTES += len(payload)
+    while (
+        len(_REWRITTEN_MANIFEST_CACHE) > _REWRITTEN_MANIFEST_CACHE_MAX_ENTRIES
+        or _REWRITTEN_MANIFEST_CACHE_BYTES > _REWRITTEN_MANIFEST_CACHE_MAX_BYTES
+    ):
+        _old_key, (old_payload, _g, _e) = _REWRITTEN_MANIFEST_CACHE.popitem(last=False)
+        _REWRITTEN_MANIFEST_CACHE_BYTES -= len(old_payload)
 
 
 _COLD_SERVE_SLOW_MS = 1500.0
@@ -3186,7 +3304,8 @@ async def _serve_cold_hls_cut_through(
                                 )
                         finally:
                             await fg_guard.__aexit__(None, None, None)
-                            if completed_cleanly:
+                            if completed_cleanly and not inflight.prefetch_spawned:
+                                inflight.prefetch_spawned = True
                                 _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
 
                     task = asyncio.create_task(_cleanup())
@@ -3226,6 +3345,14 @@ async def _serve_cold_hls_cut_through(
                                 if chunk:
                                     eof_retries = 0
                                     offset += len(chunk)
+                                    if not inflight.prefetch_spawned:
+                                        # A-P2: start N+1/N+2 look-ahead as soon as
+                                        # the first joined chunk flows, not after
+                                        # this cold segment finishes downloading.
+                                        inflight.prefetch_spawned = True
+                                        _spawn_prefetch_next(
+                                            key, store, settings, seg_range=seg_range
+                                        )
                                     yield chunk
                                     continue
                                 eof_retries += 1
@@ -3592,6 +3719,16 @@ async def _serve_cold_hls_cut_through(
                     if not write_failed and fh is not None:
                         write_buf.extend(first_chunk)
                         await _flush_buf()
+                    if not inflight.prefetch_spawned:
+                        # A-P2: spawn N+1/N+2 prefetch right after the first
+                        # cut-through chunk instead of waiting for this cold
+                        # segment to finish downloading (previously the next
+                        # segment was still cold when the player reached it).
+                        # Singleflight/tee semantics are unchanged: prefetch
+                        # still goes through _KeyLock + _InFlightSegment and
+                        # yields to foreground via _wait_for_foreground_idle.
+                        inflight.prefetch_spawned = True
+                        _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                     yield first_chunk
 
                 async for chunk in stream_iter:
@@ -3666,7 +3803,8 @@ async def _serve_cold_hls_cut_through(
                     inflight.first_chunk_ready.set()
                     inflight.cond.notify_all()
                 await _release_stream_resources()
-                if completed_cleanly:
+                if completed_cleanly and not inflight.prefetch_spawned:
+                    inflight.prefetch_spawned = True
                     _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
 
         _log_cold_serve(
@@ -3713,9 +3851,6 @@ async def serve_media_telegram(
             is_vod = True
         if seg_range:
             body = filter_hls_manifest_by_range(body, seg_range)
-        rewritten = _rewrite_manifest(
-            body, exp, sig, seg_range=seg_range, manifest_name=manifest_name
-        )
         manifest_headers = (
             {"Cache-Control": "no-store", "X-StreamKeeper-Vod": "1"}
             if is_vod
@@ -3725,14 +3860,48 @@ async def serve_media_telegram(
         # no GZip middleware, so it crossed the Cloudflare Tunnel uncompressed on every
         # open. Compress manifests only, and only when the caller advertises gzip;
         # media byte-range / 206 responses and header semantics are untouched.
-        payload = (
-            rewritten.encode("utf-8") if isinstance(rewritten, str) else bytes(rewritten)
-        )
+        # A-P8: rewrite+gzip-6 used to run synchronously on the event loop on
+        # every open. VOD payloads are now LRU-cached under a key carrying the
+        # exact grant (key, exp, sig, r, m) plus a fingerprint of the clean
+        # body, so a changed manifest or a different grant can never be served
+        # a stale/foreign payload; live (non-VOD) manifests are never cached.
+        # Cache misses still rewrite+gzip off-loop via to_thread.
         accept_encoding = (
             request.headers.get("accept-encoding", "") if request is not None else ""
         )
-        if len(payload) >= 2048 and "gzip" in accept_encoding.lower():
-            payload = gzip.compress(payload, compresslevel=6)
+        accept_gzip = "gzip" in accept_encoding.lower()
+        try:
+            exp_unix = int(exp) if exp else 0
+        except (TypeError, ValueError):
+            exp_unix = 0
+        cache_key = None
+        cached_payload: tuple[bytes, bool] | None = None
+        if is_vod and exp_unix > int(time.time()) and sig:
+            cache_key = (
+                key,
+                exp,
+                sig,
+                seg_range or "",
+                manifest_name or "",
+                hashlib.blake2b(body.encode("utf-8"), digest_size=16).digest(),
+                accept_gzip,
+            )
+            cached_payload = _rewritten_manifest_cache_get(cache_key)
+        if cached_payload is not None:
+            payload, is_gzipped = cached_payload
+        else:
+            payload, is_gzipped = await asyncio.to_thread(
+                _rewrite_manifest_payload,
+                body,
+                exp,
+                sig,
+                seg_range,
+                manifest_name,
+                accept_gzip,
+            )
+            if cache_key is not None:
+                _rewritten_manifest_cache_put(cache_key, payload, is_gzipped, exp_unix)
+        if is_gzipped:
             manifest_headers["Content-Encoding"] = "gzip"
             manifest_headers["Vary"] = "Accept-Encoding"
         manifest_headers["Content-Length"] = str(len(payload))
@@ -3827,12 +3996,22 @@ async def serve_media_telegram(
                 except Exception:  # noqa: BLE001
                     return False
 
+            # A-P1: a cold HLS segment requested with `Range: bytes=0-` (the
+            # Safari/AVPlayer form; Worker/gateway strip x-sk-progressive when
+            # Range is present) also cut-through streams with a plain 200
+            # instead of materializing the whole segment before byte 1. Every
+            # other Range form keeps the materialize-then-206 path below.
             want_progressive = (
                 is_hls_seg
-                and not range_header
                 and not dl
                 and request is not None
-                and (request.headers.get("x-sk-progressive") or "").strip() == "1"
+                and (
+                    (
+                        not range_header
+                        and (request.headers.get("x-sk-progressive") or "").strip() == "1"
+                    )
+                    or _is_open_ended_zero_range(range_header)
+                )
             )
             if want_progressive:
                 return await _serve_cold_hls_cut_through(
@@ -4193,6 +4372,9 @@ async def serve_media_telegram(
 
     if is_hls_seg or is_init_mp4:
         headers["Cache-Control"] = _signed_cache_control(exp)
+    elif ext == ".mp4":
+        # A-P9: plain MP4 stream previously had no Cache-Control at all.
+        headers["Cache-Control"] = _signed_cache_control(exp, 3600, immutable=False)
     elif ext in (".jpg", ".webp"):
         headers["Cache-Control"] = _signed_cache_control(exp, 2592000)
 
