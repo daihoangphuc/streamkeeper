@@ -348,6 +348,14 @@ def test_geo_block_middleware_blocks_vn_and_allows_signed_bypass(monkeypatch):
         h = client.get("/healthz", headers={"CF-IPCountry": "VN"})
         assert h.status_code == 200
 
+        # The /api/healthz alias the deploy smoke test curls through the
+        # gateway (no CF-IPCountry attached) must not fail closed either,
+        # while a normal API path without a country signal still does.
+        api_h = client.get("/api/healthz")
+        assert api_h.status_code == 200
+        no_country = client.get("/api/v1/billing/plans")
+        assert no_country.status_code == 451
+
         # Non-VN visitors are allowed normally
         fr = client.get("/api/v1/billing/plans", headers={"CF-IPCountry": "FR"})
         assert fr.status_code != 451
