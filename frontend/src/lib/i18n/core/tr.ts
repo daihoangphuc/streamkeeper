@@ -421,6 +421,8 @@ const trCore: CoreDict = {
   "player.mutedFeedback": "Sessiz",
   "player.unmutedFeedback": "Ses açık",
   "player.volume": "Ses düzeyi",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "Oynatma hızı",
   "player.speedDefault": "Hız",
   "player.pipEnter": "Resim İçinde Resim (I)",

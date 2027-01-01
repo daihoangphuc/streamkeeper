@@ -421,6 +421,8 @@ const ptCore: CoreDict = {
   "player.mutedFeedback": "Silenciado",
   "player.unmutedFeedback": "Som ativado",
   "player.volume": "Volume",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "Velocidade de reprodução",
   "player.speedDefault": "Velocidade",
   "player.pipEnter": "Picture-in-Picture (I)",

@@ -69,6 +69,7 @@ def _rewrite_manifest(
     sig: str | None,
     seg_range: str | None = None,
     manifest_name: str | None = None,
+    master: bool = False,
 ) -> str:
     """Append the prefix signature to every segment URI in the playlist (after range filter).
 
@@ -89,6 +90,9 @@ def _rewrite_manifest(
         # Manifest-bound grants (p=1&m=..., with or without r=) must carry m=
         # onto segment URIs or verify_prefix rejects them as bare prefix.
         query += f"&m={safe_m}"
+    if master:
+        # ABR master grant must ride onto variant + segment URIs alike.
+        query += "&v=1"
     out = []
     for line in filtered.splitlines():
         stripped = line.strip()
@@ -123,6 +127,7 @@ def _verify_media_access(
     token: str | None,
     seg_range: str | None = None,
     manifest_name: str | None = None,
+    master: bool = False,
 ) -> bool:
     """Signature / edge-node check shared by /media and /media-auth.
 
@@ -149,6 +154,13 @@ def _verify_media_access(
         return False
     store = get_storage(settings)
     if p:
+        if master:
+            return bool(
+                store.verify_prefix(
+                    clean_key, exp, sig, manifest_name=manifest_name,
+                    is_download=dl, master=True,
+                )
+            )
         if seg_range:
             return bool(
                 store.verify_prefix(
@@ -198,6 +210,7 @@ async def media_auth(
         x_node_auth,
         seg_range=_q("r"),
         manifest_name=_q("m"),
+        master=_q("v") == "1",
     ):
         log.warning("media.auth_subrequest_denied", key=clean_key, p=p)
         raise HTTPException(status_code=403, detail="invalid or expired link")
@@ -214,6 +227,7 @@ async def serve_media(
     p: int = Query(0),
     r: str | None = Query(None),
     m: str | None = Query(None),
+    v: str | None = Query(None),
     x_node_auth: str | None = Header(None),
 ):
     settings = get_settings()
@@ -221,6 +235,7 @@ async def serve_media(
     clean_key = key.lstrip("/")
     seg_range = r if isinstance(r, str) else None
     manifest_name = m if isinstance(m, str) else None
+    master = v == "1"
 
     if not _verify_media_access(
         clean_key,
@@ -231,6 +246,7 @@ async def serve_media(
         x_node_auth,
         seg_range=seg_range,
         manifest_name=manifest_name,
+        master=master,
     ):
         log.warning("media.access_denied", key=clean_key, p=p)
         raise HTTPException(status_code=403, detail="invalid or expired link")
@@ -250,6 +266,7 @@ async def serve_media(
             request,
             seg_range=seg_range,
             manifest_name=manifest_name,
+            master=master,
         )
 
     try:
@@ -270,8 +287,11 @@ async def serve_media(
                 return fh.read()
 
         raw = await asyncio.to_thread(_read_manifest)
+        is_master = os.path.basename(clean_key) == "master.m3u8"
         is_vod = "#EXT-X-ENDLIST" in raw
-        if manifest_needs_sanitization(raw) or (is_vod and not manifest_has_track_map(raw)):
+        if not is_master and (
+            manifest_needs_sanitization(raw) or (is_vod and not manifest_has_track_map(raw))
+        ):
             manifest_dir = os.path.dirname(path)
             seg_sizes = await asyncio.to_thread(local_ts_segment_sizes, manifest_dir)
             seg_modes = await asyncio.to_thread(local_ts_segment_modes, manifest_dir)
@@ -283,7 +303,8 @@ async def serve_media(
             )
 
         body = _rewrite_manifest(
-            raw, exp, sig, seg_range=seg_range, manifest_name=manifest_name
+            raw, exp, sig, seg_range=seg_range, manifest_name=manifest_name,
+            master=master,
         )
         return Response(
             content=body,

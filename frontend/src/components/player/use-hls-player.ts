@@ -6,7 +6,7 @@ import {
   parseStoryboardVtt,
   type StoryData,
 } from "@/components/video-storyboard";
-import { api, ApiError, apiUrl, describeApiError } from "@/lib/api-client";
+import { api, ApiError, apiBeacon, apiUrl, describeApiError } from "@/lib/api-client";
 import { translate } from "@/lib/i18n";
 import {
   type BufferCodecsLike,
@@ -39,6 +39,7 @@ import {
   shouldDispatchPlayheadAheadWarm,
   shouldDispatchSeekWarm,
 } from "@/lib/player-prefs";
+import { computeBufferConfig, PlaybackQoeSession, qoeSampled } from "@/lib/playback-qoe";
 import { recordingsRepository } from "@/lib/repositories/recordings";
 
 let hlsModulePromise: Promise<typeof import("hls.js")> | null = null;
@@ -119,6 +120,35 @@ export function useHlsPlayer({
   const currentTimeRef = useRef(0);
   const loadStartRef = useRef<number>(0);
   const playRequestedAtRef = useRef<number | null>(null);
+  const qoeRef = useRef<PlaybackQoeSession | null>(null);
+  const qoeSampleRateRef = useRef(1);
+  const qoeFinalSentRef = useRef(false);
+  const flushQoe = useCallback(
+    (reason: string, final: boolean) => {
+      const qoe = qoeRef.current;
+      if (!qoe || (final && qoeFinalSentRef.current)) return;
+      if (!qoeSampled(qoe.viewId, qoeSampleRateRef.current)) return;
+      if (final) qoeFinalSentRef.current = true;
+      const video = videoRef.current;
+      const quality =
+        video && typeof video.getVideoPlaybackQuality === "function"
+          ? video.getVideoPlaybackQuality()
+          : null;
+      apiBeacon(
+        `/api/v1/recordings/${recordingId}/playback-qoe`,
+        qoe.buildPayload(
+          reason,
+          final,
+          performance.now(),
+          video?.currentTime ?? 0,
+          video && Number.isFinite(video.duration) ? video.duration : 0,
+          quality?.droppedVideoFrames ?? 0,
+          quality?.totalVideoFrames ?? 0,
+        ),
+      );
+    },
+    [recordingId],
+  );
   const playedRef = useRef(0);
   const bufferedRef = useRef(0);
 
@@ -134,6 +164,12 @@ export function useHlsPlayer({
   const [bufferedPct, setBufferedPct] = useState(0);
   const [playedPct, setPlayedPct] = useState(0);
   const [ttffMs, setTtffMs] = useState<number | null>(null);
+  const [qualityLevels, setQualityLevels] = useState<
+    Array<{ bitrate: number; width: number; height: number }>
+  >([]);
+  const [qualityChoice, setQualityChoice] = useState(-1); // -1 = Auto (ABR)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const hlsRef = useRef<any>(null);
   const [story, setStory] = useState<StoryData | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [canSkipFailedSegment, setCanSkipFailedSegment] = useState(false);
@@ -260,10 +296,20 @@ export function useHlsPlayer({
     playedRef.current = 0;
     bufferedRef.current = 0;
     setTtffMs(null);
+    setQualityLevels([]);
+    setQualityChoice(-1);
     ttffDoneRef.current = false;
     playRequestedAtRef.current = null;
     initialSeekResetRef.current = false;
     loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+    qoeFinalSentRef.current = false;
+    qoeRef.current = new PlaybackQoeSession(
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      loadStartRef.current,
+    );
+    qoeRef.current.resume = resumeAt !== null && resumeAt > 0;
 
     void (async () => {
       if (poster === undefined) {
@@ -281,9 +327,11 @@ export function useHlsPlayer({
         }
         hasLoadedSourceRef.current = true;
         sourceRecordingIdRef.current = recordingId;
+        qoeSampleRateRef.current = initialSource.qoe_sample_rate ?? 1;
         const nextSource = {
           url: apiUrl(initialSource.url),
           format: initialSource.format ?? "mp4",
+          qoe_sample_rate: initialSource.qoe_sample_rate,
         };
         resolvedSourceRef.current = nextSource;
         setSource(nextSource);
@@ -312,7 +360,12 @@ export function useHlsPlayer({
         }
         hasLoadedSourceRef.current = true;
         sourceRecordingIdRef.current = recordingId;
-        const nextSource = { url: apiUrl(res.data.url), format: res.data.format ?? "mp4" };
+        qoeSampleRateRef.current = res.data.qoe_sample_rate ?? 1;
+        const nextSource = {
+          url: apiUrl(res.data.url),
+          format: res.data.format ?? "mp4",
+          qoe_sample_rate: res.data.qoe_sample_rate,
+        };
         resolvedSourceRef.current = nextSource;
         setSource(nextSource);
       } catch (err) {
@@ -327,7 +380,14 @@ export function useHlsPlayer({
     return () => {
       cancelled = true;
     };
-  }, [recordingId, poster, initialSource?.url, initialSource?.format, initialSourcePending]);
+  }, [
+    recordingId,
+    poster,
+    initialSource?.url,
+    initialSource?.format,
+    initialSource?.qoe_sample_rate,
+    initialSourcePending,
+  ]);
 
   const hasResolvedSource = Boolean(source);
   useEffect(() => {
@@ -691,6 +751,10 @@ export function useHlsPlayer({
       }
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
       const clamped = Math.max(0, Math.min(dur, rawTargetSec));
+      qoeRef.current?.recordSeekStart(
+        performance.now(),
+        isTimeInBufferedRanges(readBufferedRanges(), clamped, 0.5),
+      );
       const floorSec = Math.floor(clamped);
       currentTimeRef.current = floorSec;
       lastExplicitSeekTarget = clamped;
@@ -717,7 +781,7 @@ export function useHlsPlayer({
       sendSeekHintRef.current(clamped, !debounceHint, !debounceHint);
       // StallFreeSeek coalescing: keep buffered jumps instantaneous (0ms), but coalesce
       // rapid back-to-back keyboard/double-tap unbuffered seeks (110ms) so intermediate
-      // jumps never trigger aborted 15-18 MB cold origin downloads.
+      // jumps never trigger aborted multi-MB cold origin downloads.
       if (debounceHint && !isTimeInBufferedRanges(readBufferedRanges(), clamped, 0.5)) {
         const commitTarget = clamped;
         unbufferedSeekCommitTimer = window.setTimeout(() => {
@@ -737,6 +801,7 @@ export function useHlsPlayer({
       seekToSecondsWithOpts(rawTargetSec, true);
 
     const onWaiting = () => {
+      qoeRef.current?.recordWaiting(performance.now(), video.seeking);
       if (isSwitchingTrackMode) return;
       setIsBuffering(true);
       if (
@@ -754,6 +819,7 @@ export function useHlsPlayer({
       resumeAfterRecoveryRef.current = true;
     };
     const onPlaying = () => {
+      qoeRef.current?.recordPlaying(performance.now());
       setIsBuffering(false);
       setIsEnded(false);
       seekAwaitingFrame = false;
@@ -766,14 +832,13 @@ export function useHlsPlayer({
         ttffDoneRef.current = true;
         const elapsedMs = Math.round(performance.now() - startedAt);
         setTtffMs(elapsedMs);
-        console.info("[streamkeeper.playback] first-frame", {
-          recordingId,
-          format: source.format,
-          durationMs: elapsedMs,
-        });
+        qoeRef.current?.recordFirstFrame(performance.now());
+        window.setTimeout(() => flushQoe("startup", false), 2000);
       }
     };
     const onEnded = () => {
+      if (qoeRef.current) qoeRef.current.ended = true;
+      flushQoe("ended", false);
       persistWatchProgress(true);
       setIsEnded(true);
       setIsPlaying(false);
@@ -804,6 +869,7 @@ export function useHlsPlayer({
         return;
       }
 
+      qoeRef.current?.recordSeekFrame(performance.now());
       const startedAt = seekStartedAt;
       const targetSeconds = seekTargetSeconds;
       const generation = seekGeneration;
@@ -818,11 +884,8 @@ export function useHlsPlayer({
         }
         seekAwaitingFrame = false;
         setIsBuffering(false);
-        console.info("[streamkeeper.playback] seek-frame", {
-          recordingId,
-          targetSeconds: Number(targetSeconds.toFixed(2)),
-          durationMs: Math.round(performance.now() - startedAt),
-        });
+        void targetSeconds;
+        void startedAt;
       };
       if (
         !video.paused &&
@@ -865,6 +928,7 @@ export function useHlsPlayer({
       }
     };
     const onPause = () => {
+      qoeRef.current?.recordPause(performance.now());
       if (isSwitchingTrackMode || pendingResumeAfterSwitch) return;
       persistWatchProgress(true);
       updateBufferBar(true);
@@ -1065,10 +1129,17 @@ export function useHlsPlayer({
 
     const onEnterPip = () => setIsPip(true);
     const onLeavePip = () => setIsPip(false);
-    const onPageHide = () => persistWatchProgress(true);
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") persistWatchProgress(true);
+    const onPageHide = () => {
+      flushQoe("pagehide", true);
+      persistWatchProgress(true);
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushQoe("hidden", false);
+        persistWatchProgress(true);
+      }
+    };
+    const qoeInterval = window.setInterval(() => flushQoe("interval", false), 60_000);
 
     video.addEventListener("waiting", onWaiting);
     video.addEventListener("seeking", onSeeking);
@@ -1090,6 +1161,8 @@ export function useHlsPlayer({
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     if (!isHls) {
+      if (qoeRef.current) qoeRef.current.engine = "mp4";
+      qoeRef.current?.recordAttempt();
       video.src = source.url;
     } else {
       void (async () => {
@@ -1105,6 +1178,8 @@ export function useHlsPlayer({
               if (startPos > 0 && recoveryPositionRef.current === null) {
                 recoveryPositionRef.current = startPos;
               }
+              if (qoeRef.current) qoeRef.current.engine = "native";
+              qoeRef.current?.recordAttempt();
               video.src = source.url;
               return;
             }
@@ -1141,6 +1216,8 @@ export function useHlsPlayer({
             }
           };
           const mountHls = (mountStartPos: number, resumeAfterMount: boolean) => {
+            if (qoeRef.current) qoeRef.current.engine = "hlsjs";
+            qoeRef.current?.recordAttempt();
             clearFragLoadingState();
             pendingResumeAfterSwitch = resumeAfterMount;
             // A-P7: manifest/level/init-segment and the FIRST fragment gate
@@ -1188,8 +1265,8 @@ export function useHlsPlayer({
               },
               fragLoadPolicy: {
                 default: {
-                  // Match backend origin download timeout (25s) so cold 15-18 MB 20s segments
-                  // finish on the first request instead of aborting at 15s and restarting at 0%.
+                  // Match backend origin download timeout (25s) so a cold segment
+                  // finishes on the first request instead of aborting and restarting.
                   maxTimeToFirstByteMs: 25_000,
                   maxLoadTimeMs: 60_000,
                   timeoutRetry: { maxNumRetry: 2, retryDelayMs: 400, maxRetryDelayMs: 1_500 },
@@ -1200,14 +1277,14 @@ export function useHlsPlayer({
               workerPath: import.meta.env.BASE_URL + "hls.worker.js",
               lowLatencyMode: false,
               progressive: true,
-              // Cold segments come from a remote origin fetch (20s chunks). Keep
-              // 2.5 segments (50s) buffered ahead to prevent mid-play stalls while
-              // bounding back-buffer to 30s and total MSE size to 48 MB so long
-              // viewing sessions stay crisp without memory pressure.
-              backBufferLength: 30,
-              maxBufferLength: 50,
-              maxMaxBufferLength: 70,
-              maxBufferSize: 48 * 1000 * 1000,
+              // Buffer sizing follows the measured fragment duration (backend
+              // default 8s; older recordings vary) -- see computeBufferConfig.
+              // Starts at the 8s profile and is refined on LEVEL_LOADED once the
+              // real EXTINF distribution is known.
+              ...computeBufferConfig(
+                qoeRef.current?.fragDurationMedianSec ?? 8,
+                qoeRef.current?.levelBitrateBps || 6_000_000,
+              ),
               highBufferWatchdogPeriod: 2,
               maxStarvationDelay: 2,
               maxLoadingDelay: 2,
@@ -1216,13 +1293,16 @@ export function useHlsPlayer({
               capLevelToPlayerSize: true,
               startLevel: -1,
               startPosition: mountStartPos > 0 ? mountStartPos : -1,
-              abrEwmaDefaultEstimate: 5_000_000,
+              // Start ABR from a weak-network-friendly estimate; EWMA
+              // adapts up within a few fragments on fast links.
+              abrEwmaDefaultEstimate: 2_500_000,
               maxBufferHole: 0.8,
               maxFragLookUpTolerance: 0.25,
               nudgeOffset: 0.2,
               nudgeMaxRetry: 8,
             });
             hls = instance;
+            hlsRef.current = instance;
 
             let netErrors = 0;
             type HlsErrorPayload = {
@@ -1266,17 +1346,58 @@ export function useHlsPlayer({
               teardownHlsInstance(instance);
             };
 
-            instance.on(Hls.Events.MANIFEST_PARSED, () => {
-              if (instance !== hls) return;
-              isSwitchingTrackMode = false;
-              applyMediaPrefs();
-              // Wake backend on every HLS mount (even when GET /playback hit client
-              // query cache) so stale tasks from previously viewed videos cancel at once
-              // and the opening runway stays warm on the VPS cache.
-              if (mountStartPos <= 0) {
-                dispatchAheadWarm(0.5);
-              }
-            });
+            instance.on(
+              Hls.Events.MANIFEST_PARSED,
+              (
+                _evt: unknown,
+                data?: { levels?: Array<{ bitrate?: number; width?: number; height?: number }> },
+              ) => {
+                if (instance !== hls) return;
+                qoeRef.current?.recordReady(performance.now());
+                const levels = (data?.levels ?? instance.levels ?? []).map(
+                  (l: { bitrate?: number; width?: number; height?: number }) => ({
+                    bitrate: l.bitrate ?? 0,
+                    width: l.width ?? 0,
+                    height: l.height ?? 0,
+                  }),
+                );
+                setQualityLevels(levels);
+                if (qoeRef.current) {
+                  qoeRef.current.levelsCount = levels.length;
+                  const cur = levels[instance.currentLevel] ?? levels[0];
+                  if (cur) {
+                    qoeRef.current.levelBitrateBps = cur.bitrate ?? 0;
+                    qoeRef.current.levelWidth = cur.width ?? 0;
+                    qoeRef.current.levelHeight = cur.height ?? 0;
+                  }
+                }
+                if (levels.length > 1) {
+                  // Restore saved preference: auto | low | source.
+                  let pref = "auto";
+                  try {
+                    pref = window.localStorage.getItem("sk-quality-pref") ?? "auto";
+                  } catch {
+                    /* private mode */
+                  }
+                  if (pref === "low" || pref === "source") {
+                    const sorted = levels
+                      .map((l, i) => ({ ...l, i }))
+                      .sort((a, b) => a.bitrate - b.bitrate);
+                    const idx = pref === "low" ? sorted[0]!.i : sorted[sorted.length - 1]!.i;
+                    instance.nextLevel = idx;
+                    setQualityChoice(idx);
+                  }
+                }
+                isSwitchingTrackMode = false;
+                applyMediaPrefs();
+                // Wake backend on every HLS mount (even when GET /playback hit client
+                // query cache) so stale tasks from previously viewed videos cancel at once
+                // and the opening runway stays warm on the VPS cache.
+                if (mountStartPos <= 0) {
+                  dispatchAheadWarm(0.5);
+                }
+              },
+            );
             instance.on(
               Hls.Events.LEVEL_LOADED,
               (
@@ -1292,6 +1413,22 @@ export function useHlsPlayer({
                   typeof data?.networkDetails?.responseText === "string"
                     ? data.networkDetails.responseText
                     : "";
+                // QoE: real EXTINF distribution for this recording (settles the
+                // 8s-settings vs 20s-comment question per recording) + refine
+                // buffer sizing from the measured fragment duration.
+                if (fragments && fragments.length > 0) {
+                  const durations = fragments.map((f) => f.duration ?? 0).filter((d) => d > 0);
+                  const target = (data?.details as { targetduration?: number } | undefined)
+                    ?.targetduration;
+                  qoeRef.current?.recordLevelLoaded(durations, target ?? null);
+                  const median = qoeRef.current?.fragDurationMedianSec;
+                  if (median) {
+                    Object.assign(
+                      instance.config,
+                      computeBufferConfig(median, qoeRef.current?.levelBitrateBps || 6_000_000),
+                    );
+                  }
+                }
                 const ranges = extractAudioOnlyRanges(fragments);
                 const hasMap = ranges.length > 0 || rawText.includes("#EXT-X-SK-TRACK-MAP:1");
                 audioRangesRef.current = ranges;
@@ -1404,10 +1541,19 @@ export function useHlsPlayer({
               Hls.Events.FRAG_LOADED,
               (
                 _evt: unknown,
-                data: { frag?: { start?: number; end?: number; duration?: number } },
+                data: {
+                  frag?: { start?: number; end?: number; duration?: number };
+                  fragStats?: { total?: number; loaded?: number };
+                },
               ) => {
                 clearFragLoadingState();
                 netErrors = 0;
+                qoeRef.current?.recordFragLoaded(
+                  data?.fragStats?.total ?? data?.fragStats?.loaded ?? 0,
+                );
+                if (qoeRef.current && instance.bandwidthEstimate) {
+                  qoeRef.current.bwEstimateBps = instance.bandwidthEstimate;
+                }
                 if (instance !== hls) return;
                 // Bridge the R2 / CF Edge / Pingora cache-hit prefetch blindspot:
                 // whenever fragments finish loading near the forward buffer edge,
@@ -1424,7 +1570,24 @@ export function useHlsPlayer({
                 }
               },
             );
+            instance.on(Hls.Events.LEVEL_SWITCHED, (_evt: unknown, data?: { level?: number }) => {
+              if (instance !== hls) return;
+              qoeRef.current?.recordLevelSwitch();
+              const lvl = instance.levels?.[data?.level ?? instance.currentLevel];
+              if (qoeRef.current && lvl) {
+                qoeRef.current.levelBitrateBps = lvl.bitrate ?? 0;
+                qoeRef.current.levelWidth = lvl.width ?? 0;
+                qoeRef.current.levelHeight = lvl.height ?? 0;
+              }
+            });
             instance.on(Hls.Events.ERROR, (_evt: unknown, data: HlsErrorPayload) => {
+              qoeRef.current?.recordError(
+                data?.fatal
+                  ? "fatal"
+                  : data?.type === Hls.ErrorTypes.MEDIA_ERROR
+                    ? "media"
+                    : "network",
+              );
               if (instance !== hls) return;
               clearFragLoadingState();
               if (data.type === Hls.ErrorTypes.MEDIA_ERROR && data.frag) {
@@ -1977,6 +2140,7 @@ export function useHlsPlayer({
       video.removeEventListener("durationchange", onDurationChange);
       video.removeEventListener("enterpictureinpicture", onEnterPip);
       video.removeEventListener("leavepictureinpicture", onLeavePip);
+      window.clearInterval(qoeInterval);
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (hls) {
@@ -1987,7 +2151,7 @@ export function useHlsPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [source, recordingId]);
+  }, [source, recordingId, flushQoe]);
 
   useEffect(() => {
     if (!loading && timeDisplayRef.current) {
@@ -2023,6 +2187,34 @@ export function useHlsPlayer({
     savePlayerPrefs({ playbackRate: nextRate });
   }, []);
 
+  const applyQualityLevel = useCallback(
+    (choice: number) => {
+      setQualityChoice(choice);
+      const inst = hlsRef.current;
+      if (inst) {
+        // nextLevel switches at the next fragment boundary without flushing
+        // the buffer (currentLevel would stall); -1 re-enables ABR.
+        inst.nextLevel = choice;
+      }
+      try {
+        const pref =
+          choice < 0
+            ? "auto"
+            : qualityLevels.length > 1 &&
+                choice ===
+                  qualityLevels.indexOf(
+                    [...qualityLevels].sort((a, b) => a.bitrate - b.bitrate)[0]!,
+                  )
+              ? "low"
+              : "source";
+        window.localStorage.setItem("sk-quality-pref", pref);
+      } catch {
+        /* private mode */
+      }
+    },
+    [qualityLevels],
+  );
+
   const seekBy = useCallback(
     (deltaSec: number) => {
       const video = videoRef.current;
@@ -2057,6 +2249,7 @@ export function useHlsPlayer({
       if (!playRequestedAtRef.current && typeof performance !== "undefined") {
         playRequestedAtRef.current = performance.now();
       }
+      qoeRef.current?.recordPlayIntent(performance.now());
       hasStartedRef.current = true;
       setHasStarted(true);
       setIsEnded(false);
@@ -2261,6 +2454,9 @@ export function useHlsPlayer({
     applyVolume,
     applyMuted,
     applyPlaybackRate,
+    qualityLevels,
+    qualityChoice,
+    applyQualityLevel,
     seekBy,
     togglePlay,
     retryPlayback,

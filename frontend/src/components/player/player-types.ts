@@ -1,13 +1,13 @@
 import { type I18nKey } from "@/lib/i18n";
 
-export type PlaybackSource = { url: string; format: string };
+export type PlaybackSource = { url: string; format: string; qoe_sample_rate?: number };
 
 export type HoverPreview = { time: number; xPct: number };
 
 export type RecordingPlayerProps = {
   recordingId: string;
   poster?: string | null;
-  initialSource?: { url: string; format?: string } | null;
+  initialSource?: { url: string; format?: string; qoe_sample_rate?: number } | null;
   initialSourcePending?: boolean;
   /** URL WebVTT storyboard (/recordings/{id}/storyboard.vtt). Co thi hover timeline hien preview. */
   storyboardUrl?: string | null;
@@ -34,6 +34,8 @@ export function getPlayerLabels(tr: (key: I18nKey) => string) {
     unmutedFeedback: tr("player.unmutedFeedback"),
     volume: tr("player.volume"),
     speed: tr("player.speed"),
+    quality: tr("player.quality"),
+    qualityAuto: tr("player.qualityAuto"),
     speedDefault: tr("player.speedDefault"),
     pipEnter: tr("player.pipEnter"),
     pipExit: tr("player.pipExit"),

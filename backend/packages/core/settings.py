@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     rate_limit_billing_write_per_minute: int = 10
     rate_limit_billing_webhook_per_minute: int = 45
     rate_limit_heavy_requests_per_minute: int = 30
+    # Playback QoE beacon (TTFF/seek/stall/fragment duration): sampled in the
+    # player, validated + rate-limited at the API, logged + Prometheus only
+    # (never DB). Kill switch returns 204 silently.
+    playback_qoe_enabled: bool = True
+    playback_qoe_sample_rate: float = 1.0
+    rate_limit_playback_qoe_per_minute: int = 30
     rate_limit_auth_failures_per_minute: int = 30
     admin_emails: str = ""
     # API-key authentication cache. The key itself is NEVER stored: only its
@@ -382,6 +388,18 @@ class Settings(BaseSettings):
     #   "fmp4" (opt-in)  -- CMAF fragmented MP4 (init.mp4 + .m4s, HLS v7): ~5-10%
     #                       smaller payload, native MSE playback, improved HEVC support.
     hls_container: str = "ts"
+
+    # --- Low rendition + ABR (mang yeu) -----------------------------------
+    # Transcode async 1 rung thap (~480p, ~0.95 Mbps) sau finalize, gated
+    # MAC DINH TAT: chi bat sau khi benchmark tren VPS that (2 vCPU/1 GB).
+    # Serve-flag la kill-switch rollback tuc thi ve index.m3u8 don rung.
+    low_rendition_enabled: bool = False
+    low_rendition_serve_enabled: bool = True
+    low_rendition_max_duration_seconds: int = 10800
+    low_rendition_maxrate_kbps: int = 850
+    low_rendition_require_idle: bool = True
+    low_rendition_backfill_per_day: int = 0
+    low_rendition_interval_seconds: float = 120.0
 
     # --- Streaming upload: cat dinh dung luong scratch ---------------------
     # Truoc day toan bo stream nam tren dia cho den khi live tat moi upload:

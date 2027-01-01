@@ -14,6 +14,9 @@ export const PlayerControls = memo(function PlayerControls({
   isMuted,
   volume,
   playbackRate,
+  qualityLevels,
+  qualityChoice,
+  onApplyQualityLevel,
   pipSupported,
   isAudioOnly,
   isPip,
@@ -34,6 +37,9 @@ export const PlayerControls = memo(function PlayerControls({
   isMuted: boolean;
   volume: number;
   playbackRate: number;
+  qualityLevels: Array<{ bitrate: number; width: number; height: number }>;
+  qualityChoice: number;
+  onApplyQualityLevel: (choice: number) => void;
   pipSupported: boolean;
   isAudioOnly: boolean;
   isPip: boolean;
@@ -115,6 +121,29 @@ export const PlayerControls = memo(function PlayerControls({
             </option>
           ))}
         </select>
+        {qualityLevels.length > 1 ? (
+          <select
+            aria-label={labels.quality}
+            title={labels.quality}
+            value={qualityChoice}
+            onChange={(event) => {
+              onApplyQualityLevel(Number(event.currentTarget.value));
+              onRevealControls();
+            }}
+            className="h-7 shrink-0 rounded bg-white/15 px-1.5 font-mono text-[11px] tabular-nums text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:h-8 sm:text-xs"
+          >
+            <option value={-1} className="bg-popover text-popover-foreground">
+              {labels.qualityAuto}
+            </option>
+            {qualityLevels.map((level, i) => (
+              <option key={i} value={i} className="bg-popover text-popover-foreground">
+                {level.height > 0
+                  ? `${Math.min(level.width || level.height, level.height)}p`
+                  : `${Math.round(level.bitrate / 1000)}k`}
+              </option>
+            ))}
+          </select>
+        ) : null}
         {pipSupported && !isAudioOnly ? (
           <button
             type="button"

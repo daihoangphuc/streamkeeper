@@ -2677,6 +2677,9 @@ async def _load_manifest_body(store: TelegramStorage, key: str, settings: Settin
             obj = res.scalar_one_or_none()
 
         if not obj or not obj.file_id:
+            if os.path.basename(key) == "master.m3u8":
+                # Never synthesize a master playlist from segment rows.
+                raise HTTPException(status_code=404, detail="File not found")
             return await _synthesize_manifest_body(store, key, settings, cache_path)
 
         last_error: Exception | None = None
@@ -2797,6 +2800,12 @@ async def _load_manifest_body(store: TelegramStorage, key: str, settings: Settin
             error_type=type(last_error).__name__ if last_error else "UnknownError",
             error=_mask_string(str(last_error)) if last_error else None,
         )
+        if os.path.basename(key) == "master.m3u8":
+            raise HTTPException(
+                status_code=502,
+                detail="Unable to load media manifest",
+                headers={"Retry-After": "1"},
+            ) from None
         try:
             body = await _synthesize_manifest_body(
                 store, key, settings, cache_path, persist_cache=False
@@ -2866,6 +2875,10 @@ async def _load_clean_manifest_body(
             return cached_entry[0]
 
     body = await _load_manifest_body(store, key, settings)
+    if os.path.basename(key) == "master.m3u8":
+        # ABR master playlist: variant lines only. Sanitizer/track-map/
+        # duration-sync/synthesize must never touch it.
+        return body
     needs_sanitize = manifest_needs_sanitization(body)
     has_endlist = "#EXT-X-ENDLIST" in body
     if not needs_sanitize and (not has_endlist or manifest_has_track_map(body)):
@@ -3137,10 +3150,12 @@ def _rewrite_manifest_payload(
     seg_range: str | None,
     manifest_name: str | None,
     accept_gzip: bool,
+    master: bool = False,
 ) -> tuple[bytes, bool]:
     """Rewrite + optionally gzip a manifest. Pure CPU work; run via to_thread."""
     rewritten = _rewrite_manifest(
-        body, exp, sig, seg_range=seg_range, manifest_name=manifest_name
+        body, exp, sig, seg_range=seg_range, manifest_name=manifest_name,
+        master=master,
     )
     payload = rewritten.encode("utf-8") if isinstance(rewritten, str) else bytes(rewritten)
     if accept_gzip and len(payload) >= 2048:
@@ -3829,6 +3844,7 @@ async def serve_media_telegram(
     *,
     seg_range: str | None = None,
     manifest_name: str | None = None,
+    master: bool = False,
 ) -> Response:
     settings = store.settings
     ext = os.path.splitext(key)[1].lower()
@@ -3843,13 +3859,15 @@ async def serve_media_telegram(
         # load/retry/DB pass and let hls.js hit manifestLoadTimeOut during a
         # thumbnail burst. Only byte-streaming responses need the guard.
         body = await _load_clean_manifest_body(store, key, settings)
+        is_master = os.path.basename(key) == "master.m3u8"
         # ENDLIST có sẵn = manifest đã là VOD chốt, không thể còn phiên nào đang
         # live nữa -> bỏ hẳn DB check. Chỉ tra DB khi ENDLIST còn thiếu.
-        is_vod = "#EXT-X-ENDLIST" in body
+        # Master playlists never carry ENDLIST and are VOD by construction.
+        is_vod = is_master or "#EXT-X-ENDLIST" in body
         if not is_vod and not await _session_still_recording(key):
             body = _ensure_vod(body)
             is_vod = True
-        if seg_range:
+        if seg_range and not is_master:
             body = filter_hls_manifest_by_range(body, seg_range)
         manifest_headers = (
             {"Cache-Control": "no-store", "X-StreamKeeper-Vod": "1"}
@@ -3882,7 +3900,7 @@ async def serve_media_telegram(
                 exp,
                 sig,
                 seg_range or "",
-                manifest_name or "",
+                (manifest_name or "") + ("|v1" if master else ""),
                 hashlib.blake2b(body.encode("utf-8"), digest_size=16).digest(),
                 accept_gzip,
             )
@@ -3898,6 +3916,7 @@ async def serve_media_telegram(
                 seg_range,
                 manifest_name,
                 accept_gzip,
+                master,
             )
             if cache_key is not None:
                 _rewritten_manifest_cache_put(cache_key, payload, is_gzipped, exp_unix)
