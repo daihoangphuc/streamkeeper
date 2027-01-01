@@ -390,9 +390,7 @@ async function handleGeoUnlock(
       const form = new URLSearchParams(await request.text());
       provided = form.get("key")?.trim() ?? "";
       turnstileToken =
-        form.get("turnstileToken")?.trim() ||
-        form.get("cf-turnstile-response")?.trim() ||
-        "";
+        form.get("turnstileToken")?.trim() || form.get("cf-turnstile-response")?.trim() || "";
     }
   } catch {
     provided = "";
@@ -402,18 +400,15 @@ async function handleGeoUnlock(
   if (turnstileSecret) {
     let turnstileOk = false;
     try {
-      const verifyRes = await fetch(
-        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            secret: turnstileSecret,
-            response: turnstileToken,
-            remoteip: request.headers.get("cf-connecting-ip")?.trim() || "",
-          }).toString(),
-        },
-      );
+      const verifyRes = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          secret: turnstileSecret,
+          response: turnstileToken,
+          remoteip: request.headers.get("cf-connecting-ip")?.trim() || "",
+        }).toString(),
+      });
       const verifyBody = (await verifyRes.json()) as { success?: unknown };
       turnstileOk = verifyRes.ok && verifyBody?.success === true;
     } catch {

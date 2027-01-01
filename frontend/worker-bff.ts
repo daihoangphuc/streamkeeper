@@ -123,10 +123,7 @@ export async function signSessionMetaHeader(createdAt: number, secret: string): 
   return `${ts}.${sig}`;
 }
 
-async function isKvKeyPresentCached(
-  kv: EdgeStateKvLike,
-  key: string,
-): Promise<boolean | null> {
+async function isKvKeyPresentCached(kv: EdgeStateKvLike, key: string): Promise<boolean | null> {
   const now = Date.now();
   const cached = edgeRevocationCache.get(key);
   if (cached && cached.expiresAt > now) {
@@ -931,7 +928,12 @@ export async function prepareBffApiProxy(
       const probe = await readAndRefreshSession(request, url, env, opts);
       if (probe.blockedReason === "banned") {
         return {
-          errorResponse: jsonResponse(403, { detail: "Account suspended" }, undefined, probe.setCookies),
+          errorResponse: jsonResponse(
+            403,
+            { detail: "Account suspended" },
+            undefined,
+            probe.setCookies,
+          ),
           headers,
           setCookies: probe.setCookies,
         };
@@ -1148,8 +1150,11 @@ async function handleGetSession(
   }
 
   const turnstileSiteKey = getTurnstileSiteKey(env);
-  const { session, setCookies, transientRefreshError, blockedReason } =
-    await readAndRefreshSession(request, url, env);
+  const { session, setCookies, transientRefreshError, blockedReason } = await readAndRefreshSession(
+    request,
+    url,
+    env,
+  );
   if (blockedReason === "unavailable") {
     return jsonResponse(
       503,

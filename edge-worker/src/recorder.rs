@@ -820,7 +820,6 @@ async fn retain_and_report(
         .await;
 }
 
-
 /// On master-terminal/finish failure, preserve any locally-held unuploaded
 /// segments via the retained marker (sweeper quarantines on terminal reject)
 /// instead of deleting the only copy. Returns true when retained.

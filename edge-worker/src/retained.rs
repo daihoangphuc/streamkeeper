@@ -964,7 +964,10 @@ mod tests {
         .await
         .expect("marker");
 
-        assert_eq!(retained_session_ids(scratch.path()).await, vec![sid.clone()]);
+        assert_eq!(
+            retained_session_ids(scratch.path()).await,
+            vec![sid.clone()]
+        );
 
         assert!(quarantine_retained_dir(&sdir).await);
         assert!(!sdir.exists());
@@ -972,7 +975,9 @@ mod tests {
         // footage itself survives for manual recovery.
         assert!(retained_session_ids(scratch.path()).await.is_empty());
         let mut found_segment = false;
-        let mut rd = tokio::fs::read_dir(scratch.path()).await.expect("read scratch");
+        let mut rd = tokio::fs::read_dir(scratch.path())
+            .await
+            .expect("read scratch");
         while let Some(entry) = rd.next_entry().await.expect("entry") {
             if entry.file_name().to_string_lossy().contains(".quarantine")
                 && entry.path().join("seg_00000.ts").exists()
