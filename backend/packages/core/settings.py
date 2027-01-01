@@ -200,6 +200,19 @@ class Settings(BaseSettings):
     telegram_http2_enabled: bool = False
     telegram_max_retries: int = 5
     telegram_request_timeout: float = 120.0
+    # Circuit breaker chong treo khi Telegram flood/sap: loi he thong lien tiep
+    # (transport/5xx) hoac 429 retry_after dai se mo mach theo tung bot+loai
+    # thao tac, cac call sau fail-fast trong cooldown thay vi poke hang tram
+    # segment. Het cooldown chi 1 probe half-open duoc qua; thanh cong dong
+    # mach, that bai mo lai voi cooldown nhan doi (cap max). Tat bang env de
+    # rollback tuc thi ma khong can build lai.
+    telegram_circuit_breaker_enabled: bool = True
+    telegram_circuit_breaker_failure_threshold: int = 3
+    telegram_circuit_breaker_cooldown_seconds: float = 60.0
+    telegram_circuit_breaker_max_cooldown_seconds: float = 900.0
+    # 429 co retry_after lon hon nguong nay mo mach ngay (ton trong chi thi
+    # cua Telegram cho toan queue cua bot do, khong chi request vua loi).
+    telegram_circuit_breaker_flood_threshold_seconds: float = 60.0
     # getFile's file_path expires in roughly 1 hour. Cache it well under that.
     telegram_file_path_ttl_seconds: int = 2400
     # Mount point of the telegram-bot-api data volume inside THIS container.
@@ -385,6 +398,13 @@ class Settings(BaseSettings):
     # Xoa segment khoi scratch sau khi upload thanh cong. Day chinh la thu cat
     # dinh dung luong tu ~12 GB xuong ~150 MB.
     stream_upload_delete_after: bool = True
+    # Segment doc (loi vinh vien rieng file): sau K lan loi thi defer segment
+    # do voi backoff mu (base -> cap) va tiep tuc segment sau, thay vi chan
+    # dau hang + ghi DB failure moi tick 8s. File local KHONG bi xoa; het
+    # defer/finalize se thu lai. Loi he thong (flood/circuit) khong tinh vao K.
+    stream_upload_poison_max_failures: int = 3
+    stream_upload_poison_defer_seconds: float = 60.0
+    stream_upload_poison_max_defer_seconds: float = 1800.0
     # A segment larger than this is a red flag (a keyframe-starved source). We do
     # not fail on it, only warn -- but the ceiling matters for phase B, where the
     # archive tier has a hard per-object size limit.

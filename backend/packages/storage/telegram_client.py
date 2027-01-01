@@ -5,6 +5,7 @@ import asyncio
 import importlib.util
 import os
 import random
+import time
 import zlib
 from collections import OrderedDict
 from collections.abc import AsyncIterator
@@ -168,6 +169,43 @@ class TelegramFloodWaitError(Exception):
         self.retry_after = retry_after
 
 
+class TelegramCircuitOpenError(TelegramFloodWaitError):
+    """Fail-fast while the Telegram circuit breaker is open.
+
+    Subclasses TelegramFloodWaitError on purpose: finalize/stream-upload/node
+    upload already treat flood-wait as "pause + durable retry after
+    retry_after, refund the attempt" -- exactly the right reaction to a
+    systemic Telegram outage too, and it releases the postprocess slot
+    instead of holding it while poking a dead/limited API. No HTTP request
+    was made for this call, so callers must not record a per-file failure.
+    """
+
+    def __init__(self, message: str, retry_after: float, *, reason: str = "") -> None:
+        super().__init__(message, retry_after)
+        self.reason = reason
+
+
+class _CircuitState:
+    """One breaker scope (bot token x operation class). Plain attributes:
+    check-and-set happens synchronously before any await, so a single event
+    loop cannot interleave two half-open probes."""
+
+    __slots__ = (
+        "consecutive_failures",
+        "opened_until",
+        "probe_in_flight",
+        "cooldown",
+        "reason",
+    )
+
+    def __init__(self, cooldown: float) -> None:
+        self.consecutive_failures = 0
+        self.opened_until = 0.0
+        self.probe_in_flight = False
+        self.cooldown = cooldown
+        self.reason = ""
+
+
 def _is_method_unsupported(desc: str, status_code: int | None = None) -> bool:
     desc_lower = desc.lower()
     if "method not found" in desc_lower or "method is not available" in desc_lower:
@@ -277,6 +315,34 @@ class TelegramClient:
 
         self._delete_messages_supported = True
         self._delete_messages_warned = False
+
+        # Circuit breaker (per bot token x operation class, so an upload
+        # flood on one bot never blocks playback getFile or another bot).
+        self._breaker_enabled = bool(
+            getattr(settings, "telegram_circuit_breaker_enabled", True)
+        )
+        self._breaker_threshold = max(
+            1, int(getattr(settings, "telegram_circuit_breaker_failure_threshold", 3) or 3)
+        )
+        self._breaker_cooldown = max(
+            1.0,
+            float(getattr(settings, "telegram_circuit_breaker_cooldown_seconds", 60.0) or 60.0),
+        )
+        self._breaker_max_cooldown = max(
+            self._breaker_cooldown,
+            float(
+                getattr(settings, "telegram_circuit_breaker_max_cooldown_seconds", 900.0)
+                or 900.0
+            ),
+        )
+        self._breaker_flood_threshold = max(
+            0.0,
+            float(
+                getattr(settings, "telegram_circuit_breaker_flood_threshold_seconds", 60.0)
+                or 60.0
+            ),
+        )
+        self._circuits: dict[str, _CircuitState] = {}
 
         # Remember per-session custom tokens and winning pool tokens per file_id /
         # file_path so getFile + download use the exact bot that uploaded the chunk.
@@ -555,6 +621,99 @@ class TelegramClient:
             self._upload_interval = max(self._min_upload_interval, self._upload_interval * 0.7)
             log.info("telegram.pace_relaxed", interval=round(self._upload_interval, 2))
 
+    # -- Circuit breaker -------------------------------------------------
+    # Scope = "<op-class>:<bot-id-prefix>". Upload flood must not block
+    # playback reads; one bot's flood must not block a healthy pool bot.
+    def _circuit(self, scope: str) -> _CircuitState:
+        state = self._circuits.get(scope)
+        if state is None:
+            if len(self._circuits) >= 64:  # tokens are few; bound anyway
+                self._circuits.pop(next(iter(self._circuits)), None)
+            state = _CircuitState(self._breaker_cooldown)
+            self._circuits[scope] = state
+        return state
+
+    def _breaker_before(self, scope: str) -> bool:
+        """Gate one HTTP attempt. Returns True if this attempt is the single
+        half-open probe. Raises TelegramCircuitOpenError (no HTTP made) while
+        open, or while another probe is already in flight."""
+        if not self._breaker_enabled:
+            return False
+        state = self._circuit(scope)
+        now = time.monotonic()
+        if state.opened_until > now:
+            remaining = state.opened_until - now
+            raise TelegramCircuitOpenError(
+                f"telegram circuit open ({state.reason or 'systemic failure'}); "
+                f"retry after {remaining:.0f}s",
+                retry_after=remaining,
+                reason=state.reason,
+            )
+        if state.opened_until > 0.0:
+            # Cooldown elapsed: half-open. Exactly one probe may pass.
+            if state.probe_in_flight:
+                raise TelegramCircuitOpenError(
+                    "telegram circuit half-open; probe already in flight",
+                    retry_after=1.0,
+                    reason=state.reason,
+                )
+            state.probe_in_flight = True
+            return True
+        return False
+
+    def _breaker_reachable(self, scope: str, probe: bool) -> None:
+        """Telegram answered (success or a per-file 4xx): the service is up,
+        so systemic-failure counting resets and a probe closes the circuit."""
+        if not self._breaker_enabled:
+            return
+        state = self._circuit(scope)
+        if probe or state.opened_until > 0.0:
+            log.info("telegram.circuit_closed", scope=scope)
+        state.consecutive_failures = 0
+        state.opened_until = 0.0
+        state.probe_in_flight = False
+        state.cooldown = self._breaker_cooldown
+        state.reason = ""
+
+    def _breaker_systemic_failure(
+        self,
+        scope: str,
+        probe: bool,
+        *,
+        reason: str,
+        retry_after: float | None = None,
+    ) -> bool:
+        """Record a transport/5xx/long-flood failure. Returns True when the
+        circuit is now open (caller must stop retrying this scope)."""
+        if not self._breaker_enabled:
+            return False
+        state = self._circuit(scope)
+        state.probe_in_flight = False
+        state.consecutive_failures += 1
+        long_flood = (
+            retry_after is not None and retry_after > self._breaker_flood_threshold
+        )
+        if not (probe or long_flood or state.consecutive_failures >= self._breaker_threshold):
+            return False
+        if long_flood:
+            # Honour Telegram's instruction for the whole queue of this bot.
+            cooldown = min(max(float(retry_after), self._breaker_cooldown), 3600.0)
+        elif probe:
+            cooldown = min(state.cooldown * 2.0, self._breaker_max_cooldown)
+        else:
+            cooldown = state.cooldown
+        state.cooldown = min(max(cooldown, self._breaker_cooldown), 3600.0)
+        state.opened_until = time.monotonic() + cooldown
+        state.reason = reason
+        log.warning(
+            "telegram.circuit_opened",
+            scope=scope,
+            reason=reason,
+            cooldown_seconds=round(cooldown, 1),
+            consecutive_failures=state.consecutive_failures,
+        )
+        return True
+
     def _redact_url(self, url: str) -> str:
         return _mask_string(url)
 
@@ -628,9 +787,12 @@ class TelegramClient:
         limit_attempts = max(1, int(max_attempts if max_attempts is not None else self._max_retries))
         is_heavy = any(x in url_path for x in ("sendDocument", "sendPhoto"))
         client = http_client if http_client is not None else self._client
+        _tok = url_path.split("/bot", 1)[1].split("/", 1)[0] if "/bot" in url_path else ""
+        scope = f"{'upload' if is_heavy else 'api'}:{self._token_id_prefix(_tok)}"
 
         while True:
             attempts += 1
+            probe = self._breaker_before(scope)
             await self._wait_for_rate_limit(is_heavy, token_key=rate_limit_key)
             masked_url = self._redact_url(url)
             try:
@@ -650,12 +812,25 @@ class TelegramClient:
                         retry_after=retry_after,
                         attempt=attempts,
                     )
+                    opened = self._breaker_systemic_failure(
+                        scope, probe, reason="flood_429", retry_after=retry_after
+                    )
+                    if opened:
+                        raise TelegramCircuitOpenError(
+                            f"telegram flood-limited (retry_after={retry_after:.0f}s)",
+                            retry_after=max(
+                                retry_after,
+                                self._circuit(scope).opened_until - time.monotonic(),
+                            ),
+                            reason="flood_429",
+                        )
                     if retry_after > max_retry_after or attempts >= limit_attempts:
                         self._raise_for_status(response, masked_url, method=method)
                     await asyncio.sleep(min(retry_after, max_retry_after))
                     continue
 
                 elif response.status_code == 413:
+                    self._breaker_reachable(scope, probe)
                     log.error("telegram.payload_too_large", url=masked_url, status_code=413)
                     self._raise_for_status(response, masked_url, method=method)
 
@@ -666,12 +841,27 @@ class TelegramClient:
                         status_code=response.status_code,
                         attempt=attempts,
                     )
+                    opened = self._breaker_systemic_failure(
+                        scope, probe, reason=f"http_{response.status_code}"
+                    )
+                    if opened:
+                        raise TelegramCircuitOpenError(
+                            f"telegram server error {response.status_code}; circuit open",
+                            retry_after=max(
+                                1.0,
+                                self._circuit(scope).opened_until - time.monotonic(),
+                            ),
+                            reason=f"http_{response.status_code}",
+                        )
                     if attempts < limit_attempts:
                         await asyncio.sleep(_retry_backoff_delay(attempts, backoff))
                         continue
                     self._raise_for_status(response, masked_url, method=method)
 
                 else:
+                    # Any non-429/5xx answer proves Telegram is reachable; a
+                    # per-file 4xx must never trip the systemic breaker.
+                    self._breaker_reachable(scope, probe)
                     if response.status_code == 400:
                         description = _extract_telegram_description(response)
                         if "too big" in description.lower():
@@ -680,6 +870,8 @@ class TelegramClient:
                     self._raise_for_status(response, masked_url, method=method)
                     return response
 
+            except TelegramCircuitOpenError:
+                raise
             except httpx.TransportError as e:
                 log.warning(
                     "telegram.transport_error",
@@ -687,6 +879,17 @@ class TelegramClient:
                     error=str(e),
                     attempt=attempts,
                 )
+                opened = self._breaker_systemic_failure(
+                    scope, probe, reason="transport"
+                )
+                if opened:
+                    raise TelegramCircuitOpenError(
+                        "telegram transport failure; circuit open",
+                        retry_after=max(
+                            1.0, self._circuit(scope).opened_until - time.monotonic()
+                        ),
+                        reason="transport",
+                    ) from e
                 if attempts < limit_attempts:
                     await asyncio.sleep(_retry_backoff_delay(attempts, _TRANSPORT_BACKOFF))
                     continue
@@ -802,8 +1005,14 @@ class TelegramClient:
         masked_url = self._redact_url(url)
         last_exc: Exception | None = None
         last_retry_after: float | None = None
+        scope = f"upload:{self._token_id_prefix(chosen_token)}"
 
         for attempt in range(1, self._max_retries + 1):
+            try:
+                probe = self._breaker_before(scope)
+            except TelegramCircuitOpenError as exc:
+                # No HTTP made. Another pool bot may still be healthy.
+                return None, exc, exc.retry_after, can_failover
             await self._wait_for_rate_limit(is_heavy=True)
             # Stream directly from an open binary file handle (httpx FileField reads
             # in 64 KiB chunks) instead of loading up to 4 x 18 MB into Python RAM.
@@ -826,6 +1035,15 @@ class TelegramClient:
                     attempt=attempt,
                 )
                 last_exc = exc
+                if self._breaker_systemic_failure(scope, probe, reason="transport"):
+                    circuit_exc = TelegramCircuitOpenError(
+                        "telegram transport failure; circuit open",
+                        retry_after=max(
+                            1.0, self._circuit(scope).opened_until - time.monotonic()
+                        ),
+                        reason="transport",
+                    )
+                    return None, circuit_exc, circuit_exc.retry_after, can_failover
                 if attempt < self._max_retries:
                     await asyncio.sleep(_retry_backoff_delay(attempt, _TRANSPORT_BACKOFF))
                 continue
@@ -848,11 +1066,16 @@ class TelegramClient:
                     attempt=attempt,
                 )
                 self._note_rate_limited(retry_after)
-                if retry_after > 60.0:
-                    raise TelegramFloodWaitError(
+                opened = self._breaker_systemic_failure(
+                    scope, probe, reason="flood_429", retry_after=retry_after
+                )
+                if opened or retry_after > 60.0:
+                    flood_exc = TelegramCircuitOpenError(
                         f"sendDocument flood-limited (retry_after={retry_after:.0f}s)",
                         retry_after=retry_after,
+                        reason="flood_429",
                     )
+                    return None, flood_exc, retry_after, can_failover
                 if attempt < self._max_retries:
                     await asyncio.sleep(min(retry_after, 60.0))
                 last_exc = RuntimeError(f"429 rate limited (retry_after={retry_after})")
@@ -865,12 +1088,24 @@ class TelegramClient:
                     status_code=response.status_code,
                     attempt=attempt,
                 )
+                last_exc = RuntimeError(f"telegram {response.status_code}")
+                if self._breaker_systemic_failure(
+                    scope, probe, reason=f"http_{response.status_code}"
+                ):
+                    circuit_exc = TelegramCircuitOpenError(
+                        f"telegram server error {response.status_code}; circuit open",
+                        retry_after=max(
+                            1.0, self._circuit(scope).opened_until - time.monotonic()
+                        ),
+                        reason=f"http_{response.status_code}",
+                    )
+                    return None, circuit_exc, circuit_exc.retry_after, can_failover
                 if attempt < self._max_retries:
                     await asyncio.sleep(_retry_backoff_delay(attempt, _RETRY_BACKOFF))
-                last_exc = RuntimeError(f"telegram {response.status_code}")
                 continue
 
             if response.status_code >= 400:
+                self._breaker_reachable(scope, probe)
                 failover_err = self._classify_send_document_4xx(
                     response,
                     masked_url=masked_url,
@@ -881,6 +1116,7 @@ class TelegramClient:
                 )
                 return None, failover_err, last_retry_after, True
 
+            self._breaker_reachable(scope, probe)
             parsed = self._parse_send_document_response(
                 response,
                 expected_size=expected_size,
@@ -928,6 +1164,8 @@ class TelegramClient:
                 if not should_failover:
                     break
 
+        if isinstance(last_exc, TelegramCircuitOpenError):
+            raise last_exc
         if last_retry_after is not None:
             raise TelegramFloodWaitError(
                 f"sendDocument flood-limited (retry_after={last_retry_after:.0f}s)",

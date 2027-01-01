@@ -25,7 +25,10 @@ from apps.api.main import app
 from packages.core.settings import Settings
 from packages.db.models import Base, Platform, RecordingSession, Target, User
 from packages.db.session import engine, session_scope
-from packages.storage.telegram_client import TelegramClient, TelegramTransportError
+from packages.storage.telegram_client import (
+    TelegramCircuitOpenError,
+    TelegramClient,
+)
 
 
 def _make_client(monkeypatch, *, max_retries: int, handler) -> tuple[TelegramClient, list[float], list[int]]:
@@ -75,7 +78,9 @@ def test_send_document_dns_failure_no_sleep_after_final_attempt(monkeypatch, tmp
     seg.write_bytes(b"x" * 64)
 
     try:
-        with pytest.raises(TelegramTransportError) as exc_info:
+        # Circuit breaker (threshold 3) opens on the 3rd systemic failure and
+        # fail-fasts with a sanitized error instead of the old transport error.
+        with pytest.raises(TelegramCircuitOpenError) as exc_info:
             asyncio.run(client.send_document(str(seg), seg.name))
         err = exc_info.value
         assert len(attempts) == 3
@@ -84,7 +89,6 @@ def test_send_document_dns_failure_no_sleep_after_final_attempt(monkeypatch, tmp
         assert "SECRET-DNS-TOKEN" not in str(err)
         assert "123456:SECRET-DNS-TOKEN" not in str(err)
         assert "https://api.telegram.org" not in str(err)
-        assert "getaddrinfo failed" in str(err)
     finally:
         asyncio.run(client.close())
 
@@ -98,7 +102,7 @@ def test_send_document_5xx_no_sleep_after_final_attempt(monkeypatch, tmp_path):
     seg.write_bytes(b"y" * 64)
 
     try:
-        with pytest.raises(RuntimeError, match="telegram 500"):
+        with pytest.raises(TelegramCircuitOpenError, match="circuit open"):
             asyncio.run(client.send_document(str(seg), seg.name))
         assert len(attempts) == 3
         assert len(sleeps) == 2

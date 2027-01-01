@@ -110,7 +110,11 @@ from packages.db.session import (
     session_scope,
     storage_key_prefix_filter,
 )
-from packages.storage.telegram_client import TelegramAPIError, TelegramFloodWaitError
+from packages.storage.telegram_client import (
+    TelegramAPIError,
+    TelegramCircuitOpenError,
+    TelegramFloodWaitError,
+)
 
 log = get_logger("api.nodes")
 router = APIRouter(prefix="/api/v1/nodes", tags=["nodes"])
@@ -1339,6 +1343,17 @@ async def upload_segment(
                 tmp_path, storage_key, content_type=detected_type, chat_id=chat_id, bot_token=bot_token
             )
             return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
+        except TelegramCircuitOpenError as exc:
+            if exc.reason != "flood_429":
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Telegram storage temporarily unavailable",
+                    headers={"Retry-After": str(max(1, int(exc.retry_after)))},
+                ) from None
+            raise HTTPException(
+                status_code=429,
+                detail={"status": "flood_wait", "retry_after": int(exc.retry_after)},
+            )
         except TelegramFloodWaitError as exc:
             log.warning("upload_segment.flood_wait", session_id=session_id, retry_after=int(exc.retry_after))
             raise HTTPException(
@@ -1461,6 +1476,17 @@ async def upload_manifest(
             bot_token=bot_token,
         )
         return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
+    except TelegramCircuitOpenError as exc:
+        if exc.reason != "flood_429":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Telegram storage temporarily unavailable",
+                headers={"Retry-After": str(max(1, int(exc.retry_after)))},
+            ) from None
+        raise HTTPException(
+            status_code=429,
+            detail={"status": "flood_wait", "retry_after": int(exc.retry_after)},
+        )
     except TelegramFloodWaitError as exc:
         log.warning("upload_manifest.flood_wait", session_id=session_id, retry_after=int(exc.retry_after))
         raise HTTPException(
