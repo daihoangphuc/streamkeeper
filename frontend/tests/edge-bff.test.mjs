@@ -1621,15 +1621,19 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           // (e) HMAC-verified canonical 7-day Edge Cache key + x-sk-progressive handshake
           const normSecret = "edge-canonical-cache-signing-secret-32c!";
           const normEnv = { ...workerEnv, MEDIA_SIGNING_SECRET: normSecret };
+          // Non-range prefix grants are manifest-bound; bare p=1 is rejected.
           const signPrefix = (prefix, exp) =>
-            crypto.createHmac("sha256", normSecret).update(`prefix:${prefix}:${exp}`).digest("hex");
+            crypto
+              .createHmac("sha256", normSecret)
+              .update(`prefix:${prefix}:${exp}:manifest:index.m3u8`)
+              .digest("hex");
           const exp1 = Math.floor(Date.now() / 1000) + 1800;
           const exp2 = Math.floor(Date.now() / 1000) + 3600;
           const sig1 = signPrefix("s-norm", exp1);
           const sig2 = signPrefix("s-norm", exp2);
-          const normUrl1 = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp1}&sig=${sig1}&p=1`;
-          const normUrl2 = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=${sig2}&p=1`;
-          const badNormUrl = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=tampered&p=1`;
+          const normUrl1 = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp1}&sig=${sig1}&p=1&m=index.m3u8`;
+          const normUrl2 = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=${sig2}&p=1&m=index.m3u8`;
+          const badNormUrl = `https://streamkeeper.loc.cc/media/s-norm/seg_00002.m4s?exp=${exp2}&sig=tampered&p=1&m=index.m3u8`;
 
           const n1 = await workerMod.default.fetch(new Request(normUrl1), normEnv, fakeCtx);
           assert.equal(n1.status, 200);
@@ -1954,7 +1958,13 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       bff.resetBffRateLimits();
 
       const sealed = await bff.sealJson(
-        { mode: "api_key", token: "sk_live_revoke", email: "user@example.com", exp: 9_999_999_999 },
+        {
+          mode: "api_key",
+          token: "sk_live_revoke",
+          email: "user@example.com",
+          exp: 9_999_999_999,
+          createdAt: Math.floor(Date.now() / 1000),
+        },
         SECRET,
       );
       const cookieHeader = `__Host-sk_session=${sealed}`;
@@ -1999,7 +2009,13 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const emailHash = crypto.createHash("sha256").update("banned@example.com").digest("hex");
       kvMap.set(`ban:email:${emailHash}`, "1");
       const bannedCookie = `__Host-sk_session=${await bff.sealJson(
-        { mode: "api_key", token: "sk_banned", email: "Banned@Example.com", exp: 9_999_999_999 },
+        {
+          mode: "api_key",
+          token: "sk_banned",
+          email: "Banned@Example.com",
+          exp: 9_999_999_999,
+          createdAt: Math.floor(Date.now() / 1000),
+        },
         SECRET,
       )}`;
       const bannedProxy = await bff.prepareBffApiProxy(
