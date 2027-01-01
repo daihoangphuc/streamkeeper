@@ -654,7 +654,7 @@ class NodeUploadLimitMiddleware:
 
 
 _GEO_BYPASS_MAX_SKEW_SECONDS = 60
-_GEO_EXEMPT_PATHS = frozenset({"/healthz", "/readyz", "/metrics"})
+_GEO_EXEMPT_PATHS = frozenset({"/healthz", "/api/healthz", "/readyz", "/metrics"})
 # Operator infrastructure / provider callbacks that authenticate by their own
 # credential and must keep working on direct origin traffic: edge nodes
 # (per-node token) and billing webhooks (provider signature).
