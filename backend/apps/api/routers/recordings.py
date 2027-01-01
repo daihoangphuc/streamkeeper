@@ -11,8 +11,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import and_, delete, func, literal, or_, select, update
+from sqlalchemy import Boolean, and_, delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.expression import FunctionElement
 
 from apps.api.auth import (
     ensure_not_suspended,
@@ -233,6 +235,40 @@ async def _run_export_job_after_node_grace(
     await _run_export_job(job_id, recording_id, storage_key, file_size_bytes, seg_range)
 
 
+class _JoinedWithinGrace(FunctionElement):
+    """``added_at <= session_created_at + grace_seconds``, dialect-portable.
+
+    Plain ``created_at + timedelta(seconds=60)`` compiles to
+    ``created_at + ?``; on SQLite (prod) that is numeric addition on a
+    datetime string (``'2027-01-01 ...' + '0:01:00'`` -> ``2027``), so the
+    comparison was always false and legacy recordings were invisible even
+    to members who joined the target before the session started.
+    """
+
+    type = Boolean()
+    inherit_cache = True
+
+
+@compiles(_JoinedWithinGrace, "sqlite")
+def _joined_within_grace_sqlite(element, compiler, **kw):
+    added_at, created_at, grace_seconds = list(element.clauses)
+    return (
+        f"((julianday({compiler.process(added_at, **kw)})"
+        f" - julianday({compiler.process(created_at, **kw)})) * 86400.0"
+        f" <= {compiler.process(grace_seconds, **kw)})"
+    )
+
+
+@compiles(_JoinedWithinGrace)  # PostgreSQL / interval-capable dialects
+def _joined_within_grace_default(element, compiler, **kw):
+    added_at, created_at, grace_seconds = list(element.clauses)
+    return (
+        f"({compiler.process(added_at, **kw)}"
+        f" <= {compiler.process(created_at, **kw)}"
+        f" + ({compiler.process(grace_seconds, **kw)} * interval '1 second'))"
+    )
+
+
 def _legacy_unheld_visible_clause(user_id: UUID):
     """Legacy/unheld recording visible only if it was created after the user
     joined the target (60s grace, mirroring session history) and is not
@@ -255,7 +291,7 @@ def _legacy_unheld_visible_clause(user_id: UUID):
             UserTarget.target_id == Target.id,
             UserTarget.user_id == user_id,
             UserTarget.status == "active",
-            UserTarget.added_at <= RecordingSession.created_at + timedelta(seconds=60),
+            _JoinedWithinGrace(UserTarget.added_at, RecordingSession.created_at, 60),
         )
         .correlate(Target, RecordingSession)
         .exists()

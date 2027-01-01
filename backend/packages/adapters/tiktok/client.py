@@ -10,8 +10,8 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from urllib.parse import urljoin, urlsplit
 from collections import OrderedDict
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 

@@ -15,7 +15,8 @@ import pytest
 from sqlalchemy import func, select
 
 from apps.api.main import app
-from apps.postprocess_worker import edge_salvage, finalize as finalize_module
+from apps.postprocess_worker import edge_salvage
+from apps.postprocess_worker import finalize as finalize_module
 from apps.postprocess_worker.finalize import claim_finalize, release_finalize_lease
 from apps.postprocess_worker.progress import fail_session
 from apps.recorder_worker import main as recorder_main
@@ -47,12 +48,43 @@ async def _make_target() -> uuid.UUID:
         return target.id
 
 
+_CREATED_SESSION_IDS: list[uuid.UUID] = []
+
+
 async def _make_session(target_id: uuid.UUID, **values) -> uuid.UUID:
     async with session_scope() as db:
         sess = RecordingSession(target_id=target_id, **values)
         db.add(sess)
         await db.flush()
+        _CREATED_SESSION_IDS.append(sess.id)
         return sess.id
+
+
+@pytest.fixture(autouse=True)
+def _close_created_sessions():
+    """Tests share one DB: a leftover pending/recording session here would be
+    claimed by later claim-job tests, so park every session this module
+    created in a terminal state after each test."""
+    yield
+    if not _CREATED_SESSION_IDS:
+        return
+    ids = list(_CREATED_SESSION_IDS)
+    _CREATED_SESSION_IDS.clear()
+
+    async def _park() -> None:
+        async with session_scope() as db:
+            rows = (
+                await db.execute(
+                    select(RecordingSession).where(RecordingSession.id.in_(ids))
+                )
+            ).scalars().all()
+            for row in rows:
+                if row.status in ("pending", "claimed", "recording", "finalizing"):
+                    row.status = "failed"
+                    row.phase = "failed"
+                    row.worker_id = None
+
+    asyncio.run(_park())
 
 
 async def _get_session(session_id: uuid.UUID) -> RecordingSession:

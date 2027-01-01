@@ -5,6 +5,7 @@ import asyncio
 import json
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -88,9 +89,34 @@ async def fetch_shared_poll_snapshot(active_users: set[UUID]) -> SharedPollSnaps
     )
     async with session_scope() as session:
         user_ids = list(active_users)
-        users = (
-            await session.execute(select(User).where(User.id.in_(user_ids)))
-        ).scalars().all()
+        # One outer join for users + their target links (instead of two
+        # SELECTs), selecting only the columns the privilege checks read.
+        # This keeps the snapshot at a constant <=6 SELECTs even with the
+        # owner-exclusive watcher query below, regardless of user count.
+        user_target_rows = (
+            await session.execute(
+                select(
+                    User.id,
+                    User.email,
+                    User.role,
+                    User.is_suspended,
+                    UserTarget.target_id,
+                    UserTarget.status,
+                )
+                .outerjoin(UserTarget, UserTarget.user_id == User.id)
+                .where(User.id.in_(user_ids))
+            )
+        ).all()
+        users_by_id: dict[UUID, SimpleNamespace] = {}
+        ut_rows: list[tuple[UUID, UUID, str]] = []
+        for uid, email, role, is_suspended, tid, st in user_target_rows:
+            if uid not in users_by_id:
+                users_by_id[uid] = SimpleNamespace(
+                    id=uid, email=email, role=role, is_suspended=is_suspended
+                )
+            if tid is not None:
+                ut_rows.append((uid, tid, st))
+        users = list(users_by_id.values())
         found_user_ids = {u.id for u in users}
         suspended_user_ids = {
             u.id
@@ -105,18 +131,14 @@ async def fetch_shared_poll_snapshot(active_users: set[UUID]) -> SharedPollSnaps
         eligible_ids = [uid for uid in user_ids if uid in found_user_ids and uid not in suspended_user_ids]
         user_targets: dict[UUID, set[UUID]] = {uid: set() for uid in eligible_ids}
         user_active_targets: dict[UUID, set[UUID]] = {uid: set() for uid in eligible_ids}
-        if eligible_ids:
-            ut_rows = (
-                await session.execute(
-                    select(UserTarget.user_id, UserTarget.target_id, UserTarget.status).where(
-                        UserTarget.user_id.in_(eligible_ids)
-                    )
-                )
-            ).all()
-            for uid, tid, st in ut_rows:
-                user_targets.setdefault(uid, set()).add(tid)
-                if st == "active":
-                    user_active_targets.setdefault(uid, set()).add(tid)
+        for uid, tid, st in ut_rows:
+            # Suspended/unknown users have no entry: their links are dropped,
+            # exactly as when only eligible ids were queried.
+            if uid not in user_targets:
+                continue
+            user_targets[uid].add(tid)
+            if st == "active":
+                user_active_targets[uid].add(tid)
 
         recent_rows = (
             await session.execute(

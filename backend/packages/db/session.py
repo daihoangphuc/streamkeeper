@@ -14,9 +14,9 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-_T = TypeVar("_T")
-
 from packages.core.settings import get_settings
+
+_T = TypeVar("_T")
 
 
 def _database_url_or_error(database_url: str | None) -> str:

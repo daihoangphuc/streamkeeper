@@ -103,7 +103,7 @@ def test_refresh_stream_returns_candidates_and_live(monkeypatch, _db):
             return [
                 SimpleNamespace(
                     quality="source",
-                    url="http://cdn.example/flv_a.flv",
+                    url="https://pull-flv-a.tiktokcdn.com/flv_a.flv",
                     headers={"UA": "x"},
                     protocol="flv",
                 )
@@ -131,7 +131,7 @@ def test_refresh_stream_returns_candidates_and_live(monkeypatch, _db):
     assert resp.status_code == 200
     data = resp.json()
     assert data["is_live"] is True
-    assert data["candidates"][0]["url"] == "http://cdn.example/flv_a.flv"
+    assert data["candidates"][0]["url"] == "https://pull-flv-a.tiktokcdn.com/flv_a.flv"
     assert data["candidates"][0]["protocol"] == "flv"
     assert data["candidates"][0]["headers"] == {"UA": "x"}
 

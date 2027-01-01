@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from apps.poller import main as poller
 from apps.recorder_worker import main as recorder
 
-
 # --- Recorder: claim-loop backoff -------------------------------------------
 
 def test_claim_backoff_grows_and_caps():

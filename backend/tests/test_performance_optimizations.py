@@ -127,6 +127,25 @@ async def test_sse_shared_snapshot_is_o1_and_preserves_tenant_isolation():
 
     assert len(queries) <= 6, f"Expected O(1) <=6 SELECT queries for 4 users, got {len(queries)}"
 
+    # Constant, not per-user: 1 user costs exactly as many SELECTs as 4
+    # (users+links outer join, recent, active, live, deleting, and the
+    # owner-exclusive watcher query that keeps legacy targets hidden).
+    single_queries: list[str] = []
+
+    def _count_single(_conn, _cursor, statement, *_args):
+        if statement.lstrip().upper().startswith("SELECT"):
+            single_queries.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _count_single)
+    try:
+        await fetch_shared_poll_snapshot({u1_id})
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _count_single)
+    assert len(single_queries) == len(queries), (
+        f"Query count must not grow with user count: 1 user={len(single_queries)}, "
+        f"4 users={len(queries)}"
+    )
+
     # Tenant U1 sees only t1/s1 and does NOT see u2's s2 or deleting rf2
     u1_rows, u1_live, u1_del = slice_snapshot_for_user(shared, u1_id)
     assert {r[0] for r in u1_rows} == {s1_id}

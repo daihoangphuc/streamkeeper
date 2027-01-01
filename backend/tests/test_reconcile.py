@@ -76,7 +76,7 @@ async def test_reconcile_requeues_finalize_when_upload_complete(monkeypatch) -> 
     original_sleep = asyncio.sleep
 
     async def mock_sleep(delay):
-        if delay == 15 * 60:
+        if delay >= 30:
             raise asyncio.CancelledError()
         await original_sleep(delay)
 
@@ -138,7 +138,7 @@ async def test_reconcile_does_not_requeue_when_recording_file_exists(monkeypatch
     original_sleep = asyncio.sleep
 
     async def mock_sleep(delay):
-        if delay == 15 * 60:
+        if delay >= 30:
             raise asyncio.CancelledError()
         await original_sleep(delay)
 
@@ -196,7 +196,7 @@ async def test_reconcile_skips_live_recording_session(monkeypatch) -> None:
     original_sleep = asyncio.sleep
 
     async def mock_sleep(delay):
-        if delay == 15 * 60:
+        if delay >= 30:
             raise asyncio.CancelledError()
         await original_sleep(delay)
 
@@ -236,7 +236,7 @@ async def test_reconcile_skips_session_with_no_objects(monkeypatch) -> None:
     original_sleep = asyncio.sleep
 
     async def mock_sleep(delay):
-        if delay == 15 * 60:
+        if delay >= 30:
             raise asyncio.CancelledError()
         await original_sleep(delay)
 
@@ -279,7 +279,7 @@ async def test_reconcile_does_not_repeat_warning_for_permanently_lost_scratch(mo
     original_sleep = asyncio.sleep
 
     async def cancel_after_one_pass(delay):
-        if delay == 15 * 60:
+        if delay >= 30:
             raise asyncio.CancelledError()
         await original_sleep(delay)
 
@@ -326,7 +326,7 @@ async def test_reconcile_records_failure_for_storage_exception(monkeypatch, tmp_
     original_sleep = asyncio.sleep
 
     async def cancel_after_one_pass(delay):
-        if delay == 15 * 60:
+        if delay >= 30:
             raise asyncio.CancelledError()
         await original_sleep(delay)
 

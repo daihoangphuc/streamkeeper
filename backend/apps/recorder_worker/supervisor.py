@@ -13,7 +13,7 @@ from weakref import WeakKeyDictionary
 from packages.adapters.base import StreamRendition
 from packages.core.hls import is_safe_hls_init
 from packages.core.logging import get_logger
-from packages.core.net import is_allowed_tiktok_stream_url, is_safe_url, is_tiktok_stream_host
+from packages.core.net import is_allowed_tiktok_stream_url, is_tiktok_stream_host
 
 log = get_logger("recorder.supervisor")
 
