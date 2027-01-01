@@ -56,6 +56,7 @@ _STRICT_CSP = (
 )
 _MULTI_SLASH_RE = re.compile(r"/{2,}")
 _SEEK_HINT_PATH_RE = re.compile(r"^/api/v1/recordings/[^/]+/seek-hint$")
+_PLAYBACK_QOE_PATH_RE = re.compile(r"^/api/v1/recordings/[^/]+/playback-qoe$")
 
 
 def _normalize_api_path(path: str) -> str:
@@ -334,6 +335,10 @@ class RateLimitMiddleware:
             wh_limit = max(300, base_wh * 6) if is_trusted_relay else base_wh
             return ("billing_webhook", wh_limit, wh_limit)
 
+        if method == "POST" and _PLAYBACK_QOE_PATH_RE.fullmatch(path):
+            qoe_client = max(1, int(getattr(settings, "rate_limit_playback_qoe_per_minute", 30) or 30))
+            return ("playback_qoe", qoe_client, max(qoe_client * 4, 120))
+
         if method == "POST" and _SEEK_HINT_PATH_RE.fullmatch(path):
             seek_client = max(general_limit, min(general_limit * 2, 360))
             seek_ip = max(ip_general, min(ip_general * 2, 1200))
@@ -492,7 +497,7 @@ class RateLimitMiddleware:
         # except isolated tiers (billing_webhook, seek_hint) that must never starve general API traffic.
         if tier_name == "billing_webhook":
             buckets = [(f"{tier_name}:{ip_key}", per_ip_limit)]
-        elif tier_name == "seek_hint":
+        elif tier_name in ("seek_hint", "playback_qoe"):
             buckets = [(f"{tier_name}:{client_key}", per_client_limit)]
             if ip_key != client_key:
                 buckets.append((f"{tier_name}:{ip_key}", per_ip_limit))

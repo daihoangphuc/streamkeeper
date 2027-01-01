@@ -339,8 +339,8 @@ await test("player and recordings regressions", async () => {
     );
     assert.match(
       hlsPlayerSrc,
-      /backBufferLength:\s*30[\s\S]*maxBufferLength:\s*50[\s\S]*maxMaxBufferLength:\s*70[\s\S]*maxBufferSize:\s*48 \* 1000 \* 1000/,
-      "use-hls-player.ts must keep 50s forward runway (2.5x 20s segment) while bounding back-buffer to 30s and MSE RAM to 48 MB",
+      /computeBufferConfig\(\s*qoeRef\.current\?\.fragDurationMedianSec \?\? 8/,
+      "use-hls-player.ts must size buffers from the measured fragment duration, not a hardcoded 20s segment",
     );
     assert.match(
       hlsPlayerSrc,

@@ -211,19 +211,21 @@ function RecordingDetail() {
     },
     refetchOnWindowFocus: false,
   });
-  const playbackQuery = useQuery<{ url: string; format?: string } | null>({
-    queryKey: qk.playback(id),
-    queryFn: () => {
-      const startSeconds = getResumeSeconds(getWatchProgress(id)) ?? undefined;
-      return recordingsRepository
-        .playback(id, { ...(startSeconds ? { startSeconds } : {}), priority: "high" })
-        .catch(() => null);
+  const playbackQuery = useQuery<{ url: string; format?: string; qoe_sample_rate?: number } | null>(
+    {
+      queryKey: qk.playback(id),
+      queryFn: () => {
+        const startSeconds = getResumeSeconds(getWatchProgress(id)) ?? undefined;
+        return recordingsRepository
+          .playback(id, { ...(startSeconds ? { startSeconds } : {}), priority: "high" })
+          .catch(() => null);
+      },
+      staleTime: 30 * 60 * 1000,
+      gcTime: 60 * 60 * 1000,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
     },
-    staleTime: 30 * 60 * 1000,
-    gcTime: 60 * 60 * 1000,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
+  );
 
   const [resolvedDurationById, setResolvedDurationById] = useState<{
     id: string;

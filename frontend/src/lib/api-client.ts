@@ -417,3 +417,47 @@ export const api = {
   delete: <T = unknown>(path: string, options?: Omit<ApiRequestOptions, "method">) =>
     apiRequest<T>(path, { ...options, method: "DELETE" }),
 };
+
+/**
+ * Fire-and-forget beacon POST (playback QoE). fetch keepalive instead of
+ * navigator.sendBeacon: sendBeacon cannot set X-Requested-With/Authorization,
+ * so it would 403 under BFF CSRF and 401 in API-key mode. Never throws,
+ * never redirects on 401, payload capped well under the keepalive budget.
+ */
+export function apiBeacon(path: string, body: unknown): void {
+  try {
+    const payload = JSON.stringify(body);
+    if (payload.length > 8192) return;
+    const baseUrl = getApiBaseUrl();
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      "X-Requested-With": "StreamKeeper",
+    });
+    const send = (token: string | null) => {
+      if (token && !isBffEnabled()) headers.set("Authorization", `Bearer ${token}`);
+      void fetch(buildUrl(path), {
+        method: "POST",
+        headers,
+        body: payload,
+        keepalive: true,
+        credentials: baseUrl === "" ? "same-origin" : "include",
+        mode: baseUrl === "" ? "same-origin" : "cors",
+      }).catch(() => {});
+    };
+    if (isBffEnabled() || isBffChecked()) {
+      // BFF cookie auth needs no token; resolve synchronously so a pagehide
+      // flush is not lost waiting on an async token lookup.
+      if (isBffEnabled()) send(null);
+      else
+        void getEffectiveAuthToken()
+          .then(send)
+          .catch(() => send(null));
+    } else {
+      void initBffSession()
+        .then(() => (isBffEnabled() ? send(null) : getEffectiveAuthToken().then(send)))
+        .catch(() => send(null));
+    }
+  } catch {
+    /* telemetry must never break playback */
+  }
+}

@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     rate_limit_billing_write_per_minute: int = 10
     rate_limit_billing_webhook_per_minute: int = 45
     rate_limit_heavy_requests_per_minute: int = 30
+    # Playback QoE beacon (TTFF/seek/stall/fragment duration): sampled in the
+    # player, validated + rate-limited at the API, logged + Prometheus only
+    # (never DB). Kill switch returns 204 silently.
+    playback_qoe_enabled: bool = True
+    playback_qoe_sample_rate: float = 1.0
+    rate_limit_playback_qoe_per_minute: int = 30
     rate_limit_auth_failures_per_minute: int = 30
     admin_emails: str = ""
     # API-key authentication cache. The key itself is NEVER stored: only its

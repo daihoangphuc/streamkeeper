@@ -307,6 +307,135 @@ class PlaybackOut(BaseModel):
 
     url: str
     format: str
+    qoe_sample_rate: float = 1.0
+
+
+def _reject_bool(value):
+    if isinstance(value, bool):
+        raise ValueError("boolean is not a number")
+    return value
+
+
+_QoeMs = Annotated[float, BeforeValidator(_reject_bool), Field(ge=0, le=180_000)]
+_QoeCount = Annotated[int, BeforeValidator(_reject_bool), Field(ge=0, le=10_000)]
+
+
+class PlaybackQoeStartup(BaseModel):
+    outcome: str = "never_played"
+    mount_to_ready_ms: _QoeMs | None = None
+    click_to_frame_ms: _QoeMs | None = None
+    preloaded: bool = False
+    resume: bool = False
+    attempts: _QoeCount = 0
+
+    @field_validator("outcome")
+    @classmethod
+    def _outcome(cls, v: str) -> str:
+        return v if v in ("played", "abandoned", "error", "never_played") else "never_played"
+
+
+class PlaybackQoeSeeks(BaseModel):
+    count: _QoeCount = 0
+    buffered_count: _QoeCount = 0
+    cold_count: _QoeCount = 0
+    superseded_count: _QoeCount = 0
+    latency_ms: list[_QoeMs] = Field(default_factory=list, max_length=20)
+    buffered_latency_ms: list[_QoeMs] = Field(default_factory=list, max_length=20)
+
+
+class PlaybackQoeStalls(BaseModel):
+    count: _QoeCount = 0
+    duration_ms: list[_QoeMs] = Field(default_factory=list, max_length=20)
+
+
+class PlaybackQoeWatch(BaseModel):
+    play_ms: Annotated[float, BeforeValidator(_reject_bool), Field(ge=0, le=43_200_000)] = 0
+    pause_count: _QoeCount = 0
+    ended: bool = False
+    position_s: Annotated[float, BeforeValidator(_reject_bool), Field(ge=0, le=86_400)] = 0
+    duration_s: Annotated[float, BeforeValidator(_reject_bool), Field(ge=0, le=86_400)] = 0
+
+
+class PlaybackQoeFrag(BaseModel):
+    count: _QoeCount = 0
+    bytes: Annotated[int, BeforeValidator(_reject_bool), Field(ge=0, le=100_000_000_000)] = 0
+    duration_median_ms: _QoeMs | None = None
+    duration_p95_ms: _QoeMs | None = None
+    target_duration_s: Annotated[float, BeforeValidator(_reject_bool), Field(ge=0, le=180)] | None = None
+    level_bitrate_bps: Annotated[int, BeforeValidator(_reject_bool), Field(ge=0, le=200_000_000)] = 0
+    level_width: Annotated[int, BeforeValidator(_reject_bool), Field(ge=0, le=7680)] = 0
+    level_height: Annotated[int, BeforeValidator(_reject_bool), Field(ge=0, le=7680)] = 0
+    levels_count: _QoeCount = 0
+    level_switches: _QoeCount = 0
+    bw_estimate_bps: Annotated[int, BeforeValidator(_reject_bool), Field(ge=0, le=200_000_000)] = 0
+
+
+class PlaybackQoeErrors(BaseModel):
+    fatal_count: _QoeCount = 0
+    network_count: _QoeCount = 0
+    media_count: _QoeCount = 0
+    recoveries: _QoeCount = 0
+
+
+class PlaybackQoeClient(BaseModel):
+    browser: str = "other"
+    mobile: bool = False
+    effective_type: str = ""
+    save_data: bool = False
+
+    @field_validator("browser")
+    @classmethod
+    def _browser(cls, v: str) -> str:
+        return v if v in ("chrome", "safari", "firefox", "edge", "other") else "other"
+
+    @field_validator("effective_type")
+    @classmethod
+    def _eff(cls, v: str) -> str:
+        return v if v in ("slow-2g", "2g", "3g", "4g", "") else ""
+
+
+class PlaybackQoeIn(BaseModel):
+    """Client QoE summary. Enums + capped numbers only: no free text, no PII,
+    no log-injection surface. Unknown fields are ignored (forward compat)."""
+
+    v: int = 1
+    view_id: str = Field(default="", max_length=64)
+    seq: _QoeCount = 0
+    final: bool = False
+    reason: str = "interval"
+    engine: str = "hlsjs"
+    startup: PlaybackQoeStartup = Field(default_factory=PlaybackQoeStartup)
+    seeks: PlaybackQoeSeeks = Field(default_factory=PlaybackQoeSeeks)
+    stalls: PlaybackQoeStalls = Field(default_factory=PlaybackQoeStalls)
+    watch: PlaybackQoeWatch = Field(default_factory=PlaybackQoeWatch)
+    frag: PlaybackQoeFrag = Field(default_factory=PlaybackQoeFrag)
+    errors: PlaybackQoeErrors = Field(default_factory=PlaybackQoeErrors)
+    client: PlaybackQoeClient = Field(default_factory=PlaybackQoeClient)
+    dropped_frames: _QoeCount = 0
+    total_frames: Annotated[int, BeforeValidator(_reject_bool), Field(ge=0, le=10_000_000)] = 0
+
+    @field_validator("v")
+    @classmethod
+    def _version(cls, v: int) -> int:
+        if v != 1:
+            raise ValueError("unsupported qoe version")
+        return v
+
+    @field_validator("engine")
+    @classmethod
+    def _engine(cls, v: str) -> str:
+        return v if v in ("hlsjs", "native", "mp4") else "hlsjs"
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, v: str) -> str:
+        allowed = ("startup", "interval", "hidden", "pagehide", "ended", "error", "unmount")
+        return v if v in allowed else "interval"
+
+    @field_validator("view_id")
+    @classmethod
+    def _view_id(cls, v: str) -> str:
+        return v if re.fullmatch(r"[A-Za-z0-9-]{0,64}", v or "") else ""
 
 
 class MediaUrlOut(BaseModel):
