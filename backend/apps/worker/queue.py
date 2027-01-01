@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import weakref
 
 from packages.core.settings import get_settings
 
@@ -130,3 +131,54 @@ class FinalizeQueue(asyncio.Queue[tuple[str, str] | str]):
 
 
 finalize_queue = FinalizeQueue(maxsize=max(1, get_settings().finalize_queue_maxsize))
+
+
+# --- A-R2: session-opened wakeup for the recorder claim loop -----------------
+# Poller and recorder run as concurrent tasks in ONE worker process/event
+# loop (apps/worker/main.py), so an in-process asyncio.Event can wake the
+# claim loop the moment a pending session is committed instead of waiting
+# out its 8s idle sleep (mean ~4s live->claim latency saved). Sessions
+# opened from other processes (API failover reset) simply fall back to the
+# existing timed poll. Events are per-loop (weak keys) so test loops and a
+# supervised loop restart never share a loop-bound primitive.
+_SESSION_OPENED_EVENTS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Event
+] = weakref.WeakKeyDictionary()
+
+
+def _session_opened_event() -> asyncio.Event:
+    loop = asyncio.get_running_loop()
+    event = _SESSION_OPENED_EVENTS.get(loop)
+    if event is None:
+        event = asyncio.Event()
+        _SESSION_OPENED_EVENTS[loop] = event
+    return event
+
+
+def notify_session_opened() -> None:
+    """Wake the recorder claim loop (same process/loop only; no-op otherwise)."""
+    try:
+        _session_opened_event().set()
+    except RuntimeError:
+        # No running loop (sync caller): the timed claim poll still applies.
+        pass
+
+
+async def wait_session_opened_or_timeout(timeout: float) -> bool:
+    """Sleep up to ``timeout``, returning True early if a session opened.
+
+    The event is cleared on wake so one notification causes exactly one
+    extra claim pass; a notification landing while the claim loop is busy
+    (not waiting) makes the next wait return immediately instead of being
+    lost.
+    """
+    event = _session_opened_event()
+    if event.is_set():
+        event.clear()
+        return True
+    try:
+        await asyncio.wait_for(event.wait(), timeout=max(0.0, timeout))
+    except TimeoutError:
+        return False
+    event.clear()
+    return True

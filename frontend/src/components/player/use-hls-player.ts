@@ -304,7 +304,7 @@ export function useHlsPlayer({
           resumeAt !== null && resumeAt > 0
             ? `/api/v1/recordings/${recordingId}/playback?start_seconds=${resumeAt.toFixed(2)}`
             : `/api/v1/recordings/${recordingId}/playback`;
-        const res = await api.get<PlaybackSource>(playbackUrl);
+        const res = await api.get<PlaybackSource>(playbackUrl, { priority: "high" });
         if (cancelled) return;
         if (!res.data?.url) {
           setError(translate("player.errNoSource"));
@@ -354,6 +354,8 @@ export function useHlsPlayer({
             parse: "text",
             suppressUnauthorizedRedirect: true,
             signal: storyboardAbort.signal,
+            // Hover thumbnails must not compete with manifest/first segment.
+            priority: "low",
           });
           const text = typeof res.data === "string" ? res.data : "";
           const parsed = parseStoryboardVtt(text);
@@ -541,6 +543,8 @@ export function useHlsPlayer({
         void api
           .post(
             `/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${frontierSec.toFixed(2)}&ahead=true`,
+            undefined,
+            { priority: "low" },
           )
           .catch(recordSeekHintError);
         return;
@@ -577,6 +581,8 @@ export function useHlsPlayer({
         void api
           .post(
             `/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${timeSec.toFixed(2)}&hover=true`,
+            undefined,
+            { priority: "low" },
           )
           .catch(recordSeekHintError);
         return;
@@ -614,7 +620,7 @@ export function useHlsPlayer({
         .post(
           `/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${timeSec.toFixed(2)}`,
           undefined,
-          { signal: controller.signal },
+          { signal: controller.signal, priority: "low" },
         )
         .catch(recordSeekHintError);
     };
@@ -1137,7 +1143,33 @@ export function useHlsPlayer({
           const mountHls = (mountStartPos: number, resumeAfterMount: boolean) => {
             clearFragLoadingState();
             pendingResumeAfterSwitch = resumeAfterMount;
+            // A-P7: manifest/level/init-segment and the FIRST fragment gate
+            // first frame, so they fetch at high priority; later fragments
+            // keep the browser default so they cannot starve seek targets
+            // or UI requests. Browsers without fetch priority ignore it.
+            let firstFragRequested = false;
             const instance = new Hls({
+              fetchSetup: (context, initParams) => {
+                // hls.js 1.6: only playlist contexts carry `type`
+                // ("manifest" | "level"); fragment contexts carry `frag`
+                // (sn === "initSegment" for the init segment).
+                const ctx = context as {
+                  type?: string;
+                  frag?: { sn?: number | string };
+                };
+                const isInitSegment = ctx.frag?.sn === "initSegment";
+                const isFragment = ctx.frag !== undefined && !isInitSegment;
+                const gatesFirstFrame =
+                  ctx.type === "manifest" ||
+                  ctx.type === "level" ||
+                  isInitSegment ||
+                  (isFragment && !firstFragRequested);
+                if (isFragment) firstFragRequested = true;
+                if (gatesFirstFrame) {
+                  (initParams as RequestInit & { priority?: string }).priority = "high";
+                }
+                return new Request(context.url, initParams);
+              },
               manifestLoadPolicy: {
                 default: {
                   maxTimeToFirstByteMs: 10_000,

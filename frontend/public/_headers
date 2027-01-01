@@ -21,6 +21,17 @@
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable
 
+# hls.js transmux worker (A-P6). The filename is FIXED (no content hash:
+# served from public/ and referenced as BASE_URL + "hls.worker.js"), so a
+# long immutable TTL would pin a stale worker against a newer hls.js main
+# bundle after an upgrade and could break playback. Instead: fresh for a
+# day with zero revalidation, then stale-while-revalidate serves instantly
+# from cache while refreshing in the background for up to a week, bounding
+# worker/main version skew to ~1 day. Revisit if the worker ever gets a
+# hashed filename (then immutable like /assets/* is correct).
+/hls.worker.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /og-card.png
   ! Cross-Origin-Resource-Policy
   Cross-Origin-Resource-Policy: cross-origin

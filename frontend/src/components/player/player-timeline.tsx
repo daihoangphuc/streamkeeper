@@ -62,6 +62,20 @@ export const PlayerTimeline = memo(function PlayerTimeline({
   const rectRef = useRef<DOMRect | null>(null);
   const hoverRafRef = useRef<number | null>(null);
   const pendingHoverRef = useRef<HoverPreview | null>(null);
+  // Finding 14d + A-P5: sprite sheets already warmed (first sheet eagerly
+  // at low priority, the rest lazily on hover/scrub — see below).
+  const warmedSheetUrlsRef = useRef<Set<string>>(new Set());
+  const storyRef = useRef<StoryData | null>(story);
+  const warmStoryboardSheet = useCallback((url: string) => {
+    if (!url || warmedSheetUrlsRef.current.has(url)) return;
+    warmedSheetUrlsRef.current.add(url);
+    const img = new Image();
+    img.decoding = "async";
+    // Intersection cast: fetchPriority is missing from older DOM libs and
+    // silently ignored by browsers without fetch-priority support.
+    (img as HTMLImageElement & { fetchPriority?: string }).fetchPriority = "low";
+    img.src = url;
+  }, []);
 
   const paintPlayheadRatio = useCallback((rawRatio: number) => {
     const ratio = Number.isFinite(rawRatio) ? Math.min(1, Math.max(0, rawRatio)) : 0;
@@ -73,22 +87,34 @@ export const PlayerTimeline = memo(function PlayerTimeline({
     }
   }, []);
 
-  const scheduleHoverPreview = useCallback((next: HoverPreview | null) => {
-    pendingHoverRef.current = next;
-    if (next === null) {
-      if (hoverRafRef.current !== null) {
-        window.cancelAnimationFrame(hoverRafRef.current);
-        hoverRafRef.current = null;
+  const scheduleHoverPreview = useCallback(
+    (next: HoverPreview | null) => {
+      pendingHoverRef.current = next;
+      if (next !== null) {
+        // A-P5: lazily warm the sprite sheet covering the hovered/scrubbed
+        // time (low priority) just before the tooltip paints it.
+        const currentStory = storyRef.current;
+        if (currentStory?.isSprite) {
+          const cue = storyCueForTime(currentStory.cues, next.time);
+          if (cue?.baseUrl) warmStoryboardSheet(cue.baseUrl);
+        }
       }
-      setHoverPreview(null);
-      return;
-    }
-    if (hoverRafRef.current !== null) return;
-    hoverRafRef.current = window.requestAnimationFrame(() => {
-      hoverRafRef.current = null;
-      setHoverPreview(pendingHoverRef.current);
-    });
-  }, []);
+      if (next === null) {
+        if (hoverRafRef.current !== null) {
+          window.cancelAnimationFrame(hoverRafRef.current);
+          hoverRafRef.current = null;
+        }
+        setHoverPreview(null);
+        return;
+      }
+      if (hoverRafRef.current !== null) return;
+      hoverRafRef.current = window.requestAnimationFrame(() => {
+        hoverRafRef.current = null;
+        setHoverPreview(pendingHoverRef.current);
+      });
+    },
+    [warmStoryboardSheet],
+  );
 
   useEffect(() => {
     const invalidateRect = () => {
@@ -104,21 +130,18 @@ export const PlayerTimeline = memo(function PlayerTimeline({
     };
   }, []);
 
-  // Finding 14d: preload storyboard sprite sheet(s) once story data is available
-  // so the FIRST hover preview renders instantly instead of waiting on a cold
-  // image fetch. No-op when storyboard is disabled (story is null).
+  // Preload ONLY the first storyboard sprite sheet once story data is
+  // available so the first hover preview renders instantly without competing
+  // with the manifest/first segment. Remaining sheets load lazily when
+  // hover/scrub approaches their time range (see scheduleHoverPreview).
+  // No-op when storyboard is disabled (story null).
   useEffect(() => {
+    storyRef.current = story;
+    warmedSheetUrlsRef.current = new Set();
     if (!story?.isSprite) return;
-    const urls = new Set<string>();
-    for (const cue of story.cues) {
-      if (cue.x !== null && cue.baseUrl) urls.add(cue.baseUrl);
-    }
-    urls.forEach((url) => {
-      const img = new Image();
-      img.decoding = "async";
-      img.src = url;
-    });
-  }, [story]);
+    const firstSheet = story.cues.find((cue) => cue.x !== null && cue.baseUrl)?.baseUrl;
+    if (firstSheet) warmStoryboardSheet(firstSheet);
+  }, [story, warmStoryboardSheet]);
 
   // Sync playhead position from React state when paused/seeking/idle; when
   // actively playing with controls shown, the 60 FPS rAF loop owns the transform.
@@ -446,6 +469,7 @@ const StoryboardTooltip = memo(function StoryboardTooltip({
           width={112}
           height={63}
           loading="lazy"
+          fetchPriority="low"
           decoding="async"
           className="aspect-video w-full object-cover"
         />

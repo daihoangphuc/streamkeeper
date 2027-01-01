@@ -115,8 +115,18 @@ const unauthorizedHandler: UnauthorizedHandler = defaultUnauthorizedHandler;
 /* Request                                                                     */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Fetch priority hint (A-P7). Maps to RequestInit.priority where the browser
+ * supports it; unsupported browsers silently ignore the unknown member.
+ * "high" for requests gating first frame (playback URL, recording detail),
+ * "low" for background work (seek-hint, storyboard, sidebar lists).
+ */
+export type FetchPriority = "high" | "low" | "auto";
+
 export type ApiRequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  /** Browser fetch-priority hint; omit for the browser default. */
+  priority?: FetchPriority;
   /** Query params; undefined/null entries are dropped, arrays repeat the key. */
   query?: Record<string, string | number | boolean | null | undefined | Array<string | number>>;
   /** JSON body; serialized with `Content-Type: application/json`. */
@@ -231,14 +241,19 @@ export async function apiRequest<T = unknown>(
   const baseUrl = getApiBaseUrl();
   let response: Response;
   try {
-    response = await fetch(url, {
+    // Intersection type keeps this compiling on DOM libs without
+    // RequestInit.priority; at runtime the member is passed through and
+    // browsers without fetch-priority support ignore it.
+    const init: RequestInit & { priority?: FetchPriority } = {
       method,
       headers,
       body: payload,
       signal: controller.signal,
       credentials: baseUrl === "" ? "same-origin" : "include",
       mode: baseUrl === "" ? "same-origin" : "cors",
-    });
+      ...(options.priority ? { priority: options.priority } : {}),
+    };
+    response = await fetch(url, init);
   } catch (cause) {
     if (!didTimeout && options.signal?.aborted) {
       throw new ApiError({

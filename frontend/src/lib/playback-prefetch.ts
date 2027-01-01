@@ -39,6 +39,8 @@ export function prefetchPlayback(recordingId: string): void {
       queryFn: () =>
         recordingsRepository.playback(recordingId, {
           prefetch: true,
+          // Hover prefetch must never compete with an in-flight playback.
+          priority: "low",
           signal: controller.signal,
           ...(startSeconds ? { startSeconds } : {}),
         }),

@@ -188,8 +188,12 @@ async def _spawn_continuation_session(
             db.add(cont)
             await db.flush()
             cont_id = cont.id
+        from apps.worker.queue import notify_session_opened
         from apps.worker.smol_autowake import notify_smol_wake_needed
 
+        # A-R2: wake the same-process recorder claim loop for the
+        # continuation session (no-op when called from the API process).
+        notify_session_opened()
         notify_smol_wake_needed()
         return cont_id
     except IntegrityError:

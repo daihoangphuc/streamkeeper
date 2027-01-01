@@ -488,6 +488,11 @@ async def test_playback_recording_bounds_warm_segments(tmp_path, monkeypatch):
         await recordings.playback_recording(
             rec_id, fake_req, prefetch=True, session=None, user=fake_user
         )
+        # A-P10 latest-wins: drain between calls, otherwise the second warm
+        # legitimately supersedes the first before it starts.
+        if spawned:
+            await asyncio.gather(*spawned)
+            spawned.clear()
         await recordings.playback_recording(
             rec_id, fake_req, prefetch=False, session=None, user=fake_user
         )
@@ -596,6 +601,11 @@ async def test_seek_hint_hover_uses_zero_window(tmp_path, monkeypatch):
         resp_hover = await recordings.seek_hint(
             rec_id, fake_req, segment=12, time_seconds=None, hover=True, session=None, user=fake_user
         )
+        # A-P10 latest-wins: drain between calls, otherwise the committed
+        # seek warm legitimately supersedes the hover warm before it starts.
+        if spawned:
+            await asyncio.gather(*spawned)
+            spawned.clear()
         resp_seek = await recordings.seek_hint(
             rec_id, fake_req, segment=12, time_seconds=None, hover=False, session=None, user=fake_user
         )
