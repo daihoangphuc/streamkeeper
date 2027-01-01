@@ -49,7 +49,10 @@ def test_export_ffmpeg_caps_threads_and_queue_for_256m_api_container():
     copy_argv = export_ffmpeg_args("dummy.m3u8", "out.mp4")
     reencode_argv = export_reencode_args("dummy.m3u8", "out.mp4")
     assert copy_argv[copy_argv.index("-threads") + 1] == "1"
-    assert reencode_argv[reencode_argv.index("-threads") + 1] == "0"
+    # Audit phase 2: re-encode is single-threaded superfast inside the
+    # 256m API container (was -threads 0 = host-sized x264 pool).
+    assert reencode_argv[reencode_argv.index("-threads") + 1] == "1"
+    assert reencode_argv[reencode_argv.index("-preset") + 1] == "superfast"
     for argv in (copy_argv, reencode_argv):
         assert argv[argv.index("-max_muxing_queue_size") + 1] == "1024"
 

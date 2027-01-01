@@ -444,6 +444,13 @@ export async function verifyAdminCaller(
   const sessMeta = proxyAuth.headers.get("x-sk-session-meta");
   if (sessMeta) upstreamHeaders.set("X-SK-Session-Meta", sessMeta);
   if (originGeoBypassToken) upstreamHeaders.set("X-SK-Geo-Bypass", originGeoBypassToken);
+  // Origin geo middleware fails closed without a country assertion.
+  const cfCountry = (request as Request & { cf?: { country?: unknown } }).cf?.country;
+  const country =
+    typeof cfCountry === "string" && /^[A-Za-z]{2}$/.test(cfCountry.trim())
+      ? cfCountry.trim().toUpperCase()
+      : request.headers.get("cf-ipcountry")?.trim().toUpperCase();
+  if (country && /^[A-Z]{2}$/.test(country)) upstreamHeaders.set("CF-IPCountry", country);
   const clientIp = request.headers.get("cf-connecting-ip")?.trim();
   if (clientIp) {
     upstreamHeaders.set("CF-Connecting-IP", clientIp);

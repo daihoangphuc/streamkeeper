@@ -14,6 +14,7 @@ import asyncio
 import hmac
 import os
 import re
+import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
@@ -33,6 +34,18 @@ from packages.core.settings import get_settings
 from packages.storage import get_storage
 
 log = get_logger(__name__)
+
+def _signed_cache_control(exp: str | None, cap_seconds: int, *, immutable: bool = False) -> str:
+    """Cache lifetime never outlives the signed URL that authorized it."""
+    try:
+        remaining = int(exp) - int(time.time()) if exp else 0
+    except (TypeError, ValueError):
+        remaining = 0
+    max_age = max(0, min(cap_seconds, remaining))
+    value = f"private, max-age={max_age}"
+    if immutable and max_age > 0:
+        value += ", immutable"
+    return value
 
 router = APIRouter(prefix="/media", tags=["media"])
 
@@ -72,7 +85,9 @@ def _rewrite_manifest(
     safe_r = re.sub(r"[^0-9-]", "", seg_range or "")
     safe_m = re.sub(r"[^A-Za-z0-9._-]", "", manifest_name or "")
     query = f"?exp={safe_exp}&sig={safe_sig}&p=1" + (f"&r={safe_r}" if safe_r else "")
-    if safe_r and safe_m:
+    if safe_m:
+        # Manifest-bound grants (p=1&m=..., with or without r=) must carry m=
+        # onto segment URIs or verify_prefix rejects them as bare prefix.
         query += f"&m={safe_m}"
     out = []
     for line in filtered.splitlines():
@@ -145,7 +160,11 @@ def _verify_media_access(
                     is_download=dl,
                 )
             )
-        return bool(store.verify_prefix(clean_key, exp, sig, is_download=dl))
+        return bool(
+            store.verify_prefix(
+                clean_key, exp, sig, manifest_name=manifest_name, is_download=dl
+            )
+        )
     return bool(store.verify(clean_key, exp, sig, dl))
 
 
@@ -274,16 +293,16 @@ async def serve_media(
 
     headers: dict[str, str] = {"Accept-Ranges": "bytes"}
     if ext in (".ts", ".m4s"):
-        headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
+        headers["Cache-Control"] = _signed_cache_control(exp, 604800, immutable=True)
     elif ext in (".jpg", ".webp"):
-        headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
+        headers["Cache-Control"] = _signed_cache_control(exp, 604800, immutable=True)
     elif ext == ".mp4":
         if is_safe_hls_init(os.path.basename(key)):
-            headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
+            headers["Cache-Control"] = _signed_cache_control(exp, 604800, immutable=True)
         else:
             # Export/remux output (+faststart, moov dau file): tua duoc ngay nho
             # 206 Partial Content (FileResponse tu cat theo header Range).
-            headers["Cache-Control"] = "private, max-age=3600, stale-while-revalidate=86400"
+            headers["Cache-Control"] = _signed_cache_control(exp, 3600)
     if dl:
         safe_name = _safe_content_disposition_filename(key)
         headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'

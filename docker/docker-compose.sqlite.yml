@@ -66,7 +66,7 @@ services:
     build:
       context: ..
       dockerfile: docker/backend.Dockerfile
-    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop", "--http", "httptools", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--timeout-graceful-shutdown", "15", "--limit-concurrency", "512", "--backlog", "512"]
+    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop", "--http", "httptools", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--timeout-graceful-shutdown", "15", "--limit-concurrency", "128", "--backlog", "256"]
     # Local Bot API writes documents as uid/gid 101 with mode 0640. Join that
     # group so UID 10001 can READ them directly from the shared volume; the
     # HTTP /file/bot<token>/ route answers 404 for every path form on this
@@ -80,11 +80,17 @@ services:
       TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.loc.cc,origin.streamkeeper.loc.cc},localhost,127.0.0.1,api
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
-      SQLITE_CACHE_SIZE_KB: ${SQLITE_CACHE_SIZE_KB:-16384}
-      SQLITE_MMAP_SIZE_MB: ${SQLITE_MMAP_SIZE_MB:-128}
+      # PRAGMA cache_size/mmap_size ap THEO TUNG connection, va api+worker la
+      # 2 process cung mo mot DB: 16 MiB cache x (4+4) conn x 2 process =
+      # toi 256 MiB page-cache an. API 8 MiB/conn (worker ghi de 4 MiB o duoi,
+      # nhuong RAM cho ffmpeg), mmap 32 MiB, pool 3+2 (SQLite 1 writer,
+      # pool lon chi them cache + tranh khoa). Tran cache toan he thong:
+      # api (3+2)x8 + worker (3+2)x4 = 60 MiB thay vi 256 MiB.
+      SQLITE_CACHE_SIZE_KB: ${SQLITE_CACHE_SIZE_KB:-8192}
+      SQLITE_MMAP_SIZE_MB: ${SQLITE_MMAP_SIZE_MB:-32}
       API_KEY_CACHE_TTL_SECONDS: ${API_KEY_CACHE_TTL_SECONDS:-180}
-      DB_POOL_SIZE: ${DB_POOL_SIZE:-4}
-      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-4}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-3}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-2}
       MAX_TARGETS_PER_USER: ${MAX_TARGETS_PER_USER:-200}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       BILLING_MODE: ${BILLING_MODE:-hidden}
@@ -154,6 +160,22 @@ services:
       # Tang len 20s lam tre thong bao live toi 10s. Tiet kiem CPU da dat duoc
       # via gop 3 snapshot query thanh 1 transaction (xem events.py).
       SSE_IDLE_INTERVAL_SECONDS: ${SSE_IDLE_INTERVAL_SECONDS:-10}
+      # Tran subscriber SSE o backend (gateway da gioi han 24/IP): tong 64,
+      # 3/user (du cho vai tab/thiet bi). Vuot tran: stream moi nhan 429
+      # (theo user) / 503 (toan cuc), stream cu khong bi ngat. <=0 = tat tran.
+      SSE_MAX_SUBSCRIBERS_TOTAL: ${SSE_MAX_SUBSCRIBERS_TOTAL:-64}
+      SSE_MAX_SUBSCRIBERS_PER_USER: ${SSE_MAX_SUBSCRIBERS_PER_USER:-3}
+      # Audit 3 phases: passthrough tuning/security settings (compose has no
+      # env_file, so unlisted docker/.env values would be silently ignored).
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+      TIKTOK_STREAM_HOST_SUFFIXES: ${TIKTOK_STREAM_HOST_SUFFIXES:-}
+      RECORDER_RENDITION_NO_PROGRESS_MAX_ROUNDS: ${RECORDER_RENDITION_NO_PROGRESS_MAX_ROUNDS:-10}
+      RECORDER_FFMPEG_SLOT_WAIT_TIMEOUT_SECONDS: ${RECORDER_FFMPEG_SLOT_WAIT_TIMEOUT_SECONDS:-180}
+      FINALIZE_RETRY_MAX_DELAY_SECONDS: ${FINALIZE_RETRY_MAX_DELAY_SECONDS:-1800}
+      FINALIZE_RETRY_JITTER_RATIO: ${FINALIZE_RETRY_JITTER_RATIO:-0.25}
+      FINALIZE_CANCEL_RETRY_DELAY_SECONDS: ${FINALIZE_CANCEL_RETRY_DELAY_SECONDS:-45}
+      FINALIZE_RETRY_SWEEP_INTERVAL_SECONDS: ${FINALIZE_RETRY_SWEEP_INTERVAL_SECONDS:-30}
+      TELEGRAM_RECONCILE_INTERVAL_SECONDS: ${TELEGRAM_RECONCILE_INTERVAL_SECONDS:-900}
       RECORDER_HEARTBEAT_INTERVAL_SECONDS: ${RECORDER_HEARTBEAT_INTERVAL_SECONDS:-30}
       POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-5}
       POLLER_DEFAULT_INTERVAL_SECONDS: ${POLLER_DEFAULT_INTERVAL_SECONDS:-60}
@@ -162,9 +184,12 @@ services:
       POLLER_SKIP_ACTIVE_SESSIONS: ${POLLER_SKIP_ACTIVE_SESSIONS:-true}
       POLLER_PAUSED_INTERVAL_SECONDS: ${POLLER_PAUSED_INTERVAL_SECONDS:-300}
       POLLER_TIERED_ENABLED: ${POLLER_TIERED_ENABLED:-true}
+      POLLER_CHECK_LIVE_TIMEOUT_SECONDS: ${POLLER_CHECK_LIVE_TIMEOUT_SECONDS:-30}
       SQLITE_MAINTENANCE_INTERVAL_SECONDS: ${SQLITE_MAINTENANCE_INTERVAL_SECONDS:-21600}
-      # Dat WARNING khi he thong da chay on dinh: moi dong log la mot luot ghi
-      # tren box dang nghen I/O.
+      # GIU INFO (quyet dinh dot audit 2): dang trong giai doan doi ngan sach
+      # RAM/concurrency, log INFO la bang chung de xac nhan khong OOM/evict
+      # bat thuong; chi phi da giam bang log eviction gop theo dot + rotation
+      # 10m x 3. Chi ha WARNING khi da on dinh nhieu tuan, qua .env.
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # P3 việc số 1 -- ưu tiên độ nét khi chọn luồng ghi. Đây là ĐƯỜNG LÙI:
       # RECORDER_PREFER_QUALITY=false trong .env + `docker compose up -d` là trở
@@ -172,12 +197,18 @@ services:
       RECORDER_PREFER_QUALITY: ${RECORDER_PREFER_QUALITY:-true}
       RECORDER_MAX_RENDITION_ATTEMPTS: ${RECORDER_MAX_RENDITION_ATTEMPTS:-3}
       # Số phiên ghi chạy song song trên VPS 2 vCPU / 1 GiB.
-      # Với RECORDER_ENGINE=auto (Native Rust Transmuxer daemon ~2-4 MiB/luồng),
-      # có thể nâng RECORDER_MAX_CONCURRENT_SESSIONS trong .env lên 30-50 tuỳ băng thông VPS.
+      # CANH BAO: chi nang RECORDER_MAX_CONCURRENT_SESSIONS len 30-50 khi
+      # MOI phien deu chay engine Rust (transmuxer ~2-4 MiB/luong). Fallback
+      # FFmpeg tu dong xay ra khi codec khong ho tro va ton ~40 MiB/phien:
+      # 8 phien fallback cung luc ~320 MiB, sat tran worker 448m. Semaphore
+      # RECORDER_FFMPEG_MAX_CONCURRENT_SESSIONS (mac dinh 4) chan so phien
+      # FFmpeg dong thoi bat ke tong so phien; dung nang ca hai cung luc
+      # tren box 1 GiB.
       # Đặt RECORDER_ENGINE=ffmpeg để rollback tức thì về FFmpeg truyền thống.
       RECORDER_ENGINE: ${RECORDER_ENGINE:-auto}
       RECORDER_TRANSMUXER_DAEMON: ${RECORDER_TRANSMUXER_DAEMON:-true}
       RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-8}
+      RECORDER_FFMPEG_MAX_CONCURRENT_SESSIONS: ${RECORDER_FFMPEG_MAX_CONCURRENT_SESSIONS:-4}
       RECORDER_PROBE_CONCURRENCY: ${RECORDER_PROBE_CONCURRENCY:-3}
       RECORDER_MIN_FREE_DISK_GB: ${RECORDER_MIN_FREE_DISK_GB:-1.5}
       POSTPROCESS_CONCURRENCY: ${POSTPROCESS_CONCURRENCY:-1}
@@ -277,9 +308,11 @@ services:
       TELEGRAM_MIN_API_INTERVAL: ${TELEGRAM_MIN_API_INTERVAL:-0.05}
       TELEGRAM_HTTP2_ENABLED: ${TELEGRAM_HTTP2_ENABLED:-false}
       DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
-      # So segment tai song song ve cache truoc khi remux. Giam 10 -> 4 de tranh
-      # bão hoà CPU don va bang thong Telegram khi co nguoi xuat video (1 CPU).
-      EXPORT_PREWARM_CONCURRENCY: ${EXPORT_PREWARM_CONCURRENCY:-4}
+      # So segment tai song song ve cache truoc khi remux. Giam 10 -> 4 -> 2:
+      # export chay trong API 256m/0.75 CPU, prewarm 4 luong tranh bang thong
+      # + TLS buffer voi playback/recorder tren cung 2 vCPU; 2 van du nhanh
+      # vi remux -c copy la IO-bound va slot export chi co 1.
+      EXPORT_PREWARM_CONCURRENCY: ${EXPORT_PREWARM_CONCURRENCY:-2}
       # --- Export MP4 tuning (TASK 2) ---------------------------------------
       # true = thu muc tam sk-export-* uu tien RAM disk /dev/shm (tmpfs) de giam
       # Disk I/O; tu fallback ve /tmp khi /dev/shm khong du cho (mặc định Docker
@@ -295,7 +328,7 @@ services:
       # Dat true neu thuc su can hover-preview theo thoi gian.
       STORYBOARD_ENABLED: ${STORYBOARD_ENABLED:-false}
       # Encoder cho nhanh re-encode fallback khi -c copy that bai.
-      # auto = tu probe h264_nvenc/qsv/vaapi, thieu GPU thi dung libx264 veryfast.
+      # auto = tu probe h264_nvenc/qsv/vaapi, thieu GPU thi dung libx264 superfast -threads 1.
       EXPORT_HWACCEL: ${EXPORT_HWACCEL:-auto}
       # --- Don thu muc scratch mo coi ---------------------------------------
       SCRATCH_SWEEP_INTERVAL_SECONDS: ${SCRATCH_SWEEP_INTERVAL_SECONDS:-1800}
@@ -342,12 +375,21 @@ services:
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,size=16m
-    # Tổng giới hạn mặc định (Cloud Bot API): API 300m + worker 448m
-    # + Gateway (Pingora) 32m = 780 MiB (telegram-bot-api opt-in via profile
-    # `local-bot-api`), giữ ~244 MiB + zram swap cho kernel, Docker và OS page
-    # cache (`tg_cache` hot segments nằm trong RAM) trên VPS 2 vCPU / 1 GiB.
+    # Tổng giới hạn mặc định: API 256m + worker 448m + Gateway 32m = 736 MiB;
+    # + telegram-bot-api 64m (opt-in profile `local-bot-api`) = 800 MiB;
+    # + litestream 64m (overlay tuy chon) = 864 MiB. Con lai >=160 MiB cho
+    # kernel/Docker/cloudflared/page cache tren VPS 2 vCPU / 1 GiB.
+    # API 300m -> 256m kha thi nho: export re-encode -threads 1 + superfast
+    # + scale cap 1080p, --limit-concurrency 512 -> 128, SQLite cache/pool
+    # giam (xem tren), prewarm 4 -> 2. Danh doi: export fallback cham hon va
+    # it headroom hon khi nhieu playback dong thoi; rollback nhanh bang
+    # API_MEM_LIMIT=300m trong .env (khong can build lai).
     mem_reservation: ${API_MEM_RESERVATION:-64m}
-    mem_limit: ${API_MEM_LIMIT:-300m}
+    mem_limit: ${API_MEM_LIMIT:-256m}
+    # cpu_shares la trong so tuong doi khi CPU tranh chap (khong phai tran
+    # cung nhu cpus o prod overlay): uu tien api/gateway hon worker (512)
+    # de dashboard/SSE/playback khong doi CPU khi ffmpeg burst.
+    cpu_shares: 1024
     pids_limit: ${API_PIDS_LIMIT:-128}
     cap_drop:
       - ALL
@@ -374,20 +416,27 @@ services:
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,size=16m
+    # Worker thua ke environment cua api (extends) nhung ghi de page-cache
+    # nho hon: RAM worker phai nhuong cho ffmpeg/transmuxer, khong phai
+    # SQLite cache. Compose merge environment theo key khi extends.
+    environment:
+      SQLITE_CACHE_SIZE_KB: ${WORKER_SQLITE_CACHE_SIZE_KB:-4096}
     mem_reservation: ${WORKER_MEM_RESERVATION:-160m}
     mem_limit: ${WORKER_MEM_LIMIT:-448m}
-    # 448m + pids_limit 256 đủ headroom cho 8-10 phiên FFmpeg (-threads 1)
-    # song song cùng các vòng nền Poller/Finalize/Maintenance.
+    # 448m + pids_limit 256: du cho 8 phien Rust hoac toi 4 phien FFmpeg
+    # fallback (semaphore RECORDER_FFMPEG_MAX_CONCURRENT_SESSIONS, ~40
+    # MiB/phien) cung cac vong nen Poller/Finalize/Maintenance.
     pids_limit: ${WORKER_PIDS_LIMIT:-256}
     cpu_shares: 512
-    # Trần 1.75 vCPU trên host 2 vCPU: bảo vệ API và Pingora Gateway khỏi bị đói CPU
-    # khi có burst ffmpeg/ffprobe. Inherits security_opt from `api`.
-    cpus: ${WORKER_CPUS:-1.75}
+    # Trần 1.5 vCPU (giam tu 1.75) tren host 2 vCPU: chua 0.5 vCPU that cho
+    # API (cap 0.75 o prod) + Gateway khi co burst ffmpeg/ffprobe, thay vi
+    # chi trong cho cpu_shares. Inherits security_opt from `api`.
+    cpus: ${WORKER_CPUS:-1.5}
     logging: *default-logging
   telegram-bot-api:
     # Opt-in only (`COMPOSE_PROFILES=local-bot-api` or `--profile local-bot-api`).
     # Deployments using Cloud Bot API (`TELEGRAM_API_BASE=https://api.telegram.org`)
-    # reclaim 40-96 MiB RAM (~10% of a 1 GB VPS) for OS page cache & API headroom.
+    # reclaim ~64 MiB RAM for OS page cache & API headroom.
     profiles: ["local-bot-api"]
     init: true
     image: aiogram/telegram-bot-api:10.3
@@ -401,7 +450,9 @@ services:
     expose:
       - "8081"
     mem_reservation: ${TG_BOT_API_MEM_RESERVATION:-40m}
-    mem_limit: ${TG_BOT_API_MEM_LIMIT:-96m}
+    # 96m -> 64m: bot-api local chu yeu proxy file tren dia; 64m van tren
+    # muc dung thuc te, rollback bang TG_BOT_API_MEM_LIMIT=96m.
+    mem_limit: ${TG_BOT_API_MEM_LIMIT:-64m}
     pids_limit: ${TG_BOT_API_PIDS_LIMIT:-128}
     cap_drop:
       - ALL
@@ -443,6 +494,7 @@ services:
     read_only: true
     mem_reservation: ${CADDY_MEM_RESERVATION:-16m}
     mem_limit: ${CADDY_MEM_LIMIT:-32m}
+    cpu_shares: 1024
     pids_limit: ${CADDY_PIDS_LIMIT:-64}
     cap_drop:
       - ALL

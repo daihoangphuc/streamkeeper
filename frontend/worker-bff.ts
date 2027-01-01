@@ -80,6 +80,9 @@ type PkceCookiePayload = {
 
 const COOKIE_CHUNK_SIZE = 3400;
 const API_KEY_SESSION_TTL_SEC = 30 * 86400;
+// Absolute BFF session lifetime from the original login (createdAt), across
+// silent refreshes: after 90 days the user must re-authenticate.
+const SESSION_ABSOLUTE_TTL_SEC = 90 * 86400;
 const PKCE_COOKIE_TTL_SEC = 300;
 const BFF_COOKIE_NAME_RE = /^(?:__Host-)?sk_(?:session|pkce)(?:\.\d+)?$/;
 
@@ -120,17 +123,21 @@ export async function signSessionMetaHeader(createdAt: number, secret: string): 
   return `${ts}.${sig}`;
 }
 
-async function isKvKeyPresentCached(kv: EdgeStateKvLike, key: string): Promise<boolean> {
+async function isKvKeyPresentCached(
+  kv: EdgeStateKvLike,
+  key: string,
+): Promise<boolean | null> {
   const now = Date.now();
   const cached = edgeRevocationCache.get(key);
   if (cached && cached.expiresAt > now) {
     return cached.blocked;
   }
-  let blocked = false;
+  let blocked: boolean;
   try {
     blocked = (await kv.get(key)) !== null;
   } catch {
-    blocked = false;
+    // Fail closed: a KV error is "unknown", never cached as "not banned".
+    return null;
   }
   if (edgeRevocationCache.size >= REVOCATION_CACHE_MAX && !edgeRevocationCache.has(key)) {
     const oldest = edgeRevocationCache.keys().next().value;
@@ -144,13 +151,15 @@ async function checkEdgeSessionBlocked(
   env: BffEnv,
   rawCookie: string,
   email?: string,
-): Promise<"revoked" | "banned" | null> {
+): Promise<"revoked" | "banned" | "unavailable" | null> {
   const kv = env.SK_EDGE_STATE;
   if (!kv) return null;
   const normalizedEmail = email?.trim().toLowerCase();
   if (!normalizedEmail) {
     const sessKey = `revoked:sess:${await sha256Hex(rawCookie)}`;
-    return (await isKvKeyPresentCached(kv, sessKey)) ? "revoked" : null;
+    const present = await isKvKeyPresentCached(kv, sessKey);
+    if (present === null) return "unavailable";
+    return present ? "revoked" : null;
   }
   // Parallelize both Edge KV checks on isolate cache miss (cuts 2 RTT -> 1 RTT).
   const [sessHash, emailHash] = await Promise.all([
@@ -163,6 +172,7 @@ async function checkEdgeSessionBlocked(
   ]);
   if (isRevoked) return "revoked";
   if (isBanned) return "banned";
+  if (isRevoked === null || isBanned === null) return "unavailable";
   return null;
 }
 
@@ -216,7 +226,11 @@ function nowSec(): number {
 }
 
 export function isBffConfigured(env: Pick<BffEnv, "BFF_COOKIE_SECRET">): boolean {
-  return Boolean(env.BFF_COOKIE_SECRET && env.BFF_COOKIE_SECRET.trim().length >= 16);
+  // Minimum 32 bytes of secret material (UTF-8), not 32 characters.
+  // Deploy note: rotate/set BFF_COOKIE_SECRET to >=32 bytes before deploying;
+  // a shorter legacy secret disables the BFF instead of sealing weakly.
+  if (!env.BFF_COOKIE_SECRET) return false;
+  return new TextEncoder().encode(env.BFF_COOKIE_SECRET.trim()).length >= 32;
 }
 
 const SAFE_OAUTH_ERROR_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -677,7 +691,7 @@ export function verifyCsrf(request: Request, url: URL): Response | null {
 type ReadSessionResult = {
   session: BffSessionPayload | null;
   setCookies: string[];
-  blockedReason?: "revoked" | "banned";
+  blockedReason?: "revoked" | "banned" | "unavailable";
   transientRefreshError?: boolean;
   rawCookie?: string;
 };
@@ -713,6 +727,11 @@ async function readAndRefreshSession(
   }
 
   const blockedReason = await checkEdgeSessionBlocked(env, rawCookie, parsed.email);
+  if (blockedReason === "unavailable") {
+    // Banlist/revocation store unreachable: fail closed with 503 upstream,
+    // but keep the cookie so a transient KV outage is not a forced logout.
+    return { session: null, blockedReason, setCookies: [], rawCookie };
+  }
   if (blockedReason) {
     return {
       session: null,
@@ -726,6 +745,18 @@ async function readAndRefreshSession(
   }
 
   const now = nowSec();
+  // Absolute lifetime: no silent refresh past createdAt + 90 days.
+  const createdAt = resolveSessionCreatedAt(parsed);
+  if (createdAt > now + 300 || now >= createdAt + SESSION_ABSOLUTE_TTL_SEC) {
+    return {
+      session: null,
+      setCookies: buildChunkedSetCookies(baseName, "", {
+        maxAge: 0,
+        isHttps,
+        existingCookies: cookies,
+      }),
+    };
+  }
   if (parsed.mode === "api_key") {
     if (parsed.exp <= now) {
       return {
@@ -793,7 +824,10 @@ async function readAndRefreshSession(
           };
           const sealed = await sealJson(nextSession, secret);
           const setCookies = buildChunkedSetCookies(baseName, sealed, {
-            maxAge: API_KEY_SESSION_TTL_SEC,
+            maxAge: Math.max(
+              0,
+              Math.min(API_KEY_SESSION_TTL_SEC, createdAt + SESSION_ABSOLUTE_TTL_SEC - now),
+            ),
             isHttps,
             existingCookies: cookies,
           });
@@ -842,7 +876,29 @@ export type BffProxyAuthResult = {
   rawSessionCookie?: string;
   sessionExp?: number;
   googleRefreshToken?: string;
+  sessionEmail?: string;
 };
+
+/**
+ * Persist an edge ban entry after the origin confirms suspension, so later
+ * requests are rejected at the edge without an origin round-trip. Short TTL:
+ * the backend suspension flag stays authoritative and unsuspending takes
+ * effect at the edge within the TTL.
+ */
+export async function recordEdgeBan(env: BffEnv, email?: string): Promise<void> {
+  const normalized = email?.trim().toLowerCase();
+  if (!normalized || !env.SK_EDGE_STATE) return;
+  const key = `ban:email:${await sha256Hex(normalized)}`;
+  try {
+    await env.SK_EDGE_STATE.put(key, "1", { expirationTtl: 900 });
+    edgeRevocationCache.set(key, {
+      blocked: true,
+      expiresAt: Date.now() + REVOCATION_CACHE_TTL_MS,
+    });
+  } catch {
+    /* best-effort edge ban write */
+  }
+}
 
 export async function prepareBffApiProxy(
   request: Request,
@@ -862,6 +918,48 @@ export async function prepareBffApiProxy(
 
   // Keep explicit Bearer intact for Edge Nodes (/api/v1/nodes/*) or fallback clients.
   if (headers.has("authorization")) {
+    // A browser request that also carries a BFF session cookie must not
+    // bypass the edge banlist/revocation check by adding a Bearer header.
+    // Pure-Bearer API clients remain enforced by the backend suspension
+    // check; node routes keep their per-node token auth.
+    const cookieHeader = request.headers.get("cookie") || "";
+    if (
+      !url.pathname.startsWith("/api/v1/nodes/") &&
+      /(?:^|;\s*)(?:__Host-)?sk_session(?:\.\d+)?=/.test(cookieHeader) &&
+      isBffConfigured(env)
+    ) {
+      const probe = await readAndRefreshSession(request, url, env, opts);
+      if (probe.blockedReason === "banned") {
+        return {
+          errorResponse: jsonResponse(403, { detail: "Account suspended" }, undefined, probe.setCookies),
+          headers,
+          setCookies: probe.setCookies,
+        };
+      }
+      if (probe.blockedReason === "revoked") {
+        return {
+          errorResponse: jsonResponse(
+            401,
+            { detail: "Session revoked" },
+            { "X-SK-Clear-Session": "1" },
+            probe.setCookies,
+          ),
+          headers,
+          setCookies: probe.setCookies,
+        };
+      }
+      if (probe.blockedReason === "unavailable") {
+        return {
+          errorResponse: jsonResponse(
+            503,
+            { detail: "Session check temporarily unavailable. Please retry." },
+            { "Retry-After": "2" },
+          ),
+          headers,
+          setCookies: [],
+        };
+      }
+    }
     return { headers, setCookies: [] };
   }
 
@@ -875,6 +973,17 @@ export async function prepareBffApiProxy(
 
   const { session, setCookies, blockedReason, transientRefreshError, rawCookie } =
     await readAndRefreshSession(request, url, env, opts);
+  if (blockedReason === "unavailable") {
+    return {
+      errorResponse: jsonResponse(
+        503,
+        { detail: "Session check temporarily unavailable. Please retry." },
+        { "Retry-After": "2" },
+      ),
+      headers,
+      setCookies: [],
+    };
+  }
   if (blockedReason === "banned") {
     return {
       errorResponse: jsonResponse(403, { detail: "Account suspended" }, undefined, setCookies),
@@ -926,6 +1035,7 @@ export async function prepareBffApiProxy(
       rawSessionCookie: rawCookie,
       sessionExp: session.exp,
       googleRefreshToken: session.mode === "google" ? session.refreshToken : undefined,
+      sessionEmail: session.email,
     };
   }
 
@@ -1038,11 +1148,15 @@ async function handleGetSession(
   }
 
   const turnstileSiteKey = getTurnstileSiteKey(env);
-  const { session, setCookies, transientRefreshError } = await readAndRefreshSession(
-    request,
-    url,
-    env,
-  );
+  const { session, setCookies, transientRefreshError, blockedReason } =
+    await readAndRefreshSession(request, url, env);
+  if (blockedReason === "unavailable") {
+    return jsonResponse(
+      503,
+      { detail: "Session check temporarily unavailable. Please retry." },
+      { "Retry-After": "2" },
+    );
+  }
   if (transientRefreshError) {
     return jsonResponse(
       503,
@@ -1119,6 +1233,16 @@ async function handleLoginWithKey(
   }
   if (originGeoBypassToken) {
     upstreamHeaders["X-SK-Geo-Bypass"] = originGeoBypassToken;
+  }
+  // Origin geo middleware fails closed without a country assertion; forward
+  // the edge-resolved country (request.cf first) like the main proxy does.
+  const cfCountry = (request as Request & { cf?: { country?: unknown } }).cf?.country;
+  const country =
+    typeof cfCountry === "string" && /^[A-Za-z]{2}$/.test(cfCountry.trim())
+      ? cfCountry.trim().toUpperCase()
+      : request.headers.get("cf-ipcountry")?.trim().toUpperCase();
+  if (country && /^[A-Z]{2}$/.test(country)) {
+    upstreamHeaders["CF-IPCountry"] = country;
   }
 
   let upstream: Response;

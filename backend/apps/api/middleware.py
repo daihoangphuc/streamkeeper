@@ -112,9 +112,11 @@ def _extract_client_ip_from_scope(scope, header_map: dict[str, str]) -> str:  # 
 
     client = scope.get("client")
     peer_ip = client[0] if client else ""
-    trust_proxy = bool(getattr(get_settings(), "trust_proxy_headers", False))
+    settings = get_settings()
+    trust_proxy = bool(getattr(settings, "trust_proxy_headers", False))
+    proxy_cidrs = getattr(settings, "trusted_proxy_cidrs", "") or None
     ip = ""
-    if is_trusted_proxy_peer(peer_ip, trust_all=trust_proxy):
+    if is_trusted_proxy_peer(peer_ip, trust_all=trust_proxy, cidrs=proxy_cidrs):
         cf = (header_map.get("cf-connecting-ip") or "").strip()
         if cf:
             cf_parsed = parse_ip_literal(cf)
@@ -130,7 +132,7 @@ def _extract_client_ip_from_scope(scope, header_map: dict[str, str]) -> str:  # 
                 candidate = str(parsed_ip)
                 if not fallback_ip:
                     fallback_ip = candidate
-                if not is_trusted_proxy_peer(candidate):
+                if not is_trusted_proxy_peer(candidate, cidrs=proxy_cidrs):
                     ip = candidate
                     break
             if not ip:
@@ -653,6 +655,10 @@ class NodeUploadLimitMiddleware:
 
 _GEO_BYPASS_MAX_SKEW_SECONDS = 60
 _GEO_EXEMPT_PATHS = frozenset({"/healthz", "/readyz", "/metrics"})
+# Operator infrastructure / provider callbacks that authenticate by their own
+# credential and must keep working on direct origin traffic: edge nodes
+# (per-node token) and billing webhooks (provider signature).
+_GEO_EXEMPT_PREFIXES = ("/api/v1/nodes/", "/api/v1/billing/webhook/")
 _ISO_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 
 
@@ -708,7 +714,7 @@ class GeoBlockMiddleware:
             return
 
         path = _normalize_api_path(scope.get("path", ""))
-        if path in _GEO_EXEMPT_PATHS:
+        if path in _GEO_EXEMPT_PATHS or path.startswith(_GEO_EXEMPT_PREFIXES):
             await self.app(scope, receive, send)
             return
 
@@ -720,16 +726,41 @@ class GeoBlockMiddleware:
 
         client = scope.get("client")
         peer_ip = client[0] if client else ""
+        # Internal export/storyboard ffmpeg fetches HMAC-signed /media URLs
+        # over loopback (127.0.0.1:api_internal_port) with no country signal;
+        # the signed URL is the credential, so loopback media is exempt.
+        # External peers still fail closed below.
+        if path.startswith("/media/") and (
+            peer_ip in ("127.0.0.1", "::1", "localhost") or peer_ip.startswith("127.")
+        ):
+            await self.app(scope, receive, send)
+            return
         trust_proxy = bool(getattr(settings, "trust_proxy_headers", False))
-        if not is_trusted_proxy_peer(peer_ip, trust_all=trust_proxy):
-            await self.app(scope, receive, send)
-            return
-
+        proxy_cidrs = getattr(settings, "trusted_proxy_cidrs", "") or None
         header_map = _decode_header_map(scope)
-        country = (header_map.get("cf-ipcountry") or "").strip().upper()
-        if not country or country not in blocked:
-            await self.app(scope, receive, send)
-            return
+        if not is_trusted_proxy_peer(peer_ip, trust_all=trust_proxy, cidrs=proxy_cidrs):
+            # Fail closed: direct origin traffic that bypassed the edge has
+            # no trustworthy country signal, so it cannot prove it is
+            # outside the blocked set. Only a valid Worker-signed bypass
+            # token (or the exempt infra paths above) gets through.
+            bypass_token = header_map.get("x-sk-geo-bypass")
+            if verify_origin_geo_bypass_token(bypass_token, settings.secret_key):
+                await self.app(scope, receive, send)
+                return
+            country = "XX"
+        else:
+            country = (header_map.get("cf-ipcountry") or "").strip().upper()
+            if country and country not in blocked:
+                await self.app(scope, receive, send)
+                return
+            if not country:
+                # Trusted proxy but no country assertion: same fail-closed
+                # reasoning unless the Worker signed a bypass.
+                bypass_token = header_map.get("x-sk-geo-bypass")
+                if verify_origin_geo_bypass_token(bypass_token, settings.secret_key):
+                    await self.app(scope, receive, send)
+                    return
+                country = "XX"
 
         bypass_token = header_map.get("x-sk-geo-bypass")
         if verify_origin_geo_bypass_token(bypass_token, settings.secret_key):

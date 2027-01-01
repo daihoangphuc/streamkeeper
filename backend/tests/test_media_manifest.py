@@ -30,3 +30,13 @@ def test_rewrite_manifest():
     assert lines[6] == "seg_00001.ts?already=1"
     assert lines[7] == "#EXTINF:6.000000,"
     assert lines[8] == "seg_00002.ts?exp=123456&sig=abcdef&p=1"
+
+
+def test_rewrite_manifest_carries_manifest_name_without_range():
+    # Manifest-bound grant (p=1&m=index.m3u8, no r=): segment URIs must
+    # inherit m= or verify_prefix rejects them as bare-prefix grants.
+    text = "#EXTM3U\n#EXTINF:8.000000,\nseg_00000.ts\n#EXT-X-ENDLIST\n"
+    rewritten = _rewrite_manifest(
+        text, "123456", "abcdef", manifest_name="index.m3u8"
+    )
+    assert "seg_00000.ts?exp=123456&sig=abcdef&p=1&m=index.m3u8" in rewritten

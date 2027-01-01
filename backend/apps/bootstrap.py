@@ -158,7 +158,7 @@ async def create_user(email: str) -> None:
             return
 
         raw = generate_api_key()
-        user = User(email=email, api_key_hash=hash_api_key(raw), plan_tier="unlimited")
+        user = User(email=email, api_key_hash=hash_api_key(raw), plan_tier="unlimited", role="owner")
         session.add(user)
         await session.flush()
 
@@ -351,7 +351,7 @@ async def reset_api_key(email: str) -> None:
             user.api_key_hash = hash_api_key(raw)
             print(f"Successfully reset API key for {email}")
         else:
-            session.add(User(email=email, api_key_hash=hash_api_key(raw)))
+            session.add(User(email=email, api_key_hash=hash_api_key(raw), role="owner"))
             print(f"Created user {email}")
     print("\n🔑 NEW API KEY (Store it safely):")
     print(raw)

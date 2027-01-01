@@ -334,9 +334,11 @@ def _get_shared_http_client() -> httpx.AsyncClient:
             timeout=httpx.Timeout(60.0, connect=15.0, pool=15.0),
             follow_redirects=False,
             http2=_HTTP2_AVAILABLE,
+            # R2 mirror concurrency is 1-2; 8 connections is already burst
+            # headroom without holding 16 idle TLS sockets per process.
             limits=httpx.Limits(
-                max_connections=16,
-                max_keepalive_connections=8,
+                max_connections=8,
+                max_keepalive_connections=4,
                 keepalive_expiry=30.0,
             ),
         )

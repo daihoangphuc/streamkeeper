@@ -15,6 +15,8 @@ class NodeRegisterRequest(BaseModel):
     region: str = "default"
     max_slots: int = 5
     version: str | None = "1.0.0"
+    # Admin-pinned scheduling tier (provision only; ignored on node register).
+    admin_tier: int | None = Field(default=None, ge=1, le=3)
     auth_token: str | None = None
     system_info: dict[str, Any] | None = None
 
@@ -26,6 +28,11 @@ class NodeHeartbeatRequest(BaseModel):
     disk_free_gb: float = 0.0
     active_slots: int = 0
     active_session_ids: list[str] = Field(default_factory=list)
+    # Optional (edge workers older than this field simply omit it): sessions
+    # whose unuploaded tail segments are retained on the node's local disk.
+    # The master touches their heartbeat_at so orphan recovery cannot steal
+    # a finalizing/retrying session away from a live node.
+    retained_session_ids: list[str] = Field(default_factory=list)
     system_info: dict[str, Any] | None = None
 
 
@@ -114,6 +121,7 @@ class NodeResponse(BaseModel):
     created_at: UtcDatetime
     updated_at: UtcDatetime | None = None
     system_info: dict[str, Any] = Field(default_factory=dict)
+    admin_tier: int | None = None
     scheduler: NodeSchedulerInfo | None = None
 
 
@@ -142,3 +150,5 @@ class NodeUpdateRequest(BaseModel):
     status: Literal["online", "paused", "draining"] | None = None
     max_slots: int | None = Field(default=None, ge=1, le=100)
     region: str | None = Field(default=None, min_length=1, max_length=32)
+    # 1=Primary VPS, 2=Free PaaS, 3=Smol; 0 clears back to name-derived tier.
+    admin_tier: int | None = Field(default=None, ge=0, le=3)

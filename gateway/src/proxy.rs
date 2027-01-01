@@ -351,7 +351,7 @@ impl ProxyHttp for StreamKeeperGateway {
 
             enum MediaAction {
                 Deny,
-                ServeCache(PathBuf, &'static str),
+                ServeCache(PathBuf, String),
                 ProxyUpstream,
             }
 
@@ -404,7 +404,12 @@ impl ProxyHttp for StreamKeeperGateway {
                                 if let Some(cache_path) =
                                     resolve_under_root(&self.config.media_cache_root, &clean_key)
                                 {
-                                    let cc = media_cache_control(&cache_path);
+                                    let exp_unix = params.exp.as_deref().and_then(|v| v.trim().parse::<i64>().ok());
+                                    let cc = media_cache_control(
+                                        &cache_path,
+                                        exp_unix,
+                                        current_unix_seconds(),
+                                    );
                                     MediaAction::ServeCache(cache_path, cc)
                                 } else {
                                     MediaAction::ProxyUpstream
@@ -433,7 +438,7 @@ impl ProxyHttp for StreamKeeperGateway {
                         session,
                         &cache_path,
                         StaticServeOpts {
-                            cache_control: cc,
+                            cache_control: &cc,
                             allow_precompressed: false,
                             media_source_header: Some("local-cache"),
                             allowed_root: self.canonical_media_root.as_deref(),

@@ -9,10 +9,10 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import and_, exists, func, literal, select, update
+from sqlalchemy import and_, exists, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import is_admin_user, is_configured_super_admin
+from apps.api.auth import is_admin_user, is_configured_super_admin, is_owner_privileged
 from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.plans import resolve_user_entitlements
@@ -126,9 +126,62 @@ async def get_platform(session: AsyncSession, code: str, lang: str) -> Platform:
     return platform
 
 
+def owner_exclusive_target_clause(user: User):
+    """SQL predicate: target watched only by owner-privileged accounts other
+    than ``user`` (no watcher who is ``user`` or a non-owner account).
+
+    Regular admins must not see or mutate such targets through scope=all,
+    mirroring the owner-exclusive recording guard. Correlated on ``Target``.
+    """
+    admin_emails = sorted(get_settings().admin_emails_set)
+    owner_holder = func.lower(User.role) == "owner"
+    if admin_emails:
+        owner_holder = or_(owner_holder, func.lower(User.email).in_(admin_emails))
+    owner_watcher_exists = (
+        select(literal(1))
+        .select_from(UserTarget)
+        .join(User, User.id == UserTarget.user_id)
+        .where(
+            UserTarget.target_id == Target.id,
+            User.id != user.id,
+            owner_holder,
+        )
+        .correlate(Target)
+        .exists()
+    )
+    allowed_watcher_exists = (
+        select(literal(1))
+        .select_from(UserTarget)
+        .join(User, User.id == UserTarget.user_id)
+        .where(
+            UserTarget.target_id == Target.id,
+            # Self or any non-owner watcher means the target is not
+            # exclusively the owner's private workspace.
+            (User.id == user.id) | ~owner_holder,
+        )
+        .correlate(Target)
+        .exists()
+    )
+    return owner_watcher_exists & ~allowed_watcher_exists
+
+
 async def owned_target(
     session: AsyncSession, user: User, target_id: UUID, lang: str
 ) -> tuple[Target, UserTarget | None]:
+    if is_admin_user(user) and not is_owner_privileged(user):
+        # Regular admin: owner-exclusive targets are invisible (404, not 403,
+        # so existence/metadata does not leak), including mutations such as
+        # pause/stop toggle that go through this helper.
+        exclusive = (
+            await session.execute(
+                select(Target.id).where(
+                    Target.id == target_id,
+                    owner_exclusive_target_clause(user),
+                )
+            )
+        ).scalar_one_or_none()
+        if exclusive is not None:
+            raise HTTPException(status_code=404, detail=t("error.target_not_found", lang))
     if is_admin_user(user):
         stmt = (
             select(Target, UserTarget)

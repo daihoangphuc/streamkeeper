@@ -57,6 +57,7 @@ _update_progress = progress.update_progress
 
 # --- reconcile ---
 telegram_reconcile_loop = reconcile.telegram_reconcile_loop
+sweep_finalize_retries_once = reconcile.sweep_finalize_retries_once
 
 # --- r2 segment mirror / backfill ---
 r2_mirror_loop = r2_mirror.r2_mirror_loop
@@ -97,6 +98,10 @@ async def postprocess_loop(queue: asyncio.Queue[tuple[str, str] | str] | None = 
                 kind, item_id = str(job[0]), str(job[1])
             else:
                 kind, item_id = "finalize", str(job)
+            # Queued -> running: chi job dang chay moi tinh stale-key expiry;
+            # job cho trong hang doi khong bao gio bi enqueue ban sao.
+            if hasattr(queue, "mark_running"):
+                queue.mark_running(kind, item_id)
 
             try:
                 if kind == "finalize":
@@ -107,6 +112,12 @@ async def postprocess_loop(queue: asyncio.Queue[tuple[str, str] | str] | None = 
                     await finalize_user_window(item_id)
                 else:
                     log.warning("postprocess.unknown_job_kind", kind=kind, item_id=item_id)
+            except asyncio.CancelledError:
+                # Shutdown/deploy: finalize tu nha lease + persist
+                # next_retry_at truoc khi re-raise, sweeper se dua lai vao
+                # hang doi; ack o finally khong lam mat viec.
+                log.warning("postprocess.worker_cancelled", kind=kind, item_id=item_id)
+                raise
             except Exception as exc:  # noqa: BLE001
                 log.error("postprocess.worker_error", kind=kind, item_id=item_id, err=str(exc))
             finally:

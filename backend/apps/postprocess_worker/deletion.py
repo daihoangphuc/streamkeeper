@@ -31,7 +31,12 @@ from packages.db.models import (
     UserTarget,
 )
 from packages.db.recording_windows import parse_seg_index
-from packages.db.session import session_scope, storage_key_prefix_filter, write_session_scope
+from packages.db.session import (
+    retry_on_sqlite_busy,
+    session_scope,
+    storage_key_prefix_filter,
+    write_session_scope,
+)
 from packages.storage import get_storage
 from packages.storage.r2_offload import delete_r2_objects_best_effort
 
@@ -360,10 +365,18 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                 ]
                 total_objects = len(keys_to_delete) if keys_to_delete else 1
 
-            row.delete_progress_total = total_objects
-            row.delete_progress_done = 0
-            row.delete_error = None
-            session.add(row)
+        # Step 1b: Persist progress totals in one short write transaction
+        # (the plan scope above stays read-only; see batch path Phase 1/2).
+        async with write_session_scope() as session:
+            await session.execute(
+                update(RecordingFile)
+                .where(RecordingFile.id == rec_uuid)
+                .values(
+                    delete_progress_total=total_objects,
+                    delete_progress_done=0,
+                    delete_error=None,
+                )
+            )
 
         # Step 2: Delete objects without holding DB session
         done_count = 0
@@ -405,7 +418,7 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                             )
 
                         if done_count - last_written_done >= DELETE_PROGRESS_MIN_DELTA:
-                            async with session_scope() as session:
+                            async with write_session_scope() as session:
                                 r = (await session.execute(
                                     select(RecordingFile).where(RecordingFile.id == rec_uuid)
                                 )).scalar_one_or_none()
@@ -1049,8 +1062,8 @@ async def retention_cleanup() -> None:
         return
 
     # Session 2: Update state to deleting for all candidates (chunked, still one
-    # transaction — no commit per chunk).
-    async with session_scope() as session:
+    # transaction — no commit per chunk). BEGIN IMMEDIATE: write-only scope.
+    async with write_session_scope() as session:
         for chunk in _chunk_ids(expired_ids):
             await session.execute(
                 update(RecordingFile)
@@ -1070,7 +1083,7 @@ async def retention_cleanup() -> None:
 
     # Session 3: Revert failed ones back to active in a short session
     if failed_ids:
-        async with session_scope() as session:
+        async with write_session_scope() as session:
             for chunk in _chunk_ids(failed_ids):
                 await session.execute(
                     update(RecordingFile)
@@ -1136,29 +1149,32 @@ async def orphan_sweep_once() -> int:
     An archived target with no watcher is the marker: that state is only ever set
     by a delete that removed the last watcher.
     """
-    async with session_scope() as session:
-        watched = exists().where(UserTarget.target_id == Target.id)
-        ids = (
-            await session.execute(
-                select(RecordingFile.id)
-                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-                .join(Target, Target.id == RecordingSession.target_id)
-                .where(
-                    Target.status == "archived",
-                    ~watched,
-                    RecordingFile.state.notin_(["deleted", "deleting"]),
+    async def _mark_once() -> list:
+        async with write_session_scope() as session:
+            watched = exists().where(UserTarget.target_id == Target.id)
+            ids = (
+                await session.execute(
+                    select(RecordingFile.id)
+                    .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                    .join(Target, Target.id == RecordingSession.target_id)
+                    .where(
+                        Target.status == "archived",
+                        ~watched,
+                        RecordingFile.state.notin_(["deleted", "deleting"]),
+                    )
                 )
-            )
-        ).scalars().all()
-        if not ids:
-            return 0
-        for chunk in _chunk_ids(list(ids)):
-            await session.execute(
-                update(RecordingFile)
-                .where(RecordingFile.id.in_(chunk))
-                .values(state="deleting", delete_progress_done=0, delete_error=None)
-            )
-        await session.commit()
+            ).scalars().all()
+            for chunk in _chunk_ids(list(ids)):
+                await session.execute(
+                    update(RecordingFile)
+                    .where(RecordingFile.id.in_(chunk))
+                    .values(state="deleting", delete_progress_done=0, delete_error=None)
+                )
+            return list(ids)
+
+    ids = await retry_on_sqlite_busy(_mark_once)
+    if not ids:
+        return 0
     log.info("orphan_sweeper.marked", count=len(ids))
     signal_delete_worker()
     return len(ids)

@@ -19,7 +19,14 @@ from packages.core.logging import configure_logging, get_logger
 from packages.core.metrics import live_checks_total
 from packages.core.settings import get_settings
 from packages.core.timeutil import as_utc
-from packages.db.models import Platform, RecordingSession, Target, User, UserTarget
+from packages.db.models import (
+    Platform,
+    RecordingFile,
+    RecordingSession,
+    Target,
+    User,
+    UserTarget,
+)
 from packages.db.session import session_scope
 
 log = get_logger("poller")
@@ -118,6 +125,57 @@ def _is_due(
 def _poll_jitter_seconds(interval: int) -> float:
     """Spread a cycle's requests over time without delaying checks by much."""
     return min(5.0, max(0.0, interval * 0.1))
+
+
+def _check_live_timeout_seconds(settings) -> float:
+    """Per-target check_live deadline; a hung adapter must not stall a cycle."""
+    try:
+        timeout = float(getattr(settings, "poller_check_live_timeout_seconds", 30))
+    except (TypeError, ValueError):
+        timeout = 30.0
+    return max(1.0, min(300.0, timeout))
+
+
+def _check_live_error_message(exc: BaseException, timeout_seconds: float) -> str:
+    if isinstance(exc, TimeoutError):
+        return f"check_live timed out after {timeout_seconds:g}s"
+    return str(exc) or type(exc).__name__
+
+
+def _due_cutoff_seconds(user_interval_values, min_target_interval) -> int:
+    """Lower bound (seconds) on every target's effective poll interval.
+
+    SQL pre-filter ``last_checked_at IS NULL OR last_checked_at <= now - LB``
+    is a superset of the true due set iff LB <= effective interval of every
+    target. Proof sketch from _effective_poll_interval:
+    - base_i = max(1, user_interval_i or target_interval_i); paused/tiered
+      rules only raise base (or skip, which a superset may still include).
+    - failure backoff: failures == 0 -> effective = base_after >= base_i;
+      failures > 0 -> effective = min(300, base_after * 2^k) >= min(300, base_i).
+      So effective_i >= min(300, base_i) in all cases.
+    - base_i is either its user interval (when truthy) or its target interval,
+      hence base_i >= min(all truthy user intervals, min target interval);
+      non-positive values are kept in the min (or fall back to a base of 1),
+      which only lowers LB. Clamping LB to [1, 300] preserves LB <= effective.
+    Exact due filtering still happens in Python via _is_due.
+    """
+    candidates: list[float] = []
+    for value in user_interval_values or ():
+        if value:  # 0/None fall back to the target's own interval
+            candidates.append(value)
+    if min_target_interval is not None:
+        candidates.append(min_target_interval)
+    if not candidates:
+        return 1
+    return max(1, min(300, int(min(candidates))))
+
+
+async def _reset_target_due(target_id) -> None:
+    """Make a target due on the very next tick (after a failed session open)."""
+    async with session_scope() as session:
+        await session.execute(
+            update(Target).where(Target.id == target_id).values(last_checked_at=None)
+        )
 
 
 async def build_registry() -> AdapterRegistry:
@@ -295,11 +353,6 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             .join(User, User.id == UserTarget.user_id)
             .where(UserTarget.target_id == Target.id, entitled_user)
         )
-        targets = (
-            await session.execute(
-                select(Target).where(Target.status.in_(("active", "paused", "error")), watched)
-            )
-        ).scalars().all()
 
         active_watcher_subq = exists(
             select(1)
@@ -338,6 +391,35 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                 )
             ).all()
         )
+        # SQL due pre-filter (superset, xem _due_cutoff_seconds): chi nap
+        # target co the due, thay vi toan bo target moi tick. Loc chinh xac
+        # van o _is_due ben duoi. metadata_json van duoc nap vi handle can
+        # room_id tu do; defer cot se gay lazy-load loi trong async session
+        # sau khi session dong, nen khong defer -- so dong nap gio da gioi
+        # han boi pre-filter + max_batch o tang Python.
+        min_target_interval = (
+            await session.execute(
+                select(func.min(Target.check_interval_seconds)).where(
+                    Target.status.in_(("active", "paused", "error")), watched
+                )
+            )
+        ).scalar_one_or_none()
+        due_lb_seconds = _due_cutoff_seconds(
+            user_intervals.values(), min_target_interval
+        )
+        due_cutoff = now - timedelta(seconds=due_lb_seconds)
+        targets = (
+            await session.execute(
+                select(Target).where(
+                    Target.status.in_(("active", "paused", "error")),
+                    watched,
+                    or_(
+                        Target.last_checked_at.is_(None),
+                        Target.last_checked_at <= due_cutoff,
+                    ),
+                )
+            )
+        ).scalars().all()
         # Tu dong giai phong phien stale truoc khi doc active_ids:
         # Nguong phai >= 2x recorder_orphan_stale_seconds (toi thieu 180s) de khong
         # chay dua voi recover_orphans (mac dinh 90s) khi recorder restart binh thuong.
@@ -345,8 +427,26 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             180, int(getattr(settings, "recorder_orphan_stale_seconds", 90)) * 2
         )
         stale_cutoff = now - timedelta(seconds=stale_secs)
+        # A session that already has a master RecordingFile must never be
+        # reaped to failed (terminal CAS may have been lost; salvage/
+        # finalize close it out). finishing/salvaging phases are owned by
+        # finish-job/salvage leases, not by these reapers.
+        has_recording_file = exists(
+            select(RecordingFile.id).where(
+                RecordingFile.session_id == RecordingSession.id,
+                or_(
+                    RecordingFile.storage_key.like("%/index.m3u8"),
+                    RecordingFile.format == "mp4",
+                ),
+            )
+        )
         stale_conds = [
             RecordingSession.status.in_(("claimed", "recording")),
+            ~has_recording_file,
+            or_(
+                RecordingSession.phase.is_(None),
+                RecordingSession.phase.not_in(("finishing", "salvaging")),
+            ),
             or_(
                 RecordingSession.heartbeat_at.is_(None),
                 RecordingSession.heartbeat_at < stale_cutoff,
@@ -387,8 +487,9 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             # IS NULL, nếu không reaper không bao giờ match session thường.
             or_(
                 RecordingSession.phase.is_(None),
-                RecordingSession.phase != "retrying",
+                RecordingSession.phase.not_in(("retrying", "finishing", "salvaging")),
             ),
+            ~has_recording_file,
             or_(
                 RecordingSession.error_message.is_(None),
                 ~RecordingSession.error_message.ilike("%flood wait%"),
@@ -427,6 +528,7 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         retrying_hard_cutoff = now - timedelta(hours=24)
         retrying_hard_conds = [
             RecordingSession.status == "finalizing",
+            ~has_recording_file,
             RecordingSession.ended_at.is_not(None),
             RecordingSession.ended_at < retrying_hard_cutoff,
             or_(
@@ -473,59 +575,136 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
 
     sem = asyncio.Semaphore(settings.poller_max_concurrency)
     checks: list[tuple] = []
-    to_open: list[tuple[object, str | None, str | None]] = []
+    # active_ids duoc nhieu handle dung chung: danh dau "dang mo" duoi lock
+    # truoc khi mo de hai handle cung cycle khong mo trung mot target.
+    # Partial unique index + IntegrityError trong _open_session la luoi cuoi.
+    open_lock = asyncio.Lock()
+    check_timeout = _check_live_timeout_seconds(settings)
+
+    async def _record_failure_isolated(target_id, message: str) -> None:
+        try:
+            await _record_failure(
+                target_id, message, settings.poller_circuit_breaker_threshold
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.error(
+                "poller.record_failure_failed", target_id=str(target_id), err=str(exc)
+            )
 
     async def handle(target: Target) -> None:
-        # Jitter phai nam NGOAI semaphore. Truoc day no o ben trong, nghia la
-        # mot slot concurrency bi giu suot thoi gian ngu ma khong lam gi ca --
-        # voi poller_max_concurrency=3 thi trung binh ~25% nang luc bi dot bo.
-        interval = user_intervals.get(target.id, target.check_interval_seconds)
-        await asyncio.sleep(
-            random.uniform(0, _poll_jitter_seconds(_poll_interval_seconds(target, interval)))
-        )  # spread requests and avoid a synchronized burst
-        async with sem:
-            platform_code = target.platform.code
-            adapter = registry.get(platform_code)
-            if adapter is None:
-                return
-            resolved = ResolvedTarget(
-                platform_code=platform_code,
-                external_username=target.external_username,
-                external_user_id=target.external_user_id,
-                room_id=(target.metadata_json or {}).get("room_id"),
+        # Moi loi cua mot target phai dung o target do: khong duoc lam hong
+        # ca cycle hay chan cac target khac (gather return_exceptions la
+        # luoi thu hai).
+        try:
+            # Jitter phai nam NGOAI semaphore. Truoc day no o ben trong, nghia la
+            # mot slot concurrency bi giu suot thoi gian ngu ma khong lam gi ca --
+            # voi poller_max_concurrency=3 thi trung binh ~25% nang luc bi dot bo.
+            interval = user_intervals.get(target.id, target.check_interval_seconds)
+            await asyncio.sleep(
+                random.uniform(0, _poll_jitter_seconds(_poll_interval_seconds(target, interval)))
+            )  # spread requests and avoid a synchronized burst
+            async with sem:
+                platform_code = target.platform.code
+                adapter = registry.get(platform_code)
+                if adapter is None:
+                    # Ghi failure de last_checked_at/backoff tien len, tranh
+                    # target khong adapter due moi tick chiem batch vinh vien.
+                    log.warning(
+                        "poller.no_adapter",
+                        target_id=str(target.id),
+                        platform=platform_code,
+                    )
+                    await _record_failure_isolated(
+                        target.id, f"no adapter for platform {platform_code}"
+                    )
+                    return
+                resolved = ResolvedTarget(
+                    platform_code=platform_code,
+                    external_username=target.external_username,
+                    external_user_id=target.external_user_id,
+                    room_id=(target.metadata_json or {}).get("room_id"),
+                )
+                try:
+                    status = await asyncio.wait_for(
+                        adapter.check_live(resolved), timeout=check_timeout
+                    )
+                except Exception as exc:  # noqa: BLE001 -- AdapterError + timeout: identical handling
+                    live_checks_total.labels(platform=platform_code, result="error").inc()
+                    await _record_failure_isolated(
+                        target.id, _check_live_error_message(exc, check_timeout)
+                    )
+                    return
+                live_checks_total.labels(
+                    platform=platform_code, result="live" if status.is_live else "offline"
+                ).inc()
+                # Pass existing fields so _flush_checks can batch unchanged offline checks in 1 UPDATE.
+                check_result = (
+                    target.id,
+                    status.is_live,
+                    status.avatar_url,
+                    status.display_name,
+                    target.is_live,
+                    target.status,
+                    target.consecutive_failures,
+                    target.avatar_url,
+                    target.display_name,
+                )
+                # Chi tu dong mo recording session khi target dang "active" hoac "error"
+                # (vi sau chu ky nay target "error" da check thanh cong se duoc tu phuc hoi ve "active").
+                # Neu target dang "paused" (nguoi dung tam dung), he thong van theo doi
+                # dung trang thai live thuc te nhung khong tu y mo session ghi hinh.
+                should_open = (
+                    status.is_live
+                    and target.status in ("active", "error")
+                    and target.id in active_watched_target_ids
+                )
+                if should_open:
+                    async with open_lock:
+                        if target.id in active_ids:
+                            should_open = False
+                        else:
+                            active_ids.add(target.id)
+                if not should_open:
+                    checks.append(check_result)
+                    return
+                # Mo session ngay khi thay live (khong doi ca cycle xong):
+                # flush check cua chinh target nay truoc, roi mo trong
+                # transaction rieng cua _open_session. Loi o day khong chan
+                # target khac; neu mo that bai thi reset last_checked_at de
+                # tick sau thu lai ngay, khong mat luot live.
+                try:
+                    await _flush_checks([check_result])
+                except Exception as exc:  # noqa: BLE001
+                    # Van thu mo session: ghi hinh quan trong hon viec cap
+                    # nhat last_checked_at; neu DB hong thi _open_session se
+                    # loi va duong reset ben duoi xu ly.
+                    log.error(
+                        "poller.flush_before_open_failed",
+                        target_id=str(target.id),
+                        err=str(exc),
+                    )
+                try:
+                    await _open_session(target.id, status.room_id, status.title)
+                except Exception as exc:  # noqa: BLE001
+                    log.error(
+                        "poller.open_session_failed",
+                        target_id=str(target.id),
+                        err=str(exc),
+                    )
+                    try:
+                        await _reset_target_due(target.id)
+                    except Exception as reset_exc:  # noqa: BLE001
+                        log.error(
+                            "poller.reset_due_failed",
+                            target_id=str(target.id),
+                            err=str(reset_exc),
+                        )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.error(
+                "poller.handle_error", target_id=str(target.id), err=str(exc)
             )
-            try:
-                status = await adapter.check_live(resolved)
-            except Exception as exc:  # noqa: BLE001 -- includes AdapterError; identical handling
-                live_checks_total.labels(platform=platform_code, result="error").inc()
-                await _record_failure(target.id, str(exc), settings.poller_circuit_breaker_threshold)
-                return
-            live_checks_total.labels(
-                platform=platform_code, result="live" if status.is_live else "offline"
-            ).inc()
-            # Pass existing fields so _flush_checks can batch unchanged offline checks in 1 UPDATE.
-            checks.append((
-                target.id,
-                status.is_live,
-                status.avatar_url,
-                status.display_name,
-                target.is_live,
-                target.status,
-                target.consecutive_failures,
-                target.avatar_url,
-                target.display_name,
-            ))
-            # Chi tu dong mo recording session khi target dang "active" hoac "error"
-            # (vi sau chu ky nay target "error" da check thanh cong se duoc tu phuc hoi ve "active").
-            # Neu target dang "paused" (nguoi dung tam dung), he thong van theo doi
-            # dung trang thai live thuc te nhung khong tu y mo session ghi hinh.
-            if (
-                status.is_live
-                and target.status in ("active", "error")
-                and target.id in active_watched_target_ids
-                and target.id not in active_ids
-            ):
-                to_open.append((target.id, status.room_id, status.title))
 
     skip_active = bool(getattr(settings, "poller_skip_active_sessions", True))
     due = [
@@ -548,13 +727,21 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
     max_batch = int(getattr(settings, "poller_max_batch_per_tick", 40))
     if max_batch > 0 and len(due) > max_batch:
         due = due[:max_batch]
-    await asyncio.gather(*(handle(t) for t in due))
-    # Mot transaction cho ca chu ky thay vi mot transaction moi target.
-    await _flush_checks(checks)
-    # Mo session van phai tach rieng: _open_session dua vao IntegrityError cua
-    # partial unique index de chong trung, nen no can transaction cua rieng no.
-    for target_id, room_id, title in to_open:
-        await _open_session(target_id, room_id, title)
+    results = await asyncio.gather(
+        *(handle(t) for t in due), return_exceptions=True
+    )
+    for result in results:
+        if isinstance(result, BaseException) and not isinstance(
+            result, asyncio.CancelledError
+        ):
+            log.error("poller.handle_unhandled", err=str(result))
+    # Mot transaction cho phan con lai cua chu ky; cac target live da mo
+    # session duoc flush rieng trong handle. Flush loi khong duoc lam hong
+    # cycle: last_checked_at chua cap nhat thi tick sau check lai la an toan.
+    try:
+        await _flush_checks(checks)
+    except Exception as exc:  # noqa: BLE001
+        log.error("poller.flush_checks_failed", err=str(exc), count=len(checks))
 
 
 async def run() -> None:

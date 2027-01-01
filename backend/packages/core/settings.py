@@ -21,8 +21,10 @@ class Settings(BaseSettings):
     trusted_hosts: str = "streamkeeper.loc.cc,origin.streamkeeper.loc.cc,localhost,127.0.0.1,api"
     secret_key: str = "change-me"
     database_url: str | None = None
-    db_pool_size: int = 4
-    db_max_overflow: int = 4
+    # Pool 3+2 (tu 4+4): SQLite chi co 1 writer, pool lon chi nhan page-cache
+    # theo tung connection x 2 process (api+worker) va tranh khoa ghi.
+    db_pool_size: int = 3
+    db_max_overflow: int = 2
     sqlite_cache_size_kb: int = 4096
     sqlite_mmap_size_mb: int = 32
     default_language: str = "en"
@@ -92,6 +94,11 @@ class Settings(BaseSettings):
 
     # Reverse-proxy & Observability / Alerting
     trust_proxy_headers: bool = False
+    # Comma-separated CIDRs of the only peers allowed to assert proxy headers
+    # (CF-Connecting-IP / X-Forwarded-For / CF-IPCountry), e.g. the gateway
+    # container subnet "172.18.0.0/16,127.0.0.1/32". Empty keeps the legacy
+    # behaviour (any loopback/private peer). Set this to tighten.
+    trusted_proxy_cidrs: str = ""
     metrics_bearer_token: str = ""
     worker_heartbeat_path: str = "/data/tmp/.worker_heartbeat"
     alert_min_free_disk_gb: float = 2.0
@@ -178,7 +185,7 @@ class Settings(BaseSettings):
     # segment/s ma van tu dong cham lai ngay khi Telegram tra 429 dau tien.
     telegram_min_upload_interval: float = 0.35
     # So sendDocument chay song song. Moi luong la mot ket noi httpx (pool dung
-    # chung, max_connections=16 trong telegram_client.py). 4 luong + adaptive
+    # chung, max_connections=12 trong telegram_client.py). 4 luong + adaptive
     # pacing du tai cho 8-10 luong ghi hinh dong thoi ma van tu giam nhip khi 429.
     telegram_upload_concurrency: int = 4
     # Khi gap 429, nhip upload tu dong gian ra (x1.6, toi da 5s) roi giam dan
@@ -241,8 +248,9 @@ class Settings(BaseSettings):
     # Keep low: each prefetch is an outbound HTTPS transfer on a 1-core box.
     telegram_prefetch_segments: int = 2
     # Export MP4: so segment tai song song tu Telegram truoc khi chay ffmpeg.
-    # 4 luong du de nhanh ma van khong bao hoa CPU don / bang thong Telegram.
-    export_prewarm_concurrency: int = 4
+    # 2 luong (tu 4): export chay trong API 256m/0.75 CPU, prewarm tranh
+    # bang thong + TLS buffer voi playback; remux -c copy la IO-bound.
+    export_prewarm_concurrency: int = 2
     # --- Export I/O & encode tuning (TASK 2) -------------------------------
     # true: thu muc lam viec sk-export-* uu tien RAM disk (/dev/shm, tmpfs)
     # de giam nghe Disk I/O khi remux; tu fallback ve tempdir neu khong co
@@ -254,7 +262,7 @@ class Settings(BaseSettings):
     export_tmp_prefer_shm: bool = False
     # Hardware acceleration cho nhanh re-encode fallback (copy_audio=False):
     # "auto" = tu probe ffmpeg (nvenc -> qsv -> vaapi -> libx264),
-    # "off" = luon libx264 veryfast, hoac ten encoder cu the.
+    # "off" = luon libx264 superfast -threads 1, hoac ten encoder cu the.
     export_hwaccel: str = "auto"
     # Don thu muc scratch mo coi (phien da xong nhung thu muc con sot).
     scratch_sweep_interval_seconds: int = 1800
@@ -268,6 +276,9 @@ class Settings(BaseSettings):
     # Optional shared key sent via X-Resolver-Key to protect the Cloudflare Worker from public abuse.
     tiktok_worker_resolver_key: str = ""
     tiktok_managed_api_provider: str = ""
+    # Extra comma-separated CDN host suffixes allowed for TikTok stream URLs
+    # (e.g. ".newcdn.example"); built-in TikTok/ByteDance suffixes always apply.
+    tiktok_stream_host_suffixes: str = ""
     proxy_pool_strategy: str = "least_used"
     proxy_cooldown_seconds: float = 300.0
     captcha_solver_provider: str = "none"
@@ -300,6 +311,15 @@ class Settings(BaseSettings):
     # khong ton CPU (1.9% cho 3 phien). Tran that su la BANG THONG va toc do
     # upload len archive tier, khong phai RAM.
     recorder_max_concurrent_sessions: int = 8
+    # Tran rieng cho phien fallback FFmpeg (~40 MiB/phien do thuc te o tren):
+    # tong 8 phien chi an toan khi phan lon chay Rust transmuxer (~2-4
+    # MiB/luong). Recorder worker dung semaphore theo gia tri nay (getattr
+    # mac dinh 4) de 8 phien fallback cung luc khong OOM worker 448m.
+    recorder_ffmpeg_max_concurrent_sessions: int = 4
+    # Vong lien tiep khong tao segment moi (rendition reject/spawn 0 byte/cho
+    # slot ffmpeg) truoc khi ket thuc phien an toan thay vi giu slot vo han.
+    recorder_rendition_no_progress_max_rounds: int = 10
+    recorder_ffmpeg_slot_wait_timeout_seconds: float = 180.0
     recorder_probe_concurrency: int = 3
     # Recorder capture engine:
     #   "auto"   (default) -- use native Rust `streamkeeper-transmuxer` daemon (~2-4 MiB/stream)
@@ -437,6 +457,10 @@ class Settings(BaseSettings):
     poller_paused_interval_seconds: int = 300
     poller_tiered_enabled: bool = True
     poller_circuit_breaker_threshold: int = 5
+    # Timeout cho mot luot check-live (TikTok) trong poller; poller dung
+    # getattr mac dinh 30s. Du rong cho mang cham, du ngan de 1 target treo
+    # khong giu slot concurrency (5) qua lau lam tre cac target khac.
+    poller_check_live_timeout_seconds: float = 30.0
 
     # Retention & notifications
     retention_days: int = 7
@@ -478,6 +502,12 @@ class Settings(BaseSettings):
     # vao MOT transaction (xem events.py::_snapshots_for_user), khong can doi
     # thoi gian poll.
     sse_idle_interval_seconds: float = 10.0
+    # Tran subscriber SSE phia backend (gateway chi gioi han theo IP): tong
+    # 64 stream, 3 stream/user (vai tab/thiet bi). Stream moi vuot tran nhan
+    # 429 (theo user) / 503 (toan cuc); stream dang mo khong bi ngat.
+    # <= 0 = tat tran tuong ung (duong lui khi scale len box lon hon).
+    sse_max_subscribers_total: int = 64
+    sse_max_subscribers_per_user: int = 3
 
     # --- Do tin cậy postprocess: subprocess timeout & finalize retry ---------
     # ffprobe/thumbnail la lenh nho (doc metadata, giai ma 1 frame): 60s/120s
@@ -494,6 +524,15 @@ class Settings(BaseSettings):
     # (vi du Telegram 500 o segment 800/1800) khong con lam mat ban ghi.
     finalize_max_attempts: int = 5
     finalize_retry_delay_seconds: float = 30.0
+    # Retry finalize durable (Dot 2): next_retry_at persist trong DB, backoff
+    # mu base*2^attempt cap o max_delay, cong/tru jitter ratio; sweeper
+    # backend-agnostic quet moi sweep_interval, rieng sua upload Telegram
+    # giu nhip 900s. Cancel giua finalize hen lai sau cancel_delay giay.
+    finalize_retry_max_delay_seconds: float = 1800.0
+    finalize_retry_jitter_ratio: float = 0.25
+    finalize_cancel_retry_delay_seconds: float = 45.0
+    finalize_retry_sweep_interval_seconds: float = 30.0
+    telegram_reconcile_interval_seconds: float = 900.0
     # Phien "finalizing" co retry_count>0 ma progress khong cap nhat trong
     # khoang nay = worker da chet giua luot thu lai -> reconcile dua lai vao
     # hang doi. Phai > finalize_retry_delay_seconds.

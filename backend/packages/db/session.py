@@ -1,14 +1,20 @@
 """Async SQLAlchemy engine + session helpers."""
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import asyncio
+import random
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import TypeVar
 
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
+
+_T = TypeVar("_T")
 
 from packages.core.settings import get_settings
 
@@ -116,6 +122,51 @@ async def write_session_scope() -> AsyncIterator[AsyncSession]:
         raise
     finally:
         await session.close()
+
+
+def is_sqlite_busy_error(exc: BaseException) -> bool:
+    """True for SQLite lock contention worth retrying as a whole transaction.
+
+    Covers SQLITE_BUSY ("database is locked") and SQLITE_BUSY_SNAPSHOT
+    ("database is locked" raised on a DEFERRED read->write upgrade, which
+    busy_timeout does not cover). Only OperationalError qualifies; other
+    errors (integrity, programming) must surface immediately.
+    """
+    if not isinstance(exc, OperationalError):
+        return False
+    message = str(getattr(exc, "orig", exc)).lower()
+    return "locked" in message or "busy" in message
+
+
+async def retry_on_sqlite_busy(
+    factory: Callable[[], Awaitable[_T]],
+    *,
+    attempts: int = 3,
+    base_delay_seconds: float = 0.1,
+    max_delay_seconds: float = 1.0,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    rand: Callable[[], float] = random.random,
+) -> _T:
+    """Retry an idempotent DB unit of work on SQLite lock contention.
+
+    ``factory`` must open a FRESH transaction per call (e.g. a new
+    write_session_scope) and be safe to re-run after a rollback: the retry
+    replays the whole scope, never a single statement inside a stale
+    snapshot. Non-busy errors and cancellation propagate immediately.
+    """
+    total = max(1, int(attempts))
+    for attempt in range(total):
+        try:
+            return await factory()
+        except OperationalError as exc:
+            if attempt >= total - 1 or not is_sqlite_busy_error(exc):
+                raise
+            delay = min(
+                max_delay_seconds,
+                base_delay_seconds * (2**attempt),
+            ) * (0.5 + rand())
+            await sleep(delay)
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
@@ -272,9 +323,17 @@ async def ensure_schema_compatibility() -> None:
                     sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN storage_chat_id TEXT"))
                 if "storage_bot_token" not in cols:
                     sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN storage_bot_token TEXT"))
+                if "next_retry_at" not in cols:
+                    # Durable finalize retry (migration 0036); bootstrap keeps
+                    # older DB files working before Alembic runs.
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN next_retry_at TIMESTAMP WITH TIME ZONE"))
             if "worker_nodes" not in tables:
                 from packages.db.models import WorkerNode
                 WorkerNode.__table__.create(sync_conn, checkfirst=True)
+            else:
+                cols = [c["name"] for c in inspector.get_columns("worker_nodes")]
+                if "admin_tier" not in cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE worker_nodes ADD COLUMN admin_tier INTEGER"))
             from packages.db.models import EdgeNodeToken
             if "edge_node_tokens" not in tables:
                 EdgeNodeToken.__table__.create(sync_conn, checkfirst=True)
@@ -455,6 +514,12 @@ async def ensure_schema_compatibility() -> None:
                 sync_conn.execute(
                     sqlalchemy.text(
                         "CREATE INDEX IF NOT EXISTS idx_recording_sessions_target_created ON recording_sessions(target_id, created_at)"
+                    )
+                )
+                sync_conn.execute(
+                    sqlalchemy.text(
+                        "CREATE INDEX IF NOT EXISTS idx_recording_sessions_status_next_retry"
+                        " ON recording_sessions(status, next_retry_at)"
                     )
                 )
             if "recording_files" in tables:

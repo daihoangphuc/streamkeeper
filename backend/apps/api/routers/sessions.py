@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user, is_admin_user, is_owner_privileged
 from apps.api.schemas import SessionOut
+from apps.api.target_service import owner_exclusive_target_clause
 from packages.core.i18n import t
 from packages.core.timeutil import as_utc
 from packages.db.models import (
@@ -121,6 +122,8 @@ async def list_sessions_batch(
             select(RecordingSession, literal(None).label("ut"))
             .join(Target, Target.id == RecordingSession.target_id)
         )
+        if not is_owner_privileged(user):
+            stmt = stmt.where(~owner_exclusive_target_clause(user))
     elif is_admin_user(user):
         has_any_watcher = exists(
             select(literal(1))
@@ -183,13 +186,14 @@ async def get_session_detail(
 ):
     scope_val = scope if isinstance(scope, str) else "mine"
     if scope_val == "all" and is_admin_user(user):
-        row = (
-            await session.execute(
-                select(RecordingSession)
-                .join(Target, Target.id == RecordingSession.target_id)
-                .where(RecordingSession.id == session_id)
-            )
-        ).scalar_one_or_none()
+        stmt = (
+            select(RecordingSession)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .where(RecordingSession.id == session_id)
+        )
+        if not is_owner_privileged(user):
+            stmt = stmt.where(~owner_exclusive_target_clause(user))
+        row = (await session.execute(stmt)).scalar_one_or_none()
         if row is None:
             raise HTTPException(status_code=404, detail=t("error.session_not_found", request.state.lang))
         return SessionOut.from_model(row, include_internal=is_admin_user(user))

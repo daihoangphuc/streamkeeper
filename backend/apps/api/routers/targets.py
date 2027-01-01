@@ -40,6 +40,7 @@ from apps.api.target_service import (
     live_target_ids,
     mark_unreferenced_recordings_deleting,
     normalize_username,
+    owner_exclusive_target_clause,
     owned_target,
     purge_recordings,
     purge_recordings_for_targets,
@@ -569,6 +570,8 @@ async def list_targets(
                 .where(Target.status != "archived")
                 .order_by(Target.created_at)
             )
+            if not is_owner_privileged(user):
+                stmt = stmt.where(~owner_exclusive_target_clause(user))
         else:
             from sqlalchemy.orm import aliased
 

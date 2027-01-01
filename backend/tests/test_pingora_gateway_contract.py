@@ -30,14 +30,14 @@ def test_compose_reallocated_for_2cpu_1gb_and_pingora_gateway():
     # Rebalanced caps & new scalability knobs
     assert "${WORKER_MEM_LIMIT:-448m}" in base
     assert "${WORKER_PIDS_LIMIT:-256}" in base
-    assert "${API_MEM_LIMIT:-300m}" in base
+    assert "${API_MEM_LIMIT:-256m}" in base
     assert "${CADDY_MEM_LIMIT:-32m}" in base
     assert "${RECORDER_MAX_CONCURRENT_SESSIONS:-8}" in base
     assert "${MAX_TARGETS_PER_USER:-200}" in base
     assert "${HLS_SEGMENT_SECONDS:-8}" in base
 
     # Gateway (service caddy) receives SECRET_KEY & TRUSTED_HOSTS for in-process HMAC + host check
-    assert '"--limit-concurrency", "512", "--backlog", "512"' in base
+    assert '"--limit-concurrency", "128", "--backlog", "256"' in base
     assert 'GATEWAY_LISTEN: "0.0.0.0:80"' in base
     assert 'API_UPSTREAM: "api:8000"' in base
     assert "GATEWAY_THREADS: ${GATEWAY_THREADS:-1}" in base
@@ -67,6 +67,17 @@ def test_signing_vectors_match_rust_gateway_signing_module():
     exp = int(time.time()) + 3600
 
     assert signer.verify("tiktok/u/s/thumb.webp", str(exp), signer._sign("tiktok/u/s/thumb.webp", exp, False), False)
-    assert signer.verify_prefix("tiktok/u/s/seg_00005.ts", str(exp), signer._sign_prefix("tiktok/u/s", exp))
-    assert "prefix:{}:{exp_i}" in rust_signing
+    # Manifest-bound prefix grant verifies for segment siblings...
+    manifest_sig = signer._sign_prefix("tiktok/u/s", exp, manifest_name="index.m3u8")
+    assert signer.verify_prefix(
+        "tiktok/u/s/seg_00005.ts", str(exp), manifest_sig, manifest_name="index.m3u8"
+    )
+    assert signer.verify_prefix(
+        "tiktok/u/s/index.m3u8", str(exp), manifest_sig, manifest_name="index.m3u8"
+    )
+    # ...but bare prefix grants (p=1 without r/m) are rejected everywhere.
+    assert not signer.verify_prefix(
+        "tiktok/u/s/seg_00005.ts", str(exp), signer._sign_prefix("tiktok/u/s", exp)
+    )
+    assert "prefix:{prefix}:{exp_i}:manifest:{raw_m}" in rust_signing
     assert "{clean_key}:{exp_i}:" in rust_signing

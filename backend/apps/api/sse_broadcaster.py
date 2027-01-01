@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +18,7 @@ from sqlalchemy import literal, select
 from apps.api.auth import is_admin_user, is_configured_super_admin, is_owner_privileged
 from apps.api.export_jobs import export_jobs
 from apps.api.schemas import sanitize_public_error_text
+from apps.api.target_service import owner_exclusive_target_clause
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.core.timeutil import as_utc, utc_now
@@ -65,6 +66,9 @@ class SharedPollSnapshot:
     live_targets: set[UUID]
     deleting_files: list[tuple[UUID, int, int, str, str | None, UUID, UUID | None]]
     deleting_watchers: dict[UUID, set[UUID]]
+    # Targets watched only by owner-privileged accounts; hidden from regular
+    # admins even under scope=all (unless the admin also watches them).
+    owner_exclusive_target_ids: set[UUID] = field(default_factory=set)
 
 
 async def fetch_shared_poll_snapshot(active_users: set[UUID]) -> SharedPollSnapshot:
@@ -169,6 +173,30 @@ async def fetch_shared_poll_snapshot(active_users: set[UUID]) -> SharedPollSnaps
                 deleting_watchers.setdefault(rec_id, set()).add(watcher_uid)
         deleting_files = list(seen_deleting.values())
 
+        # Owner-exclusive targets among those about to be fanned out.
+        fanout_target_ids = {row[2] for row in merged_sessions} | set(live_targets) | {
+            row[5] for row in deleting_files
+        }
+        owner_exclusive_target_ids: set[UUID] = set()
+        if fanout_target_ids:
+            admin_emails = get_settings().admin_emails_set
+            watcher_rows = (
+                await session.execute(
+                    select(UserTarget.target_id, User.role, User.email)
+                    .join(User, User.id == UserTarget.user_id)
+                    .where(UserTarget.target_id.in_(fanout_target_ids))
+                )
+            ).all()
+            watchers_by_target: dict[UUID, list[bool]] = {}
+            for tid, role, email in watcher_rows:
+                is_owner = (role or "").strip().lower() == "owner" or (
+                    bool(email) and email.strip().lower() in admin_emails
+                )
+                watchers_by_target.setdefault(tid, []).append(is_owner)
+            owner_exclusive_target_ids = {
+                tid for tid, flags in watchers_by_target.items() if flags and all(flags)
+            }
+
     return SharedPollSnapshot(
         admin_user_ids=admin_user_ids,
         privileged_user_ids=privileged_user_ids,
@@ -180,6 +208,7 @@ async def fetch_shared_poll_snapshot(active_users: set[UUID]) -> SharedPollSnaps
         live_targets=live_targets,
         deleting_files=deleting_files,
         deleting_watchers=deleting_watchers,
+        owner_exclusive_target_ids=owner_exclusive_target_ids,
     )
 
 
@@ -195,10 +224,17 @@ def slice_snapshot_for_user(
     if user_id not in shared.found_user_ids or user_id in shared.suspended_user_ids:
         return [], set(), []
     if scope == "all" and user_id in shared.admin_user_ids:
-        deleting_rows = [row[:5] for row in shared.deleting_files]
+        hidden: set[UUID] = set()
+        if user_id not in shared.privileged_user_ids:
+            hidden = shared.owner_exclusive_target_ids - shared.user_targets.get(user_id, set())
+        deleting_rows = [row[:5] for row in shared.deleting_files if row[5] not in hidden]
         has_deleting = bool(deleting_rows)
-        rows = [(*row, has_deleting) for row in shared.all_sessions[:RECENT_SESSION_LIMIT]]
-        return rows, set(shared.live_targets), deleting_rows
+        rows = [
+            (*row, has_deleting)
+            for row in shared.all_sessions
+            if row[2] not in hidden
+        ][:RECENT_SESSION_LIMIT]
+        return rows, set(shared.live_targets) - hidden, deleting_rows
 
     owned = shared.user_targets.get(user_id, set())
     active_owned = shared.user_active_targets.get(user_id, owned)
@@ -228,7 +264,7 @@ async def _is_admin_in_session(session, user_id: UUID) -> bool:
     return u is not None and is_admin_user(u)
 
 
-async def _snapshot_rows(user_id: UUID, is_admin: bool, session):
+async def _snapshot_rows(user_id: UUID, is_admin: bool, session, user: User | None = None):
     """Most-recent sessions query body, using caller-supplied session/is_admin."""
     if is_admin:
         del_stmt = (
@@ -273,6 +309,10 @@ async def _snapshot_rows(user_id: UUID, is_admin: bool, session):
             .order_by(RecordingSession.created_at.desc())
             .limit(RECENT_SESSION_LIMIT)
         )
+        if user is not None and not is_owner_privileged(user):
+            stmt = stmt.join(Target, Target.id == RecordingSession.target_id).where(
+                ~owner_exclusive_target_clause(user)
+            )
     else:
         stmt = (
             select(*base_cols)
@@ -285,10 +325,12 @@ async def _snapshot_rows(user_id: UUID, is_admin: bool, session):
     return (await session.execute(stmt)).all()
 
 
-async def _live_target_ids(user_id: UUID, is_admin: bool, session) -> set[UUID]:
+async def _live_target_ids(user_id: UUID, is_admin: bool, session, user: User | None = None) -> set[UUID]:
     """Live-target query body, using caller-supplied session/is_admin."""
     if is_admin:
         stmt = select(Target.id).where(Target.is_live.is_(True))
+        if user is not None and not is_owner_privileged(user):
+            stmt = stmt.where(~owner_exclusive_target_clause(user))
     else:
         stmt = (
             select(Target.id)
@@ -298,7 +340,7 @@ async def _live_target_ids(user_id: UUID, is_admin: bool, session) -> set[UUID]:
     return set((await session.execute(stmt)).scalars().all())
 
 
-async def _deleting_rows(user_id: UUID, is_admin: bool, session):
+async def _deleting_rows(user_id: UUID, is_admin: bool, session, user: User | None = None):
     """Deleting-recordings query body, using caller-supplied session/is_admin."""
     base_cols = (
         RecordingFile.id,
@@ -309,6 +351,12 @@ async def _deleting_rows(user_id: UUID, is_admin: bool, session):
     )
     if is_admin:
         stmt = select(*base_cols).where(RecordingFile.state == "deleting")
+        if user is not None and not is_owner_privileged(user):
+            stmt = (
+                stmt.join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .join(Target, Target.id == RecordingSession.target_id)
+                .where(~owner_exclusive_target_clause(user))
+            )
     else:
         stmt = (
             select(*base_cols)
@@ -330,17 +378,18 @@ async def snapshots_for_user(user_id: UUID):
     deleting_rows = []
     errors: dict[str, str] = {}
     async with session_scope() as session:
-        is_admin = await _is_admin_in_session(session, user_id)
+        user = await session.get(User, user_id)
+        is_admin = user is not None and is_admin_user(user)
         try:
-            rows = await _snapshot_rows(user_id, is_admin, session)
+            rows = await _snapshot_rows(user_id, is_admin, session, user=user)
         except Exception as exc:  # noqa: BLE001
             errors["snapshot"] = str(exc)
         try:
-            live_target_ids = await _live_target_ids(user_id, is_admin, session)
+            live_target_ids = await _live_target_ids(user_id, is_admin, session, user=user)
         except Exception as exc:  # noqa: BLE001
             errors["live"] = str(exc)
         try:
-            deleting_rows = await _deleting_rows(user_id, is_admin, session)
+            deleting_rows = await _deleting_rows(user_id, is_admin, session, user=user)
         except Exception as exc:  # noqa: BLE001
             errors["deleting"] = str(exc)
     return rows, live_target_ids, deleting_rows, errors
@@ -351,9 +400,10 @@ async def compat_snapshot(user_id: UUID, is_admin: bool | None = None, session=N
     if session is None:
         async with session_scope() as owned:
             return await compat_snapshot(user_id, is_admin=is_admin, session=owned)
+    user = await session.get(User, user_id)
     if is_admin is None:
-        is_admin = await _is_admin_in_session(session, user_id)
-    return await _snapshot_rows(user_id, is_admin, session)
+        is_admin = user is not None and is_admin_user(user)
+    return await _snapshot_rows(user_id, is_admin, session, user=user)
 
 
 class UploadStartTimes(dict):
@@ -384,6 +434,20 @@ class UploadStartTimes(dict):
         return default
 
 
+class SSESubscriberLimitError(Exception):
+    """Raised when a new SSE stream would exceed a subscriber cap.
+
+    ``scope`` is ``"per_user"`` (this user already holds the maximum number
+    of streams -> HTTP 429) or ``"total"`` (server-wide cap -> HTTP 503).
+    Existing streams are never disconnected to make room.
+    """
+
+    def __init__(self, scope: str, limit: int) -> None:
+        super().__init__(f"SSE subscriber limit reached ({scope}={limit})")
+        self.scope = scope
+        self.limit = limit
+
+
 class SSEBroadcaster:
     def __init__(self) -> None:
         self._subscribers: dict[asyncio.Queue, UUID] = {}
@@ -398,6 +462,20 @@ class SSEBroadcaster:
         return len(self._subscribers)
 
     def subscribe(self, user_id: UUID, *, scope: str = "mine") -> asyncio.Queue:
+        # Backend caps (the gateway only limits per IP): each subscriber is a
+        # long-lived connection + queue + snapshot share on a 256m/0.75-CPU
+        # API. Defaults 64 total / 3 per user; <= 0 disables a cap. The
+        # per-user check runs first so a user with too many tabs gets the
+        # actionable 429 even when the server is also full.
+        settings = get_settings()
+        per_user_cap = int(getattr(settings, "sse_max_subscribers_per_user", 3) or 0)
+        if per_user_cap > 0:
+            held = sum(1 for uid in self._subscribers.values() if uid == user_id)
+            if held >= per_user_cap:
+                raise SSESubscriberLimitError("per_user", per_user_cap)
+        total_cap = int(getattr(settings, "sse_max_subscribers_total", 64) or 0)
+        if total_cap > 0 and len(self._subscribers) >= total_cap:
+            raise SSESubscriberLimitError("total", total_cap)
         q: asyncio.Queue = asyncio.Queue(maxsize=32)
         self._subscribers[q] = user_id
         self._subscriber_scopes[q] = "all" if scope == "all" else "mine"

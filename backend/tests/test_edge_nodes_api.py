@@ -777,7 +777,7 @@ def test_recommended_claim_poll_interval_staggers_paas_behind_vps():
     client = NodeAuthTestClient(app)
     suffix = uuid.uuid4().hex[:6]
 
-    # 1) Regular VPS/SSH node always receives 1.5s priority polling
+    # 1) Regular VPS/SSH node always receives 3s priority polling
     vps_name = f"edge-vps-{suffix}"
     reg_vps = client.post(
         "/api/v1/nodes/register",
@@ -790,7 +790,7 @@ def test_recommended_claim_poll_interval_staggers_paas_behind_vps():
         },
     )
     assert reg_vps.status_code == 200
-    assert reg_vps.json()["claim_poll_interval_seconds"] == 1.5
+    assert reg_vps.json()["claim_poll_interval_seconds"] == 3.0
 
     hb_vps = client.post(
         "/api/v1/nodes/heartbeat",
@@ -803,7 +803,7 @@ def test_recommended_claim_poll_interval_staggers_paas_behind_vps():
         },
     )
     assert hb_vps.status_code == 200
-    assert hb_vps.json()["claim_poll_interval_seconds"] == 1.5
+    assert hb_vps.json()["claim_poll_interval_seconds"] == 3.0
 
     # 2) Two PaaS nodes (by name / Northflank hostname) stagger strictly behind VPS (+3s step)
     nf1_name = f"edge-nf-{suffix}-a"

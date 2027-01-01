@@ -340,17 +340,99 @@ pub async fn list_init_files(sdir: &Path) -> Vec<String> {
     names
 }
 
+/// Outcome of one retained flush pass.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FlushOutcome {
+    /// Fully flushed; the directory is safe to delete.
+    Done,
+    /// Transient failure / FloodWait; retry after the given seconds.
+    Retry(f64),
+    /// Master permanently rejected the session (ownership lost, terminal
+    /// state, manifest missing). The local tail may be the only copy of
+    /// that footage, so quarantine the directory for manual recovery
+    /// instead of deleting it.
+    Quarantine,
+}
+
+/// Session IDs with a retained marker under `scratch_dir` (for heartbeat).
+/// Quarantined directories are excluded: master has already rejected them.
+pub async fn retained_session_ids(scratch_dir: &Path) -> Vec<String> {
+    let mut ids = Vec::new();
+    let Ok(mut rd) = tokio::fs::read_dir(scratch_dir).await else {
+        return ids;
+    };
+    while let Ok(Some(entry)) = rd.next_entry().await {
+        if !entry.file_type().await.is_ok_and(|ft| ft.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.contains(".quarantine") {
+            continue;
+        }
+        if let Some(marker) = load_retained_marker(&entry.path()).await {
+            ids.push(marker.session_id);
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Rename a retained directory aside (`<name>.quarantine-<unix_secs>`)
+/// instead of deleting footage master no longer accepts. Returns false if
+/// the rename failed (caller leaves the directory in place).
+pub async fn quarantine_retained_dir(sdir: &Path) -> bool {
+    let Some(file_name) = sdir.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let Some(parent) = sdir.parent() else {
+        return false;
+    };
+    let stamp = unix_timestamp_secs() as u64;
+    for attempt in 0..100u32 {
+        let suffix = if attempt == 0 {
+            format!(".quarantine-{stamp}")
+        } else {
+            format!(".quarantine-{stamp}-{attempt}")
+        };
+        let dest = parent.join(format!("{file_name}{suffix}"));
+        if tokio::fs::try_exists(&dest).await.unwrap_or(false) {
+            continue;
+        }
+        match tokio::fs::rename(sdir, &dest).await {
+            Ok(()) => {
+                warn!(
+                    from = %sdir.display(),
+                    to = %dest.display(),
+                    "retained_session_quarantined"
+                );
+                return true;
+            }
+            Err(err) => {
+                warn!(
+                    dir = %sdir.display(),
+                    error = %err,
+                    "retained_quarantine_rename_failed"
+                );
+                return false;
+            }
+        }
+    }
+    false
+}
+
 /// Flush one retained session directory: upload remaining `init*.mp4` + `.ts`/`.m4s` segments,
 /// `index.m3u8`, and `finish-job`.
 ///
-/// Returns `(completed_and_safe_to_delete, retry_after_if_429)`.
+/// Returns a [`FlushOutcome`]: delete only on `Done`, quarantine on
+/// permanent rejection so the local tail is never silently destroyed.
 pub async fn flush_retained_dir(
     client: &MasterClient,
     node_name: &str,
     sdir: &Path,
-) -> (bool, f64) {
+) -> FlushOutcome {
     let Some(mut marker) = load_retained_marker(sdir).await else {
-        return (false, 0.0);
+        return FlushOutcome::Retry(0.0);
     };
     let session_id = marker.session_id.clone();
     let original_created_at = marker.created_at;
@@ -377,15 +459,15 @@ pub async fn flush_retained_dir(
                 }
             }
             UploadOutcome::Flood(retry_after) => {
-                return (false, retry_after);
+                return FlushOutcome::Retry(retry_after);
             }
             UploadOutcome::Terminal(code) => {
                 warn!(
                     session_id = %session_id,
                     status = code,
-                    "retained_session_permanently_rejected_reclaiming"
+                    "retained_session_permanently_rejected_quarantining"
                 );
-                return (true, 0.0);
+                return FlushOutcome::Quarantine;
             }
             UploadOutcome::Fail => {
                 consecutive_fails += 1;
@@ -395,7 +477,7 @@ pub async fn flush_retained_dir(
                         consecutive_fails = consecutive_fails,
                         "retained_flush_paused_after_consecutive_failures"
                     );
-                    return (false, 0.0);
+                    return FlushOutcome::Retry(0.0);
                 }
             }
         }
@@ -404,7 +486,7 @@ pub async fn flush_retained_dir(
         .iter()
         .any(|n| !marker.init_files.contains_key(n))
     {
-        return (false, 0.0);
+        return FlushOutcome::Retry(0.0);
     }
 
     let local_segs = list_media_segments(sdir).await;
@@ -430,16 +512,16 @@ pub async fn flush_retained_dir(
                 }
             }
             UploadOutcome::Flood(retry_after) => {
-                return (false, retry_after);
+                return FlushOutcome::Retry(retry_after);
             }
             UploadOutcome::Terminal(code) => {
                 warn!(
                     session_id = %session_id,
                     status = code,
                     unuploaded_segments = local_segs.iter().filter(|s| !marker.segments.contains_key(*s)).count(),
-                    "retained_session_permanently_rejected_reclaiming"
+                    "retained_session_permanently_rejected_quarantining"
                 );
-                return (true, 0.0);
+                return FlushOutcome::Quarantine;
             }
             UploadOutcome::Fail => {
                 consecutive_fails += 1;
@@ -449,14 +531,14 @@ pub async fn flush_retained_dir(
                         consecutive_fails = consecutive_fails,
                         "retained_flush_paused_after_consecutive_failures"
                     );
-                    return (false, 0.0);
+                    return FlushOutcome::Retry(0.0);
                 }
             }
         }
     }
 
     if local_segs.iter().any(|s| !marker.segments.contains_key(s)) {
-        return (false, 0.0);
+        return FlushOutcome::Retry(0.0);
     }
 
     let playlist = sdir.join("index.m3u8");
@@ -487,14 +569,14 @@ pub async fn flush_retained_dir(
                     Duration::from_secs(30),
                 )
                 .await;
-            return (true, 0.0);
+            return FlushOutcome::Quarantine;
         }
 
         let manifest_content = match tokio::fs::read_to_string(&playlist).await {
             Ok(content) => content,
             Err(err) => {
                 warn!(session_id = %session_id, error = %err, "retained_manifest_error");
-                return (false, 0.0);
+                return FlushOutcome::Retry(0.0);
             }
         };
 
@@ -514,7 +596,7 @@ pub async fn flush_retained_dir(
             Err(err) => {
                 let snippet: String = err.to_string().chars().take(200).collect();
                 warn!(session_id = %session_id, error = %snippet, "retained_manifest_error");
-                return (false, 0.0);
+                return FlushOutcome::Retry(0.0);
             }
         };
 
@@ -522,7 +604,7 @@ pub async fn flush_retained_dir(
         let code = status.as_u16();
         let body = resp.text().await.unwrap_or_default();
         if code == 429 {
-            return (false, parse_retry_after_from_body(&body, 0.0));
+            return FlushOutcome::Retry(parse_retry_after_from_body(&body, 0.0));
         }
         if !status.is_success() {
             let detail: String = body.chars().take(200).collect();
@@ -531,9 +613,9 @@ pub async fn flush_retained_dir(
                     session_id = %session_id,
                     status = code,
                     detail = %detail,
-                    "retained_manifest_permanently_rejected_reclaiming"
+                    "retained_manifest_permanently_rejected_quarantining"
                 );
-                return (true, 0.0);
+                return FlushOutcome::Quarantine;
             }
             warn!(
                 session_id = %session_id,
@@ -541,7 +623,7 @@ pub async fn flush_retained_dir(
                 detail = %detail,
                 "retained_manifest_rejected"
             );
-            return (false, 0.0);
+            return FlushOutcome::Retry(0.0);
         }
 
         marker.manifest_uploaded = true;
@@ -577,14 +659,14 @@ pub async fn flush_retained_dir(
         .await
     {
         Ok(r) => r,
-        Err(_) => return (false, 0.0),
+        Err(_) => return FlushOutcome::Retry(0.0),
     };
 
     let status = resp.status();
     let code = status.as_u16();
     let body = resp.text().await.unwrap_or_default();
     if code == 429 {
-        return (false, parse_retry_after_from_body(&body, 0.0));
+        return FlushOutcome::Retry(parse_retry_after_from_body(&body, 0.0));
     }
     if status.is_success() {
         info!(
@@ -593,7 +675,7 @@ pub async fn flush_retained_dir(
             size_bytes = total_bytes,
             "retained_session_flushed"
         );
-        return (true, 0.0);
+        return FlushOutcome::Done;
     }
 
     let detail: String = body.chars().take(200).collect();
@@ -602,9 +684,9 @@ pub async fn flush_retained_dir(
             session_id = %session_id,
             status = code,
             detail = %detail,
-            "retained_finish_job_permanently_rejected_reclaiming"
+            "retained_finish_job_permanently_rejected_quarantining"
         );
-        return (true, 0.0);
+        return FlushOutcome::Quarantine;
     }
     warn!(
         session_id = %session_id,
@@ -612,7 +694,7 @@ pub async fn flush_retained_dir(
         detail = %detail,
         "retained_finish_job_rejected"
     );
-    (false, 0.0)
+    FlushOutcome::Retry(0.0)
 }
 
 /// Maximum age for orphaned `export-*` scratch directories before automatic reclaim (2 hours).
@@ -680,6 +762,25 @@ pub async fn sweep_retained_once_excluding(
     }
 
     for sdir in subdirs {
+        let dir_name = sdir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if dir_name.contains(".quarantine") {
+            // Quarantined footage is kept for manual recovery, bounded by
+            // the same max age as retained dirs so disk cannot leak forever.
+            if let Some(marker) = load_retained_marker(&sdir).await {
+                let age = (unix_timestamp_secs() - marker.created_at).max(0.0);
+                if age > RETAINED_MAX_AGE_SECONDS {
+                    warn!(
+                        session_id = %marker.session_id,
+                        "retained_quarantine_expired_reclaiming"
+                    );
+                    let _ = tokio::fs::remove_dir_all(&sdir).await;
+                }
+            }
+            continue;
+        }
         let Some(marker) = load_retained_marker(&sdir).await else {
             continue;
         };
@@ -699,17 +800,25 @@ pub async fn sweep_retained_once_excluding(
             continue;
         }
 
-        let (done, retry_after) = flush_retained_dir(client, node_name, &sdir).await;
-        if done {
-            let _ = tokio::fs::remove_dir_all(&sdir).await;
-        } else if retry_after > 0.0 {
-            let pause = flood_gate.record_flood(retry_after);
-            warn!(
-                session_id = %marker.session_id,
-                pause_seconds = (pause * 10.0).round() / 10.0,
-                "retained_flush_paused_flood"
-            );
-            break;
+        match flush_retained_dir(client, node_name, &sdir).await {
+            FlushOutcome::Done => {
+                let _ = tokio::fs::remove_dir_all(&sdir).await;
+            }
+            FlushOutcome::Quarantine => {
+                // Ownership lost / terminal rejection: never delete the
+                // only local copy of the tail on master's word alone.
+                let _ = quarantine_retained_dir(&sdir).await;
+            }
+            FlushOutcome::Retry(retry_after) if retry_after > 0.0 => {
+                let pause = flood_gate.record_flood(retry_after);
+                warn!(
+                    session_id = %marker.session_id,
+                    pause_seconds = (pause * 10.0).round() / 10.0,
+                    "retained_flush_paused_flood"
+                );
+                break;
+            }
+            FlushOutcome::Retry(_) => {}
         }
     }
 }
@@ -829,5 +938,48 @@ mod tests {
             .await
             .expect("write bad");
         assert!(load_retained_marker(dir.path()).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn retained_ids_scan_and_quarantine_preserves_footage() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let sid = Uuid::new_v4().to_string();
+        let sdir = scratch.path().join(&sid);
+        tokio::fs::create_dir_all(&sdir).await.expect("mkdir");
+        tokio::fs::write(sdir.join("seg_00000.ts"), b"footage")
+            .await
+            .expect("segment");
+        save_retained_state(
+            &sdir,
+            &sid,
+            "edge-test-01",
+            &BTreeMap::new(),
+            60,
+            None,
+            None,
+            "flood wait",
+            false,
+            None,
+        )
+        .await
+        .expect("marker");
+
+        assert_eq!(retained_session_ids(scratch.path()).await, vec![sid.clone()]);
+
+        assert!(quarantine_retained_dir(&sdir).await);
+        assert!(!sdir.exists());
+        // Quarantined dirs are no longer reported as retained, but the
+        // footage itself survives for manual recovery.
+        assert!(retained_session_ids(scratch.path()).await.is_empty());
+        let mut found_segment = false;
+        let mut rd = tokio::fs::read_dir(scratch.path()).await.expect("read scratch");
+        while let Some(entry) = rd.next_entry().await.expect("entry") {
+            if entry.file_name().to_string_lossy().contains(".quarantine")
+                && entry.path().join("seg_00000.ts").exists()
+            {
+                found_segment = true;
+            }
+        }
+        assert!(found_segment);
     }
 }

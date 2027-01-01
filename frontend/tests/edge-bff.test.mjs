@@ -2347,21 +2347,31 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           }),
           geoEnv,
         );
-        assert.equal(badUnlock.status, 451);
+        assert.equal(badUnlock.status, 451, "GET geo-unlock (secret in query) is rejected");
+        const badPostUnlock = await w.default.fetch(
+          new Request("https://app.example.com/bff/geo-unlock", {
+            method: "POST",
+            headers: { "CF-IPCountry": "VN", "Content-Type": "application/json" },
+            body: JSON.stringify({ key: "wrong-key" }),
+          }),
+          geoEnv,
+        );
+        assert.equal(badPostUnlock.status, 451);
 
         // (f) Valid unlock key sets HttpOnly __Host-sk_geo_bypass cookie & redirects to /login
         const goodUnlock = await w.default.fetch(
-          new Request(
-            `https://app.example.com/bff/geo-unlock?key=${encodeURIComponent(geoEnv.GEO_BYPASS_SECRET)}`,
-            { headers: { "CF-IPCountry": "VN" } },
-          ),
+          new Request("https://app.example.com/bff/geo-unlock", {
+            method: "POST",
+            headers: { "CF-IPCountry": "VN", "Content-Type": "application/json" },
+            body: JSON.stringify({ key: geoEnv.GEO_BYPASS_SECRET }),
+          }),
           geoEnv,
         );
-        assert.equal(goodUnlock.status, 302);
-        assert.equal(goodUnlock.headers.get("location"), "https://app.example.com/login");
+        assert.equal(goodUnlock.status, 200);
         assert.equal(goodUnlock.headers.get("referrer-policy"), "no-referrer");
         const setCookie = goodUnlock.headers.get("set-cookie") || "";
-        assert.match(setCookie, /__Host-sk_geo_bypass=\d+\.[a-f0-9]{64}/);
+        assert.match(setCookie, /__Host-sk_geo_bypass=\d+\.[a-f0-9]{32}\.[a-f0-9]{64}/);
+        assert.match(setCookie, /Max-Age=604800/, "geo bypass cookie is 7 days");
         const cookiePair = setCookie.split(";")[0];
 
         // (g) Subsequent VN request with valid bypass cookie passes & signs X-SK-Geo-Bypass for origin
@@ -3624,13 +3634,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
             "https://pl999999.effectivegatecpm.com/abcdef1234567890/invoke.js",
         };
         const unlockRes = await w.default.fetch(
-          new Request(
-            `https://streamkeeper.loc.cc/bff/geo-unlock?key=${geoAdsEnv.GEO_BYPASS_SECRET}`,
-            { headers: { "CF-IPCountry": "VN" } },
-          ),
+          new Request("https://streamkeeper.loc.cc/bff/geo-unlock", {
+            method: "POST",
+            headers: { "CF-IPCountry": "VN", "Content-Type": "application/json" },
+            body: JSON.stringify({ key: geoAdsEnv.GEO_BYPASS_SECRET }),
+          }),
           geoAdsEnv,
         );
-        assert.equal(unlockRes.status, 302);
+        assert.equal(unlockRes.status, 200);
         const geoCookie = (unlockRes.headers.get("set-cookie") || "").split(";")[0];
         assert.match(geoCookie, /^__Host-sk_geo_bypass=/);
 

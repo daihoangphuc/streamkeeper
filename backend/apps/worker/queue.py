@@ -6,15 +6,18 @@ import time
 
 from packages.core.settings import get_settings
 
-# Neu mot job khong bao cao hoat dong (touch/ack) trong khoang nay thi coi nhu
-# tien trinh xu ly da chet giua chung va CHO PHEP dua lai vao hang doi. Truoc
-# day day la hang so 3600 tinh tu luc put: mot finalize dai hon 1h (stream dai,
-# Telegram cham nhip) bi key het han GIUA CHUNG va bi chay hai lan dong thoi.
-# Bay gio key duoc touch moi lan progress duoc ghi, nen "stale" nghia thuc su
-# la "khong co hoat dong nao" -- mot job khoe khong bao gio bi coi la mo coi.
-# Khong co van nay, mot lan huy task dung sai thoi diem se lam session do
-# KHONG BAO GIO duoc finalize lai nua (khoa vinh vien vi key con ket trong
-# _queued).
+# Dedup key phan biet hai trang thai:
+# - QUEUED: job van nam trong asyncio.Queue, chua ai nhan. Key KHONG het han
+#   theo thoi gian: job cho lau hon queue_stale_key_seconds (concurrency=1,
+#   hang doi dai) truoc day bi enqueue ban sao va chay hai lan. Job queued chi
+#   mat khi consumer nhan no (mark_running), ack, reset(), hoac process chet
+#   (queue object chet theo) -- khong co duong nao lam key queued mo coi trong
+#   khi item van con trong hang doi.
+# - RUNNING: job dang chay, key duoc touch moi lan progress duoc ghi. Chi
+#   trang thai nay moi het han sau queue_stale_key_seconds khong touch: tien
+#   trinh xu ly chet giua chung thi khong ai touch/ack, key tu nhien de
+#   reconcile/sweeper dua lai vao hang doi. Mot job khoe (progress moi ~2s)
+#   khong bao gio bi coi la mo coi.
 
 
 def _stale_key_seconds() -> float:
@@ -29,10 +32,11 @@ class FinalizeQueue(asyncio.Queue[tuple[str, str] | str]):
 
     def __init__(self, maxsize: int = 32) -> None:
         super().__init__(maxsize=maxsize)
-        # key -> thoi diem monotonic lan CUOI CUNG key duoc xac nhan con song
-        # (put hoac touch). Truoc day la mot set nen khong the phan biet "dang
-        # cho xu ly" voi "ket vinh vien".
+        # key -> monotonic luc put. Khong het han theo thoi gian (xem tren).
         self._queued: dict[tuple[str, str], float] = {}
+        # key -> monotonic lan touch cuoi khi dang chay. Het han sau
+        # queue_stale_key_seconds khong touch.
+        self._running: dict[tuple[str, str], float] = {}
 
     def _normalize_key(
         self, kind_or_id: str | tuple[str, str], id_val: str | None = None
@@ -47,14 +51,33 @@ class FinalizeQueue(asyncio.Queue[tuple[str, str] | str]):
         return ("finalize", s), s
 
     def _is_held(self, key: tuple[str, str]) -> bool:
-        held_at = self._queued.get(key)
+        if key in self._queued:
+            return True
+        held_at = self._running.get(key)
         if held_at is None:
             return False
         if time.monotonic() - held_at >= _stale_key_seconds():
-            # Khoa mo coi: nha ra de lan reconcile ke tiep cuu duoc session.
-            self._queued.pop(key, None)
+            # Job dang chay nhung khong touch qua lau: coi nhu chet, nha khoa
+            # de sweeper cuu duoc session. Claim CAS o tang DB van chan chay
+            # song song neu job cu thuc ra con song.
+            self._running.pop(key, None)
             return False
         return True
+
+    def is_held(self, kind_or_id: str | tuple[str, str], id_val: str | None = None) -> bool:
+        """True neu da co ban sao queued/running cua job nay.
+
+        Cho phep caller phan biet put_unique=False do trung lap (khong can
+        lam gi) voi do hang doi day (can sweeper thu lai sau).
+        """
+        key, _ = self._normalize_key(kind_or_id, id_val)
+        return self._is_held(key)
+
+    def mark_running(self, kind_or_id: str | tuple[str, str], id_val: str | None = None) -> None:
+        """Consumer goi ngay khi nhan job: queued -> running (bat dau tinh stale)."""
+        key, _ = self._normalize_key(kind_or_id, id_val)
+        self._queued.pop(key, None)
+        self._running[key] = time.monotonic()
 
     def touch(self, kind_or_id: str | tuple[str, str], id_val: str | None = None) -> None:
         """Xac nhan job dang chay va khoe, gia han them thoi gian stale.
@@ -65,7 +88,10 @@ class FinalizeQueue(asyncio.Queue[tuple[str, str] | str]):
         touch -> key tu nhien sau queue_stale_key_seconds.
         """
         key, _ = self._normalize_key(kind_or_id, id_val)
-        if key in self._queued:
+        if key in self._running:
+            self._running[key] = time.monotonic()
+        elif key in self._queued:
+            # Consumer chua goi mark_running (duong cu): van ghi nhan hoat dong.
             self._queued[key] = time.monotonic()
 
     async def put_unique(
@@ -87,7 +113,10 @@ class FinalizeQueue(asyncio.Queue[tuple[str, str] | str]):
 
     def ack(self, kind_or_id: str | tuple[str, str], id_val: str | None = None) -> None:
         key, _ = self._normalize_key(kind_or_id, id_val)
-        self._queued.pop(key, None)
+        # Only the running key is ours to clear: a duplicate enqueued after
+        # this job's running key went stale owns the _queued entry, and
+        # popping it would let a third copy enqueue behind it.
+        self._running.pop(key, None)
 
     def reset(self) -> None:
         """Xoa toan bo trang thai dedup.
@@ -97,6 +126,7 @@ class FinalizeQueue(asyncio.Queue[tuple[str, str] | str]):
         chan viec dua lai vao hang doi.
         """
         self._queued.clear()
+        self._running.clear()
 
 
 finalize_queue = FinalizeQueue(maxsize=max(1, get_settings().finalize_queue_maxsize))

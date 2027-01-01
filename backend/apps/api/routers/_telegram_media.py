@@ -75,7 +75,11 @@ _evict_busy = False
 _EVICTION_MIN_INTERVAL_SECONDS = 300.0
 _last_evict_at = 0.0
 _last_baseline_at = 0.0
-_BASELINE_REFRESH_SECONDS = 600.0
+# 3600s (tu 600s): counter da cap nhat qua register/unregister nen quet
+# toan cay chi de sua drift (file bi xoa ngoai process); 10 phut/lan la
+# I/O + CPU vo ich tren box 1 GiB. Drift toi da 1h chi lam eviction som/
+# muon mot chut, khong anh huong dung dan phat lai.
+_BASELINE_REFRESH_SECONDS = 3600.0
 _PREFETCH_TASKS: set[asyncio.Task] = set()
 _PREFETCH_TASKS_BY_PREFIX: dict[str, set[asyncio.Task]] = {}
 _PLAYBACK_WARM_TASKS: dict[str, asyncio.Task] = {}
@@ -84,6 +88,10 @@ _SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _AHEAD_WARM_TASKS: dict[str, tuple[int, asyncio.Task]] = {}
 _ACTIVE_VIEWER_AT: dict[str, float] = {}
 _ACTIVE_VIEWER_TTL_SECONDS = 30.0
+# Hard cap so the dict cannot grow monotonically over months of distinct
+# recordings viewed once (entries were only removed when the same prefix
+# was re-checked after the TTL).
+_ACTIVE_VIEWER_AT_MAX = 4096
 _DB_PERSIST_TASKS: set[asyncio.Task] = set()
 _DB_PERSIST_TASKS_MAX = 32
 # F19a: jittered backoff schedule for background file_path persist retries.
@@ -203,9 +211,31 @@ def _task_owns_target_inflight(
     return False
 
 
+def _prune_active_viewers(now: float | None = None) -> None:
+    """Drop expired viewer entries; enforce the hard cap oldest-first.
+
+    Called from the eviction pass (event-loop thread, same thread that
+    notes activity) and whenever noting activity crosses the cap, so the
+    dict stays bounded even if eviction never runs.
+    """
+    if not _ACTIVE_VIEWER_AT:
+        return
+    cutoff = (time.monotonic() if now is None else now) - _ACTIVE_VIEWER_TTL_SECONDS
+    expired = [prefix for prefix, ts in _ACTIVE_VIEWER_AT.items() if ts <= cutoff]
+    for prefix in expired:
+        _ACTIVE_VIEWER_AT.pop(prefix, None)
+    overflow = len(_ACTIVE_VIEWER_AT) - _ACTIVE_VIEWER_AT_MAX
+    if overflow > 0:
+        oldest = sorted(_ACTIVE_VIEWER_AT.items(), key=lambda item: item[1])[:overflow]
+        for prefix, _ts in oldest:
+            _ACTIVE_VIEWER_AT.pop(prefix, None)
+
+
 def _note_viewer_activity(prefix: str) -> None:
     if prefix:
         _ACTIVE_VIEWER_AT[prefix] = time.monotonic()
+        if len(_ACTIVE_VIEWER_AT) > _ACTIVE_VIEWER_AT_MAX:
+            _prune_active_viewers()
 
 
 def _prefix_has_active_viewer(prefix: str) -> bool:
@@ -952,11 +982,15 @@ def _evict_cache_sync(
     files.sort(key=lambda x: x[1])  # oldest accessed first
     target_size = limit_bytes * 0.8
     cache_root = os.path.abspath(cache_dir)
+    evicted_files = 0
+    evicted_bytes = 0
 
     for path, _atime, size in files:
         if cancel_event is not None and cancel_event.is_set():
-            return
-        if cache_accounting.snapshot()[1] <= target_size:
+            break
+        # O(1) running total; snapshot() here copied the whole dict per
+        # victim (O(N^2) on a cache with thousands of segments).
+        if cache_accounting.total_bytes() <= target_size:
             break
         # Never evict a segment/manifest whose recording prefix currently has
         # an active viewer: deleting the next queued segment causes a cold
@@ -974,7 +1008,20 @@ def _evict_cache_sync(
         except OSError:
             continue
         cache_accounting.unregister(path)
-        log.info("telegram.cache_eviction", path=path, size=size)
+        evicted_files += 1
+        evicted_bytes += size
+
+    if evicted_files:
+        # One line per eviction pass instead of one per file: a pass can
+        # delete thousands of segments, and each log line is a disk write
+        # on the same I/O-bound box.
+        log.info(
+            "telegram.cache_eviction",
+            files=evicted_files,
+            bytes=evicted_bytes,
+            remaining_bytes=cache_accounting.total_bytes(),
+            target_bytes=int(target_size),
+        )
 
 
 async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
@@ -990,6 +1037,7 @@ async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
             return
         _evict_busy = True
         _last_evict_at = now_mono
+        _prune_active_viewers(now_mono)
     cancel_event = threading.Event()
     try:
         # Seed once per cache dir (files left by a previous process are on disk
@@ -3011,10 +3059,22 @@ def _safe_disposition_filename(key: str) -> str:
     return cleaned[:128] if cleaned else "recording.bin"
 
 
-def _build_media_headers(key: str, dl: int, source_label: str) -> dict[str, str]:
+def _signed_cache_control(exp: str | None, cap_seconds: int = 604800) -> str:
+    """Cache lifetime never outlives the signed URL that authorized it."""
+    try:
+        remaining = int(exp) - int(time.time()) if exp else 0
+    except (TypeError, ValueError):
+        remaining = 0
+    max_age = max(0, min(cap_seconds, remaining))
+    return f"private, max-age={max_age}" + (", immutable" if max_age > 0 else "")
+
+
+def _build_media_headers(
+    key: str, dl: int, source_label: str, exp: str | None = None
+) -> dict[str, str]:
     headers = {
         "Accept-Ranges": "bytes",
-        "Cache-Control": "private, max-age=604800, stale-while-revalidate=86400, immutable",
+        "Cache-Control": _signed_cache_control(exp),
         "X-StreamKeeper-Media-Source": source_label,
     }
     if dl:
@@ -3070,6 +3130,7 @@ async def _serve_cold_hls_cut_through(
     seg_range: str | None,
     request: Request,
     should_abort: Callable[[], Awaitable[bool]],
+    exp: str | None = None,
 ) -> Response:
     """Stream cold HLS segment bytes to the viewer as soon as chunk 1 arrives from
     Telegram while teeing 1 MiB disk batches into `tg_cache` in parallel.
@@ -3206,7 +3267,7 @@ async def _serve_cold_hls_cut_through(
                     key, "origin-cut-through-join", _serve_t0, join_wait_ms=_join_wait_ms
                 )
                 handed_off_join = True
-                headers = _build_media_headers(key, dl, "origin-cut-through")
+                headers = _build_media_headers(key, dl, "origin-cut-through", exp)
                 headers.pop("Accept-Ranges", None)
                 join_content_length = (
                     inflight.expected_size
@@ -3235,7 +3296,7 @@ async def _serve_cold_hls_cut_through(
         if await asyncio.to_thread(os.path.exists, cache_path):
             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
             _log_cold_serve(key, "local-cache", _serve_t0, lock_wait_ms=_lock_wait_ms)
-            headers = _build_media_headers(key, dl, "local-cache")
+            headers = _build_media_headers(key, dl, "local-cache", exp)
             return FileResponse(cache_path, headers=headers, media_type=media_type)
 
         last_error: Exception | None = None
@@ -3286,7 +3347,7 @@ async def _serve_cold_hls_cut_through(
                         key, "origin-volume", _serve_t0,
                         lock_wait_ms=_lock_wait_ms, resolve_ms=_resolve_ms,
                     )
-                    headers = _build_media_headers(key, dl, "origin-volume")
+                    headers = _build_media_headers(key, dl, "origin-volume", exp)
                     return FileResponse(resolved_path, headers=headers, media_type=media_type)
 
                 if hasattr(store.client, "note_candidate_token"):
@@ -3472,7 +3533,7 @@ async def _serve_cold_hls_cut_through(
                 raise
 
         locks_handed_off = True
-        headers = _build_media_headers(key, dl, "origin-cut-through")
+        headers = _build_media_headers(key, dl, "origin-cut-through", exp)
         headers.pop("Accept-Ranges", None)
         known_upstream_size = (
             store.client.known_file_size(obj.file_id)
@@ -3707,7 +3768,7 @@ async def serve_media_telegram(
         if is_hls_seg:
             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
 
-        headers = _build_media_headers(key, dl, "local-cache")
+        headers = _build_media_headers(key, dl, "local-cache", exp)
         # Serving an already-materialized local disk segment uses zero Telegram
         # bandwidth; return plain FileResponse so background look-ahead warming
         # overlaps cleanly with the WAN transfer to the browser.
@@ -3741,7 +3802,7 @@ async def serve_media_telegram(
                     if is_hls_seg:
                         _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                     _schedule_cache_copy(key, cached_local, store)
-                    headers = _build_media_headers(key, dl, "origin-volume")
+                    headers = _build_media_headers(key, dl, "origin-volume", exp)
                     # File already resides on local disk; return plain FileResponse so
                     # _ForegroundMediaGuard releases immediately and next-segment
                     # Telegram prefetch overlaps with WAN streaming to the browser.
@@ -3785,6 +3846,7 @@ async def serve_media_telegram(
                     seg_range=seg_range,
                     request=request,
                     should_abort=_should_abort_cold_download,
+                    exp=exp,
                 )
 
             # Resolve file_path first: if the file lives on the shared local Bot API volume,
@@ -3827,7 +3889,7 @@ async def serve_media_telegram(
                         if is_hls_seg:
                             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                         _schedule_cache_copy(key, resolved_path, store)
-                        headers = _build_media_headers(key, dl, "origin-volume")
+                        headers = _build_media_headers(key, dl, "origin-volume", exp)
                         return FileResponse(resolved_path, headers=headers, media_type=media_type)
 
                     await _download_key_to_cache(
@@ -3912,7 +3974,7 @@ async def serve_media_telegram(
             if await asyncio.to_thread(os.path.exists, cache_path):
                 if is_hls_seg:
                     _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
-                headers = _build_media_headers(key, dl, "origin-fetch")
+                headers = _build_media_headers(key, dl, "origin-fetch", exp)
                 return FileResponse(cache_path, headers=headers, media_type=media_type)
 
             if is_hls_seg or is_init_mp4:
@@ -3997,7 +4059,7 @@ async def serve_media_telegram(
             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
         # Park file in tg_cache so Caddy's file_server can serve it directly on next request (0ms, 0% Python CPU)
         _schedule_cache_copy(key, file_path, store)
-        headers = _build_media_headers(key, dl, "origin-volume")
+        headers = _build_media_headers(key, dl, "origin-volume", exp)
         return FileResponse(file_path, headers=headers, media_type=media_type)
 
     async def response_generator():
@@ -4130,9 +4192,9 @@ async def serve_media_telegram(
         headers["Content-Length"] = str(obj.size_bytes)
 
     if is_hls_seg or is_init_mp4:
-        headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
+        headers["Cache-Control"] = _signed_cache_control(exp)
     elif ext in (".jpg", ".webp"):
-        headers["Cache-Control"] = "private, max-age=2592000, immutable"
+        headers["Cache-Control"] = _signed_cache_control(exp, 2592000)
 
     if dl:
         headers["Content-Disposition"] = f'attachment; filename="{_safe_disposition_filename(key)}"'

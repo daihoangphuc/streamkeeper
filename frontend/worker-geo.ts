@@ -8,8 +8,9 @@
  * Operator/owner access from a blocked region remains available via:
  *   1) Non-blocked VPN / IP outside BLOCKED_COUNTRIES, OR
  *   2) GEO_BYPASS_IPS (comma-separated allowed client IPs), OR
- *   3) GEO_BYPASS_SECRET (>=16 chars): visit `/bff/geo-unlock?key=<secret>` once
- *      to receive a 30-day HMAC-SHA256 signed HttpOnly cookie (`__Host-sk_geo_bypass`).
+ *   3) GEO_BYPASS_SECRET (>=32 chars): POST the secret to `/bff/geo-unlock`
+ *      (JSON/form field `key`, never a GET query string) to receive a 7-day
+ *      HMAC-SHA256 signed, client-IP-bound HttpOnly cookie.
  *
  * Uses Web Crypto / Fetch / URL standard APIs only (runs on Cloudflare Workers
  * and under Node 22 for automated unit tests).
@@ -20,8 +21,15 @@ export interface GeoEnv {
   BLOCKED_COUNTRIES?: string;
   /** Optional comma-separated IP addresses allowed to bypass geo-blocking. */
   GEO_BYPASS_IPS?: string;
-  /** Optional secret (>=16 chars) enabling `/bff/geo-unlock?key=<secret>` bypass cookie. */
+  /** Optional secret (>=32 chars) enabling POST `/bff/geo-unlock` bypass cookie. */
   GEO_BYPASS_SECRET?: string;
+  /**
+   * When set, geo-unlock also requires a valid Turnstile token. Deliberately
+   * separate from the login TURNSTILE_SECRET_KEY: there is no unlock UI to
+   * mint a token, so reusing the login secret would dead-lock geo-unlock
+   * whenever login Turnstile is enabled.
+   */
+  GEO_TURNSTILE_SECRET_KEY?: string;
   /** Shared HMAC secret (= VPS SECRET_KEY) for signing `X-SK-Geo-Bypass` to origin. */
   MEDIA_SIGNING_SECRET?: string;
 }
@@ -31,7 +39,29 @@ export type GeoCheckResult =
   | { blocked: true; bypassed: false; country: string | null; response: Response };
 
 const ISO_COUNTRY_RE = /^[A-Z]{2}$/;
-const GEO_BYPASS_COOKIE_TTL_SEC = 30 * 86400;
+const GEO_BYPASS_COOKIE_TTL_SEC = 7 * 86400;
+const GEO_UNLOCK_RATE_WINDOW_MS = 60_000;
+const GEO_UNLOCK_RATE_MAX = 5;
+const geoUnlockAttempts = new Map<string, number[]>();
+
+export function resetGeoUnlockRateLimits(): void {
+  geoUnlockAttempts.clear();
+}
+
+function geoUnlockRateLimited(request: Request): boolean {
+  const ip = request.headers.get("cf-connecting-ip")?.trim() || "unknown";
+  const now = Date.now();
+  const recent = (geoUnlockAttempts.get(ip) ?? []).filter(
+    (ts) => now - ts < GEO_UNLOCK_RATE_WINDOW_MS,
+  );
+  recent.push(now);
+  if (geoUnlockAttempts.size >= 2048 && !geoUnlockAttempts.has(ip)) {
+    const oldest = geoUnlockAttempts.keys().next().value;
+    if (oldest !== undefined) geoUnlockAttempts.delete(oldest);
+  }
+  geoUnlockAttempts.set(ip, recent);
+  return recent.length > GEO_UNLOCK_RATE_MAX;
+}
 const AD_FRAME_BYPASS_TOKEN_TTL_SEC = 3600;
 const GEO_UNLOCK_PATH = "/bff/geo-unlock";
 const GEO_LOCK_PATH = "/bff/geo-lock";
@@ -131,21 +161,38 @@ function buildBypassSetCookie(isHttps: boolean, value: string, maxAge: number): 
   return parts.join("; ");
 }
 
-async function signBypassCookieValue(secret: string, expSec: number): Promise<string> {
-  const sig = await hmacSha256Hex(secret, `sk-geo-cookie:${expSec}`);
-  return `${expSec}.${sig}`;
+async function geoClientIpHash(request: Request): Promise<string> {
+  const ip = request.headers.get("cf-connecting-ip")?.trim() || "unknown";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ip));
+  return hexEncode(digest).slice(0, 32);
 }
 
-async function verifyBypassCookieValue(secret: string, raw: string | null): Promise<boolean> {
+async function signBypassCookieValue(
+  secret: string,
+  expSec: number,
+  ipHash: string,
+): Promise<string> {
+  const sig = await hmacSha256Hex(secret, `sk-geo-cookie:${expSec}:${ipHash}`);
+  return `${expSec}.${ipHash}.${sig}`;
+}
+
+async function verifyBypassCookieValue(
+  secret: string,
+  raw: string | null,
+  request: Request,
+): Promise<boolean> {
   if (!raw) return false;
-  const dot = raw.indexOf(".");
-  if (dot <= 0) return false;
-  const expStr = raw.slice(0, dot);
-  const sig = raw.slice(dot + 1);
-  if (!/^\d{9,12}$/.test(expStr) || !/^[a-f0-9]{64}$/i.test(sig)) return false;
+  const parts = raw.split(".");
+  if (parts.length !== 3) return false;
+  const [expStr, ipHash, sig] = parts as [string, string, string];
+  if (!/^\d{9,12}$/.test(expStr) || !/^[a-f0-9]{32}$/i.test(ipHash)) return false;
+  if (!/^[a-f0-9]{64}$/i.test(sig)) return false;
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || exp <= Math.floor(Date.now() / 1000)) return false;
-  const expected = await hmacSha256Hex(secret, `sk-geo-cookie:${exp}`);
+  if (!(await timingSafeEqualStr(ipHash.toLowerCase(), await geoClientIpHash(request)))) {
+    return false;
+  }
+  const expected = await hmacSha256Hex(secret, `sk-geo-cookie:${exp}:${ipHash.toLowerCase()}`);
   return timingSafeEqualStr(sig.toLowerCase(), expected.toLowerCase());
 }
 
@@ -165,7 +212,7 @@ function isBypassIp(request: Request, rawIps?: string): boolean {
  */
 export function resolveGeoBypassSecret(env: GeoEnv): string | null {
   const geoSecret = env.GEO_BYPASS_SECRET?.trim() ?? "";
-  if (geoSecret.length >= 16) return geoSecret;
+  if (geoSecret.length >= 32) return geoSecret;
   const mediaSecret = env.MEDIA_SIGNING_SECRET?.trim() ?? "";
   if (mediaSecret.length >= 16) return mediaSecret;
   return null;
@@ -309,25 +356,71 @@ async function handleGeoUnlock(
 ): Promise<Response> {
   const secret = env.GEO_BYPASS_SECRET?.trim() ?? "";
   const blockedCode = country ?? "VN";
-  if (secret.length < 16) {
+  // POST only: the secret must never travel in a GET query string (logs,
+  // history, referers). Rate-limited per client IP before any comparison.
+  if (request.method !== "POST" || secret.length < 32) {
     return buildGeoBlockedResponse(request, url, blockedCode);
+  }
+  if (geoUnlockRateLimited(request)) {
+    return new Response(JSON.stringify({ detail: "Too many unlock attempts." }), {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Retry-After": "60",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
   }
 
   let provided = "";
-  if (request.method === "GET") {
-    provided = url.searchParams.get("key")?.trim() ?? "";
-  } else if (request.method === "POST") {
-    const ct = (request.headers.get("content-type") || "").toLowerCase();
+  let turnstileToken = "";
+  const ct = (request.headers.get("content-type") || "").toLowerCase();
+  try {
+    if (ct.includes("application/json")) {
+      const body = (await request.json()) as {
+        key?: unknown;
+        turnstileToken?: unknown;
+        "cf-turnstile-response"?: unknown;
+      };
+      if (typeof body?.key === "string") provided = body.key.trim();
+      const tt = body?.turnstileToken ?? body?.["cf-turnstile-response"];
+      if (typeof tt === "string") turnstileToken = tt.trim();
+    } else {
+      const form = new URLSearchParams(await request.text());
+      provided = form.get("key")?.trim() ?? "";
+      turnstileToken =
+        form.get("turnstileToken")?.trim() ||
+        form.get("cf-turnstile-response")?.trim() ||
+        "";
+    }
+  } catch {
+    provided = "";
+  }
+
+  const turnstileSecret = env.GEO_TURNSTILE_SECRET_KEY?.trim() ?? "";
+  if (turnstileSecret) {
+    let turnstileOk = false;
     try {
-      if (ct.includes("application/json")) {
-        const body = (await request.json()) as { key?: unknown };
-        if (typeof body?.key === "string") provided = body.key.trim();
-      } else {
-        const form = new URLSearchParams(await request.text());
-        provided = form.get("key")?.trim() ?? "";
-      }
+      const verifyRes = await fetch(
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            secret: turnstileSecret,
+            response: turnstileToken,
+            remoteip: request.headers.get("cf-connecting-ip")?.trim() || "",
+          }).toString(),
+        },
+      );
+      const verifyBody = (await verifyRes.json()) as { success?: unknown };
+      turnstileOk = verifyRes.ok && verifyBody?.success === true;
     } catch {
-      provided = "";
+      turnstileOk = false;
+    }
+    if (!turnstileOk) {
+      return buildGeoBlockedResponse(request, url, blockedCode);
     }
   }
 
@@ -337,26 +430,13 @@ async function handleGeoUnlock(
 
   const isHttps = url.protocol === "https:";
   const exp = Math.floor(Date.now() / 1000) + GEO_BYPASS_COOKIE_TTL_SEC;
-  const cookieVal = await signBypassCookieValue(secret, exp);
+  const cookieVal = await signBypassCookieValue(secret, exp, await geoClientIpHash(request));
   const setCookie = buildBypassSetCookie(isHttps, cookieVal, GEO_BYPASS_COOKIE_TTL_SEC);
 
-  if (request.method === "POST") {
-    return new Response(JSON.stringify({ ok: true, expires_at: exp }), {
-      status: 200,
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Referrer-Policy": "no-referrer",
-        "X-Content-Type-Options": "nosniff",
-        "Set-Cookie": setCookie,
-      },
-    });
-  }
-
-  return new Response(null, {
-    status: 302,
+  return new Response(JSON.stringify({ ok: true, expires_at: exp }), {
+    status: 200,
     headers: {
-      Location: `${url.origin}/login`,
+      "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
@@ -419,12 +499,12 @@ export async function checkEdgeGeoAccess(
   }
 
   const bypassSecret = env.GEO_BYPASS_SECRET?.trim() ?? "";
-  if (bypassSecret.length >= 16) {
+  if (bypassSecret.length >= 32) {
     const cookieVal = readCookie(
       request.headers.get("cookie"),
       geoBypassCookieName(url.protocol === "https:"),
     );
-    if (await verifyBypassCookieValue(bypassSecret, cookieVal)) {
+    if (await verifyBypassCookieValue(bypassSecret, cookieVal, request)) {
       return { blocked: false, bypassed: true, country };
     }
   }

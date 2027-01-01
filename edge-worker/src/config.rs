@@ -185,7 +185,13 @@ impl EdgeConfig {
             .filter(|v| v.is_finite() && *v > 0.0)
             .map(|v| v.clamp(0.1, 60.0));
         let has_local_claim_poll_interval = parsed_claim_poll.is_some();
-        let claim_poll_secs = parsed_claim_poll.unwrap_or(1.5);
+        // Default 3s (was 1.5s): the master poller only discovers a live
+        // target every ~60s, so claim-polling faster than 3s buys almost no
+        // start latency while each poll is a gateway->API request + auth +
+        // DB query on the 2 vCPU / 1 GiB origin (10 nodes: ~6.7 -> ~3.3
+        // req/s). CLAIM_POLL_INTERVAL still overrides locally; without it
+        // the master may sync a tiered interval after registration.
+        let claim_poll_secs = parsed_claim_poll.unwrap_or(3.0);
 
         let hls_segment_seconds = lookup("HLS_SEGMENT_SECONDS")
             .and_then(|v| v.trim().parse::<i64>().ok())
@@ -543,7 +549,7 @@ mod tests {
         let cfg = EdgeConfig::from_lookup(|k| map.get(k).cloned());
         assert_eq!(cfg.hls_segment_seconds, 2);
         assert_eq!(cfg.heartbeat_interval, Duration::from_secs(10));
-        assert_eq!(cfg.claim_poll_interval, Duration::from_secs_f64(1.5));
+        assert_eq!(cfg.claim_poll_interval, Duration::from_secs_f64(3.0));
         assert!(!cfg.has_local_claim_poll_interval);
         assert!(!cfg.enable_distributed_export);
         assert!(!cfg.has_local_resolver_url);
@@ -562,7 +568,7 @@ mod tests {
         map.insert("CLAIM_POLL_INTERVAL", "auto".to_owned());
         let cfg = EdgeConfig::from_lookup(|k| map.get(k).cloned());
         assert!(!cfg.has_local_claim_poll_interval);
-        assert_eq!(cfg.claim_poll_interval, Duration::from_secs_f64(1.5));
+        assert_eq!(cfg.claim_poll_interval, Duration::from_secs_f64(3.0));
 
         let base = Duration::from_secs(12);
         let low = jittered_poll_duration(base, 0.0).as_secs_f64();

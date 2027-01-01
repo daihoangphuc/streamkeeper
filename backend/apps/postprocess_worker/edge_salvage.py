@@ -22,9 +22,9 @@ import os
 import re
 import tempfile
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from apps.postprocess_worker.finalize import close_playlist
@@ -123,6 +123,9 @@ async def _find_uploaded_edge_artifacts(
                 select(TelegramObject.storage_key, TelegramObject.size_bytes).where(
                     storage_key_prefix_filter(TelegramObject.storage_key, prefix),
                     TelegramObject.state == "uploaded",
+                    # Same durable-proof bar as finalize completeness: an
+                    # "uploaded" row without file_id may not exist on Telegram.
+                    TelegramObject.file_id.is_not(None),
                 )
             )
         ).all()
@@ -219,6 +222,47 @@ async def salvage_edge_session(
                 _SALVAGE_LOCKS.pop(session_id, None)
 
 
+async def _salvage_lease_still_owned(session_id: uuid.UUID, lease_at: datetime) -> bool:
+    async with session_scope() as db:
+        row = (
+            await db.execute(
+                select(RecordingSession.id).where(
+                    RecordingSession.id == session_id,
+                    RecordingSession.status == "finalizing",
+                    RecordingSession.phase == "salvaging",
+                    RecordingSession.progress_updated_at == lease_at,
+                )
+            )
+        ).scalar_one_or_none()
+        return row is not None
+
+
+async def _release_salvage_lease(
+    session_id: uuid.UUID,
+    lease_at: datetime,
+    *,
+    restore_status: str,
+    restore_phase: str | None,
+    restore_progress_at: datetime | None = None,
+) -> None:
+    """Give the session back exactly as found, but only if we still own it."""
+    async with session_scope() as db:
+        await db.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id == session_id,
+                RecordingSession.status == "finalizing",
+                RecordingSession.phase == "salvaging",
+                RecordingSession.progress_updated_at == lease_at,
+            )
+            .values(
+                status=restore_status,
+                phase=restore_phase,
+                progress_updated_at=restore_progress_at,
+            )
+        )
+
+
 async def _salvage_edge_session_locked(
     session_id: uuid.UUID,
     *,
@@ -241,94 +285,257 @@ async def _salvage_edge_session_locked(
             )
         ).scalar_one_or_none()
         if existing_file is not None:
+            if sess.status in ("claimed", "recording", "finalizing"):
+                # File exists but a terminal CAS was lost earlier (finish-job
+                # / salvage / finalize race): close the session out instead
+                # of leaving it non-terminal for poller to fail later.
+                await db.execute(
+                    update(RecordingSession)
+                    .where(
+                        RecordingSession.id == session_id,
+                        RecordingSession.status.in_(("claimed", "recording", "finalizing")),
+                    )
+                    .values(
+                        status="finished",
+                        phase="finished",
+                        ended_at=func.coalesce(
+                            RecordingSession.ended_at, datetime.now(UTC)
+                        ),
+                    )
+                )
             return True
-        if sess.status in ("finished", "completed"):
+        if sess.status in ("finished", "completed", "failed"):
+            # Terminal already: never resurrect or overwrite. Returning True
+            # also stops callers from redispatching/failing it a second time.
             return True
+        if sess.status not in ("claimed", "recording", "finalizing"):
+            return False
+        snapshot_status = sess.status
+        snapshot_phase = sess.phase
+        snapshot_worker = sess.worker_id
+        snapshot_progress_at = sess.progress_updated_at
         target_id = sess.target_id
-        stop_requested = bool(sess.stop_requested)
         room_external_id = sess.room_external_id
         title = sess.title
         node_region = sess.node_region
 
-    segments, thumb_key, init_name = await _find_uploaded_edge_artifacts(session_id)
-    if not segments:
-        return False
-
-    seg_names = [name for name, _ in segments]
-    seg_sizes = {name: sz for name, sz in segments if sz > 0}
-    total_bytes = sum(sz for _, sz in segments)
-    seg_seconds = float(max(2, int(getattr(settings, "hls_segment_seconds", 10) or 10)))
-    manifest_text = _build_vod_manifest_text(seg_names, seg_seconds, init_uri=init_name)
-
-    tmp_path = await asyncio.to_thread(_write_temp_manifest, manifest_text)
-    manifest_key = f"{session_id}/index.m3u8"
-    try:
-        def _close_and_read() -> tuple[float, str]:
-            dur = close_playlist(tmp_path, extra_segment_sizes=seg_sizes or None)
-            with open(tmp_path, encoding="utf-8", errors="ignore") as fh:
-                return dur, fh.read()
-
-        total_duration, final_manifest_body = await asyncio.to_thread(_close_and_read)
-
-        storage = get_storage(settings)
-        async with session_scope() as db:
-            chat_id, bot_token = await get_session_storage_credentials(db, session_id)
-        await storage.upload_file(
-            tmp_path,
-            manifest_key,
-            content_type="application/x-mpegURL",
-            chat_id=chat_id,
-            bot_token=bot_token,
+    # Claim in a fresh transaction: snapshot-read-then-write in one
+    # DEFERRED SQLite transaction can hit SQLITE_BUSY_SNAPSHOT.
+    async with session_scope() as db:
+        # Cross-process salvage lease. The in-process asyncio.Lock above only
+        # serializes one process, but heartbeat salvage (API) and orphan
+        # salvage (recorder worker) run in different containers. Claim by
+        # CAS-ing phase -> "salvaging" with progress_updated_at as the lease
+        # token, without touching retry_count (that counter budgets master
+        # finalize attempts and salvage redispatches). A finalizing session
+        # whose progress is fresh belongs to a live master finalize attempt
+        # unless it is a retained edge session (phase="retrying").
+        lease_at = datetime.now(UTC)
+        stale_before = lease_at - timedelta(seconds=60)
+        worker_match = (
+            RecordingSession.worker_id.is_(None)
+            if snapshot_worker is None
+            else RecordingSession.worker_id == snapshot_worker
         )
-    except Exception as exc:  # noqa: BLE001
+        phase_match = (
+            RecordingSession.phase.is_(None)
+            if snapshot_phase is None
+            else RecordingSession.phase == snapshot_phase
+        )
+        heartbeat_stale = or_(
+            RecordingSession.heartbeat_at.is_(None),
+            RecordingSession.heartbeat_at < stale_before,
+        )
+        claimed = await db.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id == session_id,
+                # Exact snapshot match: if the owner came back and moved the
+                # session on since our read, do not steal it.
+                RecordingSession.status == snapshot_status,
+                phase_match,
+                worker_match,
+                or_(
+                    # Live edge sessions only once their heartbeat is stale.
+                    and_(
+                        RecordingSession.status.in_(("claimed", "recording")),
+                        heartbeat_stale,
+                    ),
+                    and_(RecordingSession.phase == "retrying", heartbeat_stale),
+                    # Master finalize attempt whose progress went stale.
+                    and_(
+                        RecordingSession.status == "finalizing",
+                        or_(
+                            RecordingSession.phase.is_(None),
+                            RecordingSession.phase != "retrying",
+                        ),
+                        or_(
+                            RecordingSession.progress_updated_at.is_(None),
+                            RecordingSession.progress_updated_at < stale_before,
+                        ),
+                    ),
+                ),
+                or_(
+                    RecordingSession.phase.is_(None),
+                    RecordingSession.phase != "salvaging",
+                    RecordingSession.progress_updated_at.is_(None),
+                    RecordingSession.progress_updated_at < stale_before,
+                ),
+            )
+            .values(status="finalizing", phase="salvaging", progress_updated_at=lease_at)
+        )
+        if (claimed.rowcount or 0) != 1:
+            # Another salvage/finalize attempt owns the session. Report
+            # handled so callers do not redispatch or fail it underneath
+            # the real owner.
+            log.info("edge_salvage.lease_rejected", session_id=str(session_id))
+            return True
+
+    try:
+        segments, thumb_key, init_name = await _find_uploaded_edge_artifacts(session_id)
+        if not segments:
+            await _release_salvage_lease(
+                session_id,
+                lease_at,
+                restore_status=snapshot_status,
+                restore_phase=snapshot_phase,
+                restore_progress_at=snapshot_progress_at,
+            )
+            return False
+
+        seg_names = [name for name, _ in segments]
+        seg_sizes = {name: sz for name, sz in segments if sz > 0}
+        total_bytes = sum(sz for _, sz in segments)
+        seg_seconds = float(max(2, int(getattr(settings, "hls_segment_seconds", 10) or 10)))
+        manifest_text = _build_vod_manifest_text(seg_names, seg_seconds, init_uri=init_name)
+
+        tmp_path = await asyncio.to_thread(_write_temp_manifest, manifest_text)
+        manifest_key = f"{session_id}/index.m3u8"
+        try:
+            def _close_and_read() -> tuple[float, str]:
+                dur = close_playlist(tmp_path, extra_segment_sizes=seg_sizes or None)
+                with open(tmp_path, encoding="utf-8", errors="ignore") as fh:
+                    return dur, fh.read()
+
+            total_duration, final_manifest_body = await asyncio.to_thread(_close_and_read)
+
+            if not await _salvage_lease_still_owned(session_id, lease_at):
+                log.warning("edge_salvage.lease_lost_before_manifest", session_id=str(session_id))
+                return True
+
+            storage = get_storage(settings)
+            async with session_scope() as db:
+                chat_id, bot_token = await get_session_storage_credentials(db, session_id)
+            await storage.upload_file(
+                tmp_path,
+                manifest_key,
+                content_type="application/x-mpegURL",
+                chat_id=chat_id,
+                bot_token=bot_token,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "edge_salvage.manifest_upload_failed",
+                session_id=str(session_id),
+                segments=len(segments),
+                err=str(exc),
+            )
+            await _release_salvage_lease(
+                session_id,
+                lease_at,
+                restore_status=snapshot_status,
+                restore_phase=snapshot_phase,
+                restore_progress_at=snapshot_progress_at,
+            )
+            # Transient upload failure is NOT "no segments": returning False
+            # would make callers redispatch/fail a session whose footage is
+            # already uploaded. Report handled; next sweep retries salvage.
+            return True
+        finally:
+            if await asyncio.to_thread(os.path.exists, tmp_path):
+                await asyncio.to_thread(os.unlink, tmp_path)
+
+        if not await _salvage_lease_still_owned(session_id, lease_at):
+            log.warning("edge_salvage.lease_lost_before_finalize", session_id=str(session_id))
+            return True
+
+        # Finalize RecordingFile rows BEFORE marking the session terminal so a
+        # transient finalize error stays retryable rather than stranding
+        # orphaned segments.
+        await finalize_session_recordings_for_windows(
+            session_id,
+            target_id=target_id,
+            master_storage_key=manifest_key,
+            master_manifest_body=final_manifest_body,
+            master_thumb_key=thumb_key,
+            master_file_size=total_bytes,
+            master_duration=max(1, int(round(total_duration))),
+            master_format="hls",
+            master_segment_count=len(segments),
+        )
+
+        now = datetime.now(UTC)
+        async with session_scope() as db:
+            # Terminal transition is a CAS on the lease token, and stop flag
+            # is re-read here (not from the stale snapshot) so a stop request
+            # that arrived during salvage suppresses the continuation.
+            result = await db.execute(
+                update(RecordingSession)
+                .where(
+                    RecordingSession.id == session_id,
+                    RecordingSession.status == "finalizing",
+                    RecordingSession.phase == "salvaging",
+                    RecordingSession.progress_updated_at == lease_at,
+                )
+                .values(
+                    status="finished",
+                    phase="finished",
+                    ended_at=func.coalesce(RecordingSession.ended_at, now),
+                    error_message=reason,
+                )
+            )
+            if (result.rowcount or 0) != 1:
+                log.warning("edge_salvage.lease_lost_at_terminal", session_id=str(session_id))
+                return True
+            stop_requested = bool(
+                (
+                    await db.execute(
+                        select(RecordingSession.stop_requested).where(
+                            RecordingSession.id == session_id
+                        )
+                    )
+                ).scalar_one_or_none()
+            )
+
+        cont_id: uuid.UUID | None = None
+        if spawn_continuation and not stop_requested:
+            cont_id = await _spawn_continuation_session(
+                target_id, room_external_id, title, node_region
+            )
+
         log.warning(
-            "edge_salvage.manifest_upload_failed",
+            "edge_salvage.recovered",
             session_id=str(session_id),
             segments=len(segments),
-            err=str(exc),
+            total_bytes=total_bytes,
+            continuation_session_id=str(cont_id) if cont_id else None,
+            reason=reason,
         )
-        return False
-    finally:
-        if await asyncio.to_thread(os.path.exists, tmp_path):
-            await asyncio.to_thread(os.unlink, tmp_path)
-
-    # Finalize RecordingFile rows BEFORE marking the session terminal so a transient
-    # finalize error stays retryable rather than stranding orphaned segments.
-    await finalize_session_recordings_for_windows(
-        session_id,
-        target_id=target_id,
-        master_storage_key=manifest_key,
-        master_manifest_body=final_manifest_body,
-        master_thumb_key=thumb_key,
-        master_file_size=total_bytes,
-        master_duration=max(1, int(round(total_duration))),
-        master_format="hls",
-        master_segment_count=len(segments),
-    )
-
-    now = datetime.now(UTC)
-    async with session_scope() as db:
-        sess_row = await db.get(RecordingSession, session_id)
-        if sess_row is None:
-            return False
-        if sess_row.status not in ("finished", "completed"):
-            sess_row.status = "finished"
-            sess_row.phase = "finished"
-            sess_row.ended_at = sess_row.ended_at or now
-            sess_row.error_message = reason
-
-    cont_id: uuid.UUID | None = None
-    if spawn_continuation and not stop_requested:
-        cont_id = await _spawn_continuation_session(
-            target_id, room_external_id, title, node_region
+        return True
+    except Exception as exc:  # noqa: BLE001
+        # Any unexpected failure after claiming must not strand the session
+        # in finalizing/salvaging, and must not be read by callers as
+        # "no segments" (they would redispatch/fail uploaded footage).
+        # Hand it back as found (if still ours), log, report handled so the
+        # next orphan/heartbeat sweep retries salvage.
+        await _release_salvage_lease(
+            session_id,
+            lease_at,
+            restore_status=snapshot_status,
+            restore_phase=snapshot_phase,
+            restore_progress_at=snapshot_progress_at,
         )
-
-    log.warning(
-        "edge_salvage.recovered",
-        session_id=str(session_id),
-        segments=len(segments),
-        total_bytes=total_bytes,
-        continuation_session_id=str(cont_id) if cont_id else None,
-        reason=reason,
-    )
-    return True
+        log.warning(
+            "edge_salvage.transient_error", session_id=str(session_id), err=str(exc)
+        )
+        return True

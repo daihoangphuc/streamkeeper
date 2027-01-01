@@ -1,5 +1,5 @@
 # Optional Litestream sidecar overlay for 60-second RPO continuous SQLite WAL
-# replication to Cloudflare R2 Free Tier (uses ~15 MiB RAM, 48 MiB hard cap).
+# replication to Cloudflare R2 Free Tier (uses ~15-25 MiB RAM, 64 MiB hard cap).
 #
 # Requires R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
 # in docker/.env. Pair with docker-compose.sqlite.yml (+ prod overlay):
@@ -27,11 +27,13 @@ services:
       # Disk-backed /tmp instead of tmpfs: snapshot restore validation needs to
       # write a full copy of streamkeeper.db (currently ~450 MiB). A 16 MiB
       # tmpfs fails with "no space left on device" (and memory-backed tmpfs also
-      # counts against this 96 MiB cgroup). Validation temp files are short-lived.
+      # counts against this 64 MiB cgroup). Validation temp files are short-lived.
       - litestream_tmp:/tmp
     read_only: true
     mem_reservation: 16m
-    mem_limit: 96m
+    # 96m -> 64m: GOMEMLIMIT da khoa GC o 32MiB, RSS thuc te ~20-25 MiB;
+    # 64m van du headroom cho snapshot validation. Rollback: LITESTREAM_MEM_LIMIT=96m.
+    mem_limit: ${LITESTREAM_MEM_LIMIT:-64m}
     pids_limit: 32
     cpus: 0.25
     cap_drop:

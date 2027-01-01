@@ -131,25 +131,53 @@ async def test_update_and_delete_user():
     await _setup_db()
     async with session_scope() as session:
         admin = User(email=f"admin_{uuid.uuid4().hex[:6]}@ex.com", role="admin")
+        owner = User(email=f"owner_{uuid.uuid4().hex[:6]}@ex.com", role="owner")
         member = User(email=f"member_{uuid.uuid4().hex[:6]}@ex.com", role="member")
-        session.add_all([admin, member])
+        session.add_all([admin, owner, member])
         await session.commit()
 
-        # Update member info -> promote to admin
+        # Regular admin cannot grant admin role (owner-only).
         update_payload = users.UserUpdateIn(
             name="Updated Member Name",
             role="admin",
             telegram_chat_id="999888",
         )
+        with pytest.raises(HTTPException) as exc_info:
+            await users.update_user(
+                user_id=str(member.id),
+                payload=update_payload,
+                current_user=admin,
+                db=session,
+            )
+        assert exc_info.value.status_code == 403
+
+        # Owner promotes member -> admin
         updated = await users.update_user(
             user_id=str(member.id),
             payload=update_payload,
-            current_user=admin,
+            current_user=owner,
             db=session,
         )
         assert updated.name == "Updated Member Name"
         assert updated.role == "admin"
         assert updated.telegram_chat_id == "999888"
+
+        # Regular admin cannot edit/delete a peer admin.
+        with pytest.raises(HTTPException) as exc_info:
+            await users.update_user(
+                user_id=str(member.id),
+                payload=users.UserUpdateIn(name="Peer Edit"),
+                current_user=admin,
+                db=session,
+            )
+        assert exc_info.value.status_code == 403
+        with pytest.raises(HTTPException) as exc_info:
+            await users.delete_user(
+                user_id=str(member.id),
+                current_user=admin,
+                db=session,
+            )
+        assert exc_info.value.status_code == 403
 
         # Self delete guard: admin tries to delete their own account -> 400
         with pytest.raises(HTTPException) as exc_info:
@@ -161,10 +189,10 @@ async def test_update_and_delete_user():
         assert exc_info.value.status_code == 400
         assert "chính bạn" in exc_info.value.detail
 
-        # Delete member -> OK
+        # Delete (now-admin) member -> owner OK
         del_res = await users.delete_user(
             user_id=str(member.id),
-            current_user=admin,
+            current_user=owner,
             db=session,
         )
         assert del_res["ok"] is True

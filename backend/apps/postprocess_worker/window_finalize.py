@@ -39,7 +39,7 @@ from packages.db.models import (
     UserTarget,
 )
 from packages.db.recording_windows import parse_seg_index
-from packages.db.session import session_scope
+from packages.db.session import session_scope, write_session_scope
 from packages.db.storage_routing import get_session_storage_credentials
 from packages.storage import get_storage
 
@@ -378,7 +378,12 @@ async def finalize_user_window(
     win_uuid = uuid.UUID(str(window_id)) if isinstance(window_id, str) else window_id
     settings = get_settings()
     now = utc_now()
-    scope_fn = db_scope or session_scope
+    # Mac dinh BEGIN IMMEDIATE: cac scope o day deu la read-modify-write DB
+    # ngan (attempts, link RecordingFile, status empty). Scope dau co quet
+    # thu muc local (listdir/getsize, khong mang/subprocess) trong transaction
+    # -- chap nhan giu write lock vai chuc ms de tranh SQLITE_BUSY_SNAPSHOT.
+    # Upload manifest/thumbnail va mirror S3 nam NGOAI cac scope nay.
+    scope_fn = db_scope or write_session_scope
     use_telegram_backend = getattr(settings, "storage_backend", "telegram") == "telegram"
     clip_chat_id: str | None = None
     clip_bot_token: str | None = None
@@ -707,7 +712,8 @@ async def finalize_user_window(
     try:
         from packages.storage.s3_byos import mirror_recording_to_user_s3
 
-        async with scope_fn() as mirror_session:
+        # Mirror S3 la network dai: tuyet doi khong giu write lock qua no.
+        async with session_scope() as mirror_session:
             await mirror_recording_to_user_s3(mirror_session, rec_file)
     except Exception as mirror_exc:  # noqa: BLE001
         log.warning("window_finalize.s3_byos_mirror_error", window_id=str(win_uuid), err=str(mirror_exc))
@@ -782,7 +788,9 @@ async def finalize_session_recordings_for_windows(
       who paused earlier (already `completed`) are NOT given Admin's full recording.
     """
     now = utc_now()
-    scope_fn = db_scope or session_scope
+    # Read-modify-write DB thuan (tao RecordingFile/UserRecording, cap nhat
+    # window) -> BEGIN IMMEDIATE tranh BUSY_SNAPSHOT.
+    scope_fn = db_scope or write_session_scope
     created_files: list[RecordingFile] = []
     windows_to_slice: list[uuid.UUID] = []
 
@@ -1011,7 +1019,8 @@ async def sweep_finalizing_windows_once() -> int:
     """Process any closed `UserRecordingWindow` rows ready for zero-copy clip publication."""
     now = utc_now()
     cutoff = now - timedelta(seconds=WINDOW_TAIL_GRACE_SECONDS)
-    async with session_scope() as session:
+    # Doc danh sach + co the ghi status finalizing trong cung scope ngan.
+    async with write_session_scope() as session:
         rows = (
             await session.execute(
                 select(
@@ -1061,7 +1070,7 @@ async def sweep_finalizing_windows_once() -> int:
             # Defense-in-depth: count the failure so a persistently-broken window
             # is marked failed after WINDOW_MAX_ATTEMPTS instead of looping forever.
             try:
-                async with session_scope() as err_session:
+                async with write_session_scope() as err_session:
                     w = await err_session.get(UserRecordingWindow, wid)
                     if w is not None and w.recording_file_id is None:
                         w.attempts = (w.attempts or 0) + 1

@@ -90,6 +90,142 @@ async def _free_disk_gb_cached(path: str) -> float:
     return free
 
 
+# --- Phase-2 resilience helpers (pure / easily unit-tested) -------------------
+# Production backend is a 2 vCPU / 1 GB RAM VPS: total concurrent sessions stay
+# at recorder_max_concurrent_sessions (8), but real FFmpeg processes (heavier
+# than the Rust transmuxer) get their own smaller global cap.
+_FFMPEG_MAX_CONCURRENT_CAP = 4
+# When the Rust transmuxer fails to start, supervisor.start_hls_recording
+# transparently falls back to FFmpeg *inside* the spawn call, so the caller
+# only learns the real engine after the process exists. Give that process a
+# short grace window to obtain a slot while already recording; past it, kill
+# and respawn after a slot frees so the FFmpeg cap is not exceeded for long.
+_FFMPEG_SLOT_SPAWN_GRACE_SECONDS = 5.0
+_ffmpeg_semaphore: asyncio.Semaphore | None = None
+
+
+def _claim_backoff_seconds(consecutive_errors: int, *, base: float = 2.0, cap: float = 60.0) -> float:
+    """Exponential backoff for claim-loop transient errors (0 errors -> no wait)."""
+    if consecutive_errors <= 0:
+        return 0.0
+    return min(cap, base * (2 ** min(consecutive_errors - 1, 10)))
+
+
+def _rendition_no_progress_limit(settings) -> int:
+    """Max consecutive rounds producing no new segment before ending a session."""
+    try:
+        limit = int(getattr(settings, "recorder_rendition_no_progress_max_rounds", 10))
+    except (TypeError, ValueError):
+        limit = 10
+    return max(1, limit)
+
+
+def _rendition_retry_backoff_seconds(no_progress_streak: int) -> float:
+    """Growing delay between no-progress rendition rounds (2s, 4s, ... cap 60s)."""
+    if no_progress_streak <= 0:
+        return 0.0
+    return min(60.0, 2.0 * (2 ** min(no_progress_streak - 1, 10)))
+
+
+def _update_no_progress_streak(streak: int, *, produced_segment: bool) -> int:
+    """Any new segment proves the live is recording fine: reset the streak."""
+    return 0 if produced_segment else streak + 1
+
+
+def _no_progress_exhausted(streak: int, limit: int) -> bool:
+    return streak >= max(1, limit)
+
+
+def _ffmpeg_slot_limit(settings) -> int:
+    try:
+        limit = int(getattr(settings, "recorder_ffmpeg_max_concurrent_sessions", 4))
+    except (TypeError, ValueError):
+        limit = 4
+    # Hard cap at 4 regardless of config: 1 GB RAM cannot host more FFmpeg
+    # processes alongside everything else, even if the setting is raised.
+    return max(1, min(_FFMPEG_MAX_CONCURRENT_CAP, limit))
+
+
+def _ffmpeg_slot_wait_timeout_seconds(settings) -> float:
+    try:
+        timeout = float(getattr(settings, "recorder_ffmpeg_slot_wait_timeout_seconds", 180))
+    except (TypeError, ValueError):
+        timeout = 180.0
+    return max(1.0, timeout)
+
+
+def _get_ffmpeg_semaphore(settings) -> asyncio.Semaphore:
+    """Lazy global FFmpeg semaphore. Created once per worker run (run() resets
+    it); a changed setting therefore takes effect on worker restart, which is
+    also when settings are reloaded. Recreating it while holders exist would
+    silently break the cap, so we never swap it mid-flight."""
+    global _ffmpeg_semaphore
+    if _ffmpeg_semaphore is None:
+        _ffmpeg_semaphore = asyncio.Semaphore(_ffmpeg_slot_limit(settings))
+    return _ffmpeg_semaphore
+
+
+async def _acquire_ffmpeg_slot(
+    settings, stop_check=None, timeout_seconds: float | None = None
+) -> tuple[str, asyncio.Semaphore | None]:
+    """Wait for an FFmpeg slot, honouring stop requests and a deadline.
+
+    Returns ("acquired", sem) / ("stopped", None) / ("timeout", None).
+    The acquire runs as its own task so polling stop/deadline does not churn
+    the semaphore's FIFO waiter queue (re-queueing every poll could starve a
+    session behind later arrivals); it is only cancelled on stop/timeout.
+    """
+    sem = _get_ffmpeg_semaphore(settings)
+    timeout = (
+        _ffmpeg_slot_wait_timeout_seconds(settings)
+        if timeout_seconds is None
+        else max(0.0, float(timeout_seconds))
+    )
+    deadline = time.monotonic() + timeout
+    acquire_task = asyncio.ensure_future(sem.acquire())
+    try:
+        while True:
+            if acquire_task.done():
+                acquire_task.result()
+                if stop_check is not None and await stop_check():
+                    sem.release()
+                    return "stopped", None
+                return "acquired", sem
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                acquire_task.cancel()
+                await asyncio.gather(acquire_task, return_exceptions=True)
+                # Race: slot granted just as we gave up -- hand it back.
+                if acquire_task.done() and not acquire_task.cancelled() and acquire_task.exception() is None:
+                    sem.release()
+                return "timeout", None
+            if stop_check is not None and await stop_check():
+                acquire_task.cancel()
+                await asyncio.gather(acquire_task, return_exceptions=True)
+                if acquire_task.done() and not acquire_task.cancelled() and acquire_task.exception() is None:
+                    sem.release()
+                return "stopped", None
+            await asyncio.wait({acquire_task}, timeout=min(1.0, remaining))
+    except asyncio.CancelledError:
+        acquire_task.cancel()
+        await asyncio.gather(acquire_task, return_exceptions=True)
+        if acquire_task.done() and not acquire_task.cancelled() and acquire_task.exception() is None:
+            sem.release()
+        raise
+
+
+async def _sleep_respecting_stop(seconds: float, stop_check) -> bool:
+    """Sleep in slices so a Stop request is honoured promptly. True if stopped."""
+    deadline = time.monotonic() + max(0.0, seconds)
+    while True:
+        if stop_check is not None and await stop_check():
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        await asyncio.sleep(min(1.0, remaining))
+
+
 def _pick_proxy(settings) -> str | None:
     """Pick one proxy from the configured comma-separated pool (if any). The
     recorder shells out to ffmpeg, so it must apply the proxy itself -- the
@@ -129,7 +265,7 @@ async def claim_session(session) -> uuid.UUID | None:
     edge_nodes_count = await _online_edge_nodes_count(session)
 
     # If edge workers are available, grant a 45-second grace window to let Edge Nodes claim all jobs first.
-    # Edge nodes poll every 1.5s and take 4-6s to resolve streams. 45s ensures Edge Nodes absorb all live targets
+    # Edge nodes poll every 3s and take 4-6s to resolve streams. 45s ensures Edge Nodes absorb all live targets
     # across their combined pool (e.g. 30 slots) before Master VPS ever needs to record locally.
     # When all Tier 1+2 edge nodes are offline/full but Smol Auto-Wake has funded standby nodes, grant a
     # short 15s wake window so Smol can cold-boot (<1s) + register + claim before Main VPS records locally.
@@ -576,6 +712,15 @@ async def run_session(registry, settings, session_id) -> None:
         # the same dead URL until the broadcast ends.
         failed_rendition_urls: set[str] = set()
         live_check_errors = 0
+        # Consecutive rounds with no new segment (all renditions rejected,
+        # spawn captured nothing, or no FFmpeg slot). A live that keeps
+        # answering "still live" but never yields bytes must not pin one of
+        # the 8 session slots forever: back off, and after the limit end the
+        # session safely (finalize what exists / fail clearly). Any captured
+        # segment resets the streak, so a healthy live is never cut.
+        no_progress_streak = 0
+        no_progress_limit = _rendition_no_progress_limit(settings)
+        no_progress_exhausted = False
         try:
             while True:
                 if await stop_check():
@@ -690,131 +835,262 @@ async def run_session(registry, settings, session_id) -> None:
                         )
                         if live_check_errors >= 3:
                             break
-                    await asyncio.sleep(2)
+                    no_progress_streak = _update_no_progress_streak(
+                        no_progress_streak, produced_segment=False
+                    )
+                    if _no_progress_exhausted(no_progress_streak, no_progress_limit):
+                        no_progress_exhausted = True
+                        log.warning(
+                            "recorder.rendition_no_progress_exhausted",
+                            session_id=str(session_id),
+                            streak=no_progress_streak,
+                            limit=no_progress_limit,
+                            reason="all renditions rejected",
+                        )
+                        break
+                    if await _sleep_respecting_stop(
+                        _rendition_retry_backoff_seconds(no_progress_streak), stop_check
+                    ):
+                        stopped = True
+                        break
                     continue
                 # Ghi lai chat luong THUC SU dang ghi vao cot recording_sessions
                 # .quality: day la du lieu de kiem chung "co dung source khong"
                 # tren bang Session History, truoc day cot nay luon rong.
                 await _record_selected_quality(session_id, rendition)
-                if use_hls:
-                    # Continue numbering where the previous spawn stopped, and mark
-                    # a discontinuity on every respawn so the player's timeline
-                    # does not break at the join.
-                    start_number = supervisor.next_segment_index(sdir)
-                    segments_before = start_number
-                    log_path = os.path.join(sdir, "ffmpeg.log")
-                    out_desc = supervisor.playlist_path(sdir)
-                    proc = await supervisor.start_hls_recording(
-                        rendition.url,
-                        sdir,
-                        start_number=start_number,
-                        discontinuity=part > 0,
-                        segment_seconds=settings.hls_segment_seconds,
-                        headers=rendition.headers,
-                        proxy=proxy,
-                        input_protocol=getattr(rendition, "protocol", None),
-                        settings=settings,
-                    )
-                else:
-                    out_path = os.path.join(sdir, f"part_{part:03d}.mkv")
-                    log_path = f"{out_path}.log"
-                    out_desc = out_path
-                    proc = await supervisor.start_ffmpeg(
-                        rendition.url, out_path, rendition.headers, proxy=proxy,
-                        input_protocol=getattr(rendition, "protocol", None),
-                    )
-                async def _disk_critical() -> bool:
-                    free_gb = await _free_disk_gb_cached(settings.recorder_local_scratch_dir)
-                    floor_gb = max(0.5, float(settings.recorder_min_free_disk_gb) * 0.4)
-                    if free_gb < floor_gb:
-                        from packages.core.alerts import emit_alert
+                # --- FFmpeg slot: cap rieng <=4, Rust khong bi gioi han nay ---
+                # Du doan engine truoc spawn: neu chac chan FFmpeg (engine=
+                # ffmpeg / khong co binary Rust / mkv) thi giu slot TRUOC khi
+                # spawn. Neu du doan Rust ma supervisor tu fallback sang
+                # FFmpeg ben trong start_hls_recording thi chi biet sau spawn:
+                # cho grace ngan de lay slot trong luc dang ghi, qua grace thi
+                # terminate + cho slot + respawn FFmpeg truc tiep, de khong
+                # vuot tran FFmpeg lau tren VPS 1 GB.
+                from apps.recorder_worker import transmuxer as _transmuxer
 
-                        await emit_alert(
-                            settings,
-                            "recorder_disk_critical",
-                            severity="critical",
-                            title="Recorder scratch disk critically low; stopping active recording safely",
-                            details=f"free_gb={free_gb:.2f} floor_gb={floor_gb:.2f} session_id={session_id}",
-                        )
-                        return True
-                    return False
-
-                engine_used = getattr(proc, "engine", "ffmpeg")
-                log.info(
-                    "ffmpeg.spawn",
-                    out_path=out_desc,
-                    pid=getattr(proc, "pid", None),
-                    engine=engine_used,
-                )
+                predicted_rust = use_hls and _transmuxer.should_use_rust_transmuxer(settings)
+                ffmpeg_sem = None
+                slot_outcome = None
+                still_live = False
+                proc_rc = None
+                spawned = False
+                supervised = False
+                segments_before = 0
                 try:
-                    still_live, stopped = await _supervise_segment(
-                        proc,
-                        adapter,
-                        resolved,
-                        stop_check,
-                        progress=(
-                            (lambda: supervisor.total_segment_count(sdir))
-                            if use_hls
-                            else None
-                        ),
-                        disk_low_check=_disk_critical,
-                    )
-                finally:
-                    proc_rc = getattr(proc, "returncode", None)
-                    await supervisor.terminate(proc)
-                    proc = None
-
-                # Transparent fallback to FFmpeg if the native Rust transmuxer rejected
-                # an exotic codec/encrypted HLS stream before writing any segment.
-                if (
-                    use_hls
-                    and engine_used == "rust"
-                    and proc_rc == 42
-                    and not stopped
-                    and settings.recorder_engine != "rust"
-                    and supervisor.total_segment_count(sdir) == segments_before
-                ):
-                    log.warning(
-                        "recorder.transmuxer_unsupported_fallback_ffmpeg",
-                        session_id=str(session_id),
-                        quality=rendition.quality,
-                        protocol=getattr(rendition, "protocol", None),
-                    )
-                    fallback_container = supervisor.normalize_hls_container(
-                        getattr(settings, "hls_container", "ts")
-                    )
-                    fallback_kwargs = (
-                        {"container": fallback_container} if fallback_container == "fmp4" else {}
-                    )
-                    proc = await supervisor.start_ffmpeg_hls(
-                        rendition.url,
-                        sdir,
-                        start_number=start_number,
-                        discontinuity=part > 0,
-                        segment_seconds=settings.hls_segment_seconds,
-                        headers=rendition.headers,
-                        proxy=proxy,
-                        input_protocol=getattr(rendition, "protocol", None),
-                        **fallback_kwargs,
-                    )
-                    log.info(
-                        "ffmpeg.spawn",
-                        out_path=out_desc,
-                        pid=getattr(proc, "pid", None),
-                        engine="ffmpeg_fallback",
-                    )
-                    try:
-                        still_live, stopped = await _supervise_segment(
-                            proc,
-                            adapter,
-                            resolved,
-                            stop_check,
-                            progress=(lambda: supervisor.total_segment_count(sdir)),
-                            disk_low_check=_disk_critical,
+                    if not predicted_rust:
+                        slot_outcome, ffmpeg_sem = await _acquire_ffmpeg_slot(
+                            settings, stop_check
                         )
-                    finally:
-                        await supervisor.terminate(proc)
-                        proc = None
+                    if slot_outcome == "stopped":
+                        stopped = True
+                    elif slot_outcome != "timeout":
+                        if use_hls:
+                            # Continue numbering where the previous spawn stopped, and mark
+                            # a discontinuity on every respawn so the player's timeline
+                            # does not break at the join.
+                            start_number = supervisor.next_segment_index(sdir)
+                            segments_before = start_number
+                            log_path = os.path.join(sdir, "ffmpeg.log")
+                            out_desc = supervisor.playlist_path(sdir)
+                            proc = await supervisor.start_hls_recording(
+                                rendition.url,
+                                sdir,
+                                start_number=start_number,
+                                discontinuity=part > 0,
+                                segment_seconds=settings.hls_segment_seconds,
+                                headers=rendition.headers,
+                                proxy=proxy,
+                                input_protocol=getattr(rendition, "protocol", None),
+                                settings=settings,
+                            )
+                        else:
+                            out_path = os.path.join(sdir, f"part_{part:03d}.mkv")
+                            log_path = f"{out_path}.log"
+                            out_desc = out_path
+                            proc = await supervisor.start_ffmpeg(
+                                rendition.url, out_path, rendition.headers, proxy=proxy,
+                                input_protocol=getattr(rendition, "protocol", None),
+                            )
+                        spawned = True
+
+                        async def _disk_critical() -> bool:
+                            free_gb = await _free_disk_gb_cached(settings.recorder_local_scratch_dir)
+                            floor_gb = max(0.5, float(settings.recorder_min_free_disk_gb) * 0.4)
+                            if free_gb < floor_gb:
+                                from packages.core.alerts import emit_alert
+
+                                await emit_alert(
+                                    settings,
+                                    "recorder_disk_critical",
+                                    severity="critical",
+                                    title="Recorder scratch disk critically low; stopping active recording safely",
+                                    details=f"free_gb={free_gb:.2f} floor_gb={floor_gb:.2f} session_id={session_id}",
+                                )
+                                return True
+                            return False
+
+                        engine_used = getattr(proc, "engine", "ffmpeg")
+                        if use_hls and engine_used != "rust" and ffmpeg_sem is None:
+                            # Rust start failed and supervisor fell back to
+                            # FFmpeg internally: this process must hold a slot.
+                            slot_outcome, ffmpeg_sem = await _acquire_ffmpeg_slot(
+                                settings,
+                                stop_check,
+                                timeout_seconds=_FFMPEG_SLOT_SPAWN_GRACE_SECONDS,
+                            )
+                            if slot_outcome != "acquired":
+                                await supervisor.terminate(proc)
+                                proc = None
+                                if slot_outcome == "stopped":
+                                    stopped = True
+                                else:
+                                    remaining_wait = max(
+                                        0.0,
+                                        _ffmpeg_slot_wait_timeout_seconds(settings)
+                                        - _FFMPEG_SLOT_SPAWN_GRACE_SECONDS,
+                                    )
+                                    slot_outcome, ffmpeg_sem = await _acquire_ffmpeg_slot(
+                                        settings, stop_check, timeout_seconds=remaining_wait
+                                    )
+                                    if slot_outcome == "stopped":
+                                        stopped = True
+                                    elif slot_outcome == "acquired":
+                                        await supervisor.salvage_tmp_segments(sdir)
+                                        start_number = supervisor.next_segment_index(sdir)
+                                        respawn_container = supervisor.normalize_hls_container(
+                                            getattr(settings, "hls_container", "ts")
+                                        )
+                                        respawn_kwargs = (
+                                            {"container": respawn_container}
+                                            if respawn_container == "fmp4"
+                                            else {}
+                                        )
+                                        proc = await supervisor.start_ffmpeg_hls(
+                                            rendition.url,
+                                            sdir,
+                                            start_number=start_number,
+                                            discontinuity=(
+                                                part > 0
+                                                or supervisor.total_segment_count(sdir)
+                                                > segments_before
+                                            ),
+                                            segment_seconds=settings.hls_segment_seconds,
+                                            headers=rendition.headers,
+                                            proxy=proxy,
+                                            input_protocol=getattr(rendition, "protocol", None),
+                                            **respawn_kwargs,
+                                        )
+                                        engine_used = "ffmpeg"
+                        if proc is not None:
+                            log.info(
+                                "ffmpeg.spawn",
+                                out_path=out_desc,
+                                pid=getattr(proc, "pid", None),
+                                engine=engine_used,
+                            )
+                            supervised = True
+                            try:
+                                still_live, stopped = await _supervise_segment(
+                                    proc,
+                                    adapter,
+                                    resolved,
+                                    stop_check,
+                                    progress=(
+                                        (lambda: supervisor.total_segment_count(sdir))
+                                        if use_hls
+                                        else None
+                                    ),
+                                    disk_low_check=_disk_critical,
+                                )
+                            finally:
+                                proc_rc = getattr(proc, "returncode", None)
+                                await supervisor.terminate(proc)
+                                proc = None
+
+                        # Transparent fallback to FFmpeg if the native Rust transmuxer rejected
+                        # an exotic codec/encrypted HLS stream before writing any segment.
+                        if (
+                            use_hls
+                            and engine_used == "rust"
+                            and proc_rc == 42
+                            and not stopped
+                            and settings.recorder_engine != "rust"
+                            and supervisor.total_segment_count(sdir) == segments_before
+                        ):
+                            log.warning(
+                                "recorder.transmuxer_unsupported_fallback_ffmpeg",
+                                session_id=str(session_id),
+                                quality=rendition.quality,
+                                protocol=getattr(rendition, "protocol", None),
+                            )
+                            if ffmpeg_sem is None:
+                                slot_outcome, ffmpeg_sem = await _acquire_ffmpeg_slot(
+                                    settings, stop_check
+                                )
+                            if slot_outcome == "stopped":
+                                stopped = True
+                            elif slot_outcome != "timeout":
+                                fallback_container = supervisor.normalize_hls_container(
+                                    getattr(settings, "hls_container", "ts")
+                                )
+                                fallback_kwargs = (
+                                    {"container": fallback_container} if fallback_container == "fmp4" else {}
+                                )
+                                proc = await supervisor.start_ffmpeg_hls(
+                                    rendition.url,
+                                    sdir,
+                                    start_number=start_number,
+                                    discontinuity=part > 0,
+                                    segment_seconds=settings.hls_segment_seconds,
+                                    headers=rendition.headers,
+                                    proxy=proxy,
+                                    input_protocol=getattr(rendition, "protocol", None),
+                                    **fallback_kwargs,
+                                )
+                                log.info(
+                                    "ffmpeg.spawn",
+                                    out_path=out_desc,
+                                    pid=getattr(proc, "pid", None),
+                                    engine="ffmpeg_fallback",
+                                )
+                                try:
+                                    still_live, stopped = await _supervise_segment(
+                                        proc,
+                                        adapter,
+                                        resolved,
+                                        stop_check,
+                                        progress=(lambda: supervisor.total_segment_count(sdir)),
+                                        disk_low_check=_disk_critical,
+                                    )
+                                finally:
+                                    await supervisor.terminate(proc)
+                                    proc = None
+                finally:
+                    if ffmpeg_sem is not None:
+                        ffmpeg_sem.release()
+                if not spawned:
+                    # Chua spawn gi ca (cho slot timeout / stop khi cho slot):
+                    # khong co segment de dem, tinh la mot vong no-progress.
+                    if stopped:
+                        break
+                    no_progress_streak = _update_no_progress_streak(
+                        no_progress_streak, produced_segment=False
+                    )
+                    log.warning(
+                        "recorder.ffmpeg_slot_wait_timeout",
+                        session_id=str(session_id),
+                        streak=no_progress_streak,
+                        limit=no_progress_limit,
+                    )
+                    if _no_progress_exhausted(no_progress_streak, no_progress_limit):
+                        no_progress_exhausted = True
+                        break
+                    if await _sleep_respecting_stop(
+                        _rendition_retry_backoff_seconds(no_progress_streak), stop_check
+                    ):
+                        stopped = True
+                        break
+                    continue
                 if use_hls:
                     # Progress is measured in finished .ts segments, not file size:
                     # index.m3u8 is non-empty even when zero video was captured.
@@ -836,6 +1112,12 @@ async def run_session(registry, settings, session_id) -> None:
                     extra = {"bytes": seg_bytes}
                 if captured:
                     written += 1
+                    # Segment moi = live dang ghi tot: reset streak de khong
+                    # bao gio cat mot live that dang co tien trien.
+                    no_progress_streak = _update_no_progress_streak(
+                        no_progress_streak, produced_segment=True
+                    )
+                    live_check_errors = 0
                     log.info(
                         "segment.captured",
                         part=part,
@@ -845,7 +1127,10 @@ async def run_session(registry, settings, session_id) -> None:
                 else:
                     # ffmpeg captured nothing -- surface *why* by tailing the
                     # stderr log (e.g. TikTok CDN "End of file" on .ts).
-                    failed_rendition_urls.add(rendition.url)
+                    # Chi blacklist khi rendition that su duoc ghi va that bai;
+                    # vong bi chan boi FFmpeg slot khong phai loi cua rendition.
+                    if supervised and slot_outcome != "timeout":
+                        failed_rendition_urls.add(rendition.url)
                     log.warning(
                         "segment.empty",
                         part=part,
@@ -855,8 +1140,52 @@ async def run_session(registry, settings, session_id) -> None:
                         session_id=str(session_id),
                     )
                 part += 1
-                if stopped or not still_live:
+                if stopped:
                     break
+                if slot_outcome == "timeout":
+                    # Khong lay duoc FFmpeg slot trong deadline: tinh mot vong
+                    # no-progress (tru khi grace spawn da kip ghi segment).
+                    if captured:
+                        continue
+                    no_progress_streak = _update_no_progress_streak(
+                        no_progress_streak, produced_segment=False
+                    )
+                    log.warning(
+                        "recorder.ffmpeg_slot_wait_timeout",
+                        session_id=str(session_id),
+                        streak=no_progress_streak,
+                        limit=no_progress_limit,
+                    )
+                    if _no_progress_exhausted(no_progress_streak, no_progress_limit):
+                        no_progress_exhausted = True
+                        break
+                    if await _sleep_respecting_stop(
+                        _rendition_retry_backoff_seconds(no_progress_streak), stop_check
+                    ):
+                        stopped = True
+                        break
+                    continue
+                if not still_live:
+                    break
+                if not captured:
+                    no_progress_streak = _update_no_progress_streak(
+                        no_progress_streak, produced_segment=False
+                    )
+                    if _no_progress_exhausted(no_progress_streak, no_progress_limit):
+                        no_progress_exhausted = True
+                        log.warning(
+                            "recorder.rendition_no_progress_exhausted",
+                            session_id=str(session_id),
+                            streak=no_progress_streak,
+                            limit=no_progress_limit,
+                            reason="spawn captured no segment",
+                        )
+                        break
+                    if await _sleep_respecting_stop(
+                        _rendition_retry_backoff_seconds(no_progress_streak), stop_check
+                    ):
+                        stopped = True
+                        break
         finally:
             if uploader is not None:
                 uploader.cancel()
@@ -886,6 +1215,14 @@ async def run_session(registry, settings, session_id) -> None:
             # live room with no playable pull URLs (datacenter IP / cookie gating).
             # Fail loudly with an actionable message instead of finalizing nothing.
             log.warning("recorder.no_segments", session_id=str(session_id))
+            if no_progress_exhausted:
+                await _fail_session(
+                    session_id,
+                    f"no stream captured: rendition produced no segment after "
+                    f"{no_progress_limit} consecutive rounds (live kept reporting "
+                    f"live but yielded no bytes / no FFmpeg slot)",
+                )
+                return
             await _fail_session(
                 session_id,
                 "no stream captured: TikTok returned a live room but no playable "
@@ -1046,11 +1383,33 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
             ),
         ),
     )
+    # Retained edge sessions (finalizing + phase="retrying") hold the only
+    # copy of their tail segments on the node's disk, and older edge workers
+    # do not list them in heartbeat active_session_ids, so their session
+    # heartbeat goes stale while the node itself is alive and its retained
+    # sweeper (120s cadence) is still flushing. Stealing such a session here
+    # makes the node terminal-reject and delete the tail. Protect it while
+    # the owning node's own heartbeat is fresh; once the node truly dies,
+    # last_heartbeat_at ages past edge_cutoff and salvage proceeds as before.
+    retained_protected = and_(
+        RecordingSession.status == "finalizing",
+        RecordingSession.phase == "retrying",
+        RecordingSession.worker_id.is_not(None),
+        RecordingSession.worker_id != WORKER_ID,
+        exists(
+            select(WorkerNode.id).where(
+                WorkerNode.node_name == RecordingSession.worker_id,
+                WorkerNode.last_heartbeat_at.is_not(None),
+                WorkerNode.last_heartbeat_at >= edge_cutoff,
+            )
+        ),
+    )
     async with session_scope() as session:
         rows = (await session.execute(
             select(RecordingSession).where(
                 RecordingSession.status.in_(("claimed", "recording", "finalizing")),
                 stale_predicate,
+                ~retained_protected,
                 ~has_recording_file,
             )
         )).scalars().all()
@@ -1071,21 +1430,53 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
                 dead_worker_id = prior.worker_id
                 was_stop_requested = bool(prior.stop_requested)
                 was_failover_phase = prior.phase == "failover_reassigned"
-            # Conditional ownership prevents two sweeps from finalizing the
-            # same row. A fresh heartbeat makes it invisible to later sweeps.
-            claimed = await session.execute(
-                update(RecordingSession)
-                .where(
-                    RecordingSession.id == session_id,
-                    RecordingSession.status.in_(("claimed", "recording", "finalizing")),
-                    stale_predicate,
-                    ~has_recording_file,
-                )
-                .values(worker_id=WORKER_ID, heartbeat_at=_now())
+            # Edge-owned sessions with no local parts must NOT be claimed by
+            # overwriting worker_id/heartbeat here: salvage CAS requires the
+            # original owner + stale heartbeat, and overwriting first would
+            # steal ownership from a node that later returns to upload its
+            # tail. Only verify the row still matches; salvage lease is the
+            # cross-process guard. Local-parts/local sessions keep the
+            # conditional ownership claim below.
+            is_edge_owned = bool(dead_worker_id and dead_worker_id != WORKER_ID)
+            sdir = os.path.join(settings.recorder_local_scratch_dir, str(session_id))
+            has_parts = os.path.isdir(sdir) and (
+                any(f.endswith((".mkv", ".ts", ".m4s")) for f in os.listdir(sdir))
+                or bool(supervisor.playlist_segment_names(sdir))
             )
-            if claimed.rowcount != 1:
-                continue
-        sdir = os.path.join(settings.recorder_local_scratch_dir, str(session_id))
+            if is_edge_owned and not has_parts:
+                still = (
+                    await session.execute(
+                        select(RecordingSession.id).where(
+                            RecordingSession.id == session_id,
+                            RecordingSession.status.in_(
+                                ("claimed", "recording", "finalizing")
+                            ),
+                            stale_predicate,
+                            ~retained_protected,
+                            ~has_recording_file,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if still is None:
+                    continue
+            else:
+                # Conditional ownership prevents two sweeps from finalizing
+                # the same row. A fresh heartbeat makes it invisible later.
+                claimed = await session.execute(
+                    update(RecordingSession)
+                    .where(
+                        RecordingSession.id == session_id,
+                        RecordingSession.status.in_(
+                            ("claimed", "recording", "finalizing")
+                        ),
+                        stale_predicate,
+                        ~retained_protected,
+                        ~has_recording_file,
+                    )
+                    .values(worker_id=WORKER_ID, heartbeat_at=_now())
+                )
+                if claimed.rowcount != 1:
+                    continue
         # Recoverable footage is either legacy .mkv parts or HLS .ts segments.
         # Missing the .ts case here would fail every crashed HLS session even
         # though its segments are sitting on disk, fully playable.
@@ -1094,10 +1485,6 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
         # hang chuc phut co the chi con lai moi index.m3u8. Neu bo sot truong
         # hop do thi worker khoi dong lai se danh hong phien va vut toan bo
         # thuoc phim da nam an toan tren archive tier.
-        has_parts = os.path.isdir(sdir) and (
-            any(f.endswith((".mkv", ".ts", ".m4s")) for f in os.listdir(sdir))
-            or bool(supervisor.playlist_segment_names(sdir))
-        )
         if has_parts:
             await _set_status(session_id, "finalizing", ended=True)
             await _enqueue_finalize(settings, session_id)
@@ -1133,12 +1520,29 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
                 # Remote Edge Worker dropped before uploading any segments:
                 # re-dispatch to pending ONCE so Master or another healthy node resumes.
                 async with session_scope() as session:
-                    sess_row = await session.get(RecordingSession, session_id)
-                    if sess_row is not None:
-                        sess_row.status = "pending"
-                        sess_row.worker_id = None
-                        sess_row.heartbeat_at = _now()
-                        sess_row.phase = "failover_reassigned"
+                    # CAS: only redispatch while this sweep still owns the
+                    # row (salvage may have raced a live owner returning).
+                    result = await session.execute(
+                        update(RecordingSession)
+                        .where(
+                            RecordingSession.id == session_id,
+                            RecordingSession.worker_id == dead_worker_id,
+                            RecordingSession.status.in_(
+                                ("claimed", "recording", "finalizing")
+                            ),
+                            stale_predicate,
+                            ~has_recording_file,
+                        )
+                        .values(
+                            status="pending",
+                            worker_id=None,
+                            heartbeat_at=_now(),
+                            phase="failover_reassigned",
+                        )
+                    )
+                    redispatched = (result.rowcount or 0) == 1
+                if not redispatched:
+                    continue
                 orphans_recovered_total.labels(outcome="redispatched").inc()
                 log.warning(
                     "orphan.auto_failover_redispatch",
@@ -1147,18 +1551,44 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
                 )
                 continue
 
-        await _fail_session(session_id, "orphaned: no local segments after crash")
+        async with session_scope() as session:
+            # CAS fail: never flip a session another owner has since claimed
+            # or completed while salvage was running. Edge-owned rows were
+            # not claimed above, so they must still be heartbeat-stale;
+            # locally claimed rows carry our fresh heartbeat instead.
+            fail_conditions = [
+                RecordingSession.id == session_id,
+                RecordingSession.worker_id
+                == (dead_worker_id if dead_worker_id else WORKER_ID),
+                RecordingSession.status.in_(("claimed", "recording", "finalizing")),
+                ~has_recording_file,
+            ]
+            if dead_worker_id and dead_worker_id != WORKER_ID:
+                fail_conditions.append(stale_predicate)
+            result = await session.execute(
+                update(RecordingSession).where(*fail_conditions)
+                .values(
+                    status="failed",
+                    phase="failed",
+                    error_message="orphaned: no local segments after crash",
+                    ended_at=_now(),
+                )
+            )
+            failed = (result.rowcount or 0) == 1
+        if not failed:
+            continue
         orphans_recovered_total.labels(outcome="failed").inc()
         log.info("orphan.failed", session_id=str(session_id))
 
 
 async def run() -> None:
-    global _edge_count_cache, _disk_free_cache
+    global _edge_count_cache, _disk_free_cache, _ffmpeg_semaphore
     configure_logging()
     settings = get_settings()
     # Fresh caches on every worker start (also keeps in-process tests isolated).
     _edge_count_cache = None
     _disk_free_cache = None
+    _ffmpeg_semaphore = None
     registry = await build_registry()
     await recover_orphans(settings)
     log.info("recorder.start", worker_id=WORKER_ID, platforms=registry.codes())
@@ -1181,29 +1611,50 @@ async def run() -> None:
     heartbeater = asyncio.create_task(
         _heartbeat_watcher(running, settings.recorder_heartbeat_interval_seconds)
     )
+    claim_errors = 0
     try:
         while True:
-            # Phai SUA TAI CHO, khong duoc gan lai. _stop_watcher giu tham chieu
-            # toi chinh doi tuong dict nay; gan lai se khien no doc mai mot ban
-            # sao cu va khong bao gio thay phien moi.
-            _prune_finished(running)
-            low_disk = (
-                await _free_disk_gb_cached(settings.recorder_local_scratch_dir)
-                < settings.recorder_min_free_disk_gb
-            )
-            idle = not running
-            if len(running) >= settings.recorder_max_concurrent_sessions or low_disk:
-                # Idle (no active recordings) is the common state on a single-user
-                # box: poll slowly instead of hammering SQLite/disk 43k times/day.
-                await asyncio.sleep(_CLAIM_IDLE_SLEEP_SECONDS if idle else 2)
-                continue
-            async with session_scope() as session:
-                session_id = await claim_session(session)
-            if session_id is None:
-                await asyncio.sleep(_CLAIM_IDLE_SLEEP_SECONDS if idle else 2)
-                continue
-            task = asyncio.create_task(run_session(registry, settings, session_id))
-            running[task] = session_id
+            try:
+                # Phai SUA TAI CHO, khong duoc gan lai. _stop_watcher giu tham chieu
+                # toi chinh doi tuong dict nay; gan lai se khien no doc mai mot ban
+                # sao cu va khong bao gio thay phien moi.
+                _prune_finished(running)
+                low_disk = (
+                    await _free_disk_gb_cached(settings.recorder_local_scratch_dir)
+                    < settings.recorder_min_free_disk_gb
+                )
+                idle = not running
+                if len(running) >= settings.recorder_max_concurrent_sessions or low_disk:
+                    # Idle (no active recordings) is the common state on a single-user
+                    # box: poll slowly instead of hammering SQLite/disk 43k times/day.
+                    claim_errors = 0
+                    await asyncio.sleep(_CLAIM_IDLE_SLEEP_SECONDS if idle else 2)
+                    continue
+                async with session_scope() as session:
+                    session_id = await claim_session(session)
+                claim_errors = 0
+                if session_id is None:
+                    await asyncio.sleep(_CLAIM_IDLE_SLEEP_SECONDS if idle else 2)
+                    continue
+                task = asyncio.create_task(run_session(registry, settings, session_id))
+                running[task] = session_id
+            except asyncio.CancelledError:
+                # Shutdown that su: chi duong nay moi vao finally huy session.
+                raise
+            except Exception as exc:  # noqa: BLE001
+                # Loi transient (DB/disk check/claim) khong duoc giet vong lap
+                # hay huy cac phien dang ghi: log, backoff co tran, thu lai.
+                claim_errors += 1
+                backoff = _claim_backoff_seconds(claim_errors)
+                log.error(
+                    "recorder.claim_loop_error",
+                    err=str(exc),
+                    error_type=type(exc).__name__,
+                    consecutive_errors=claim_errors,
+                    backoff_seconds=backoff,
+                    running_sessions=len(running),
+                )
+                await asyncio.sleep(backoff)
     finally:
         sweep.cancel()
         stopper.cancel()

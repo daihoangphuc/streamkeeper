@@ -62,7 +62,7 @@ async def prune_stale_db_rows(settings: Settings | None = None) -> dict[str, int
         RecordingFile,
         TelegramObject,
     )
-    from packages.db.session import session_scope
+    from packages.db.session import retry_on_sqlite_busy, write_session_scope
 
     now = datetime.now(UTC)
     counts: dict[str, int] = {
@@ -70,6 +70,26 @@ async def prune_stale_db_rows(settings: Settings | None = None) -> dict[str, int
         "processed_webhook_events": 0,
         "audit_logs": 0,
     }
+
+
+    async def _prune_batch(id_stmt, model) -> tuple[int, int]:
+        """One select-ids-then-delete batch in a BEGIN IMMEDIATE transaction.
+
+        DEFERRED read-then-write here hit SQLITE_BUSY_SNAPSHOT whenever
+        another writer committed between the SELECT and DELETE (busy_timeout
+        does not cover snapshot upgrades). The batch is idempotent (delete
+        by id), so the whole transaction is safe to retry on lock contention.
+        """
+
+        async def _once() -> tuple[int, int]:
+            async with write_session_scope() as session:
+                ids = list((await session.execute(id_stmt)).scalars().all())
+                if not ids:
+                    return 0, 0
+                res = await session.execute(delete(model).where(model.id.in_(ids)))
+                return len(ids), int(res.rowcount or 0)
+
+        return await retry_on_sqlite_busy(_once)
 
     deleted_obj_days = int(getattr(cfg, "db_prune_deleted_objects_days", 30) or 0)
     if deleted_obj_days > 0:
@@ -82,77 +102,46 @@ async def prune_stale_db_rows(settings: Settings | None = None) -> dict[str, int
             )
         )
         for _ in range(_DB_PRUNE_MAX_BATCHES_PER_TABLE):
-            async with session_scope() as session:
-                ids = list(
-                    (
-                        await session.execute(
-                            select(TelegramObject.id)
-                            .where(
-                                TelegramObject.state == "deleted",
-                                TelegramObject.updated_at < cutoff,
-                                ~active_ref,
-                            )
-                            .limit(_DB_PRUNE_BATCH_SIZE)
-                        )
-                    )
-                    .scalars()
-                    .all()
+            found, deleted = await _prune_batch(
+                select(TelegramObject.id)
+                .where(
+                    TelegramObject.state == "deleted",
+                    TelegramObject.updated_at < cutoff,
+                    ~active_ref,
                 )
-                if not ids:
-                    break
-                res = await session.execute(
-                    delete(TelegramObject).where(TelegramObject.id.in_(ids))
-                )
-                counts["telegram_objects"] += int(res.rowcount or 0)
-            if len(ids) < _DB_PRUNE_BATCH_SIZE:
+                .limit(_DB_PRUNE_BATCH_SIZE),
+                TelegramObject,
+            )
+            counts["telegram_objects"] += deleted
+            if found < _DB_PRUNE_BATCH_SIZE:
                 break
 
     webhook_days = int(getattr(cfg, "db_prune_webhook_events_days", 30) or 0)
     if webhook_days > 0:
         cutoff = now - timedelta(days=webhook_days)
         for _ in range(_DB_PRUNE_MAX_BATCHES_PER_TABLE):
-            async with session_scope() as session:
-                ids = list(
-                    (
-                        await session.execute(
-                            select(ProcessedWebhookEvent.id)
-                            .where(ProcessedWebhookEvent.received_at < cutoff)
-                            .limit(_DB_PRUNE_BATCH_SIZE)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                if not ids:
-                    break
-                res = await session.execute(
-                    delete(ProcessedWebhookEvent).where(ProcessedWebhookEvent.id.in_(ids))
-                )
-                counts["processed_webhook_events"] += int(res.rowcount or 0)
-            if len(ids) < _DB_PRUNE_BATCH_SIZE:
+            found, deleted = await _prune_batch(
+                select(ProcessedWebhookEvent.id)
+                .where(ProcessedWebhookEvent.received_at < cutoff)
+                .limit(_DB_PRUNE_BATCH_SIZE),
+                ProcessedWebhookEvent,
+            )
+            counts["processed_webhook_events"] += deleted
+            if found < _DB_PRUNE_BATCH_SIZE:
                 break
 
     audit_days = int(getattr(cfg, "db_prune_audit_logs_days", 180) or 0)
     if audit_days > 0:
         cutoff = now - timedelta(days=audit_days)
         for _ in range(_DB_PRUNE_MAX_BATCHES_PER_TABLE):
-            async with session_scope() as session:
-                ids = list(
-                    (
-                        await session.execute(
-                            select(AuditLog.id)
-                            .where(AuditLog.created_at < cutoff)
-                            .limit(_DB_PRUNE_BATCH_SIZE)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                if not ids:
-                    break
-                res = await session.execute(delete(AuditLog).where(AuditLog.id.in_(ids)))
-                counts["audit_logs"] += int(res.rowcount or 0)
-            if len(ids) < _DB_PRUNE_BATCH_SIZE:
+            found, deleted = await _prune_batch(
+                select(AuditLog.id)
+                .where(AuditLog.created_at < cutoff)
+                .limit(_DB_PRUNE_BATCH_SIZE),
+                AuditLog,
+            )
+            counts["audit_logs"] += deleted
+            if found < _DB_PRUNE_BATCH_SIZE:
                 break
 
     if any(counts.values()):
