@@ -42,7 +42,10 @@ if _is_sqlite:
         _engine_options.update(
             pool_size=_sqlite_pool,
             max_overflow=_sqlite_overflow,
-            pool_timeout=5,
+            # 8s (was 5s in PR #20): under seek bursts a checkout that
+            # waits and succeeds beats a 503 frag error + hls.js retry
+            # storm; still bounded well under player frag timeouts.
+            pool_timeout=8,
             pool_recycle=1800,
         )
 else:

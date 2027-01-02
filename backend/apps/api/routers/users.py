@@ -938,6 +938,7 @@ async def test_s3_storage_connection_endpoint(
             detail="S3-compatible storage is not configured yet.",
         )
 
+    await db.commit()  # release pool slot before S3 network IO
     res = await test_user_s3_connection(cfg)
     if not res.get("ok"):
         raise HTTPException(

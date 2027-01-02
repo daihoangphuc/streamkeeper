@@ -22,7 +22,7 @@ from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import User
-from packages.db.session import get_session
+from packages.db.session import get_session, is_pool_timeout_error
 
 log = get_logger("api.auth")
 
@@ -315,7 +315,12 @@ async def get_current_user_allow_suspended(
         return user
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
+        # Pool exhaustion is a transient 503 (global handler), not bad
+        # credentials: masking it as 401 made clients drop sessions and
+        # retry-storm the origin during the 2027-01-02 incident.
+        if is_pool_timeout_error(exc):
+            raise
         raise HTTPException(status_code=401, detail=t("error.unauthorized", lang))
 
 
