@@ -421,6 +421,8 @@ const ruCore: CoreDict = {
   "player.mutedFeedback": "Без звука",
   "player.unmutedFeedback": "Звук включён",
   "player.volume": "Громкость",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "Скорость воспроизведения",
   "player.speedDefault": "Скорость",
   "player.pipEnter": "Картинка в картинке (I)",

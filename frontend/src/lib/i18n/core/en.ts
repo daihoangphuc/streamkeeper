@@ -543,6 +543,8 @@ export const enCore = {
   "player.mutedFeedback": "Muted",
   "player.unmutedFeedback": "Unmuted",
   "player.volume": "Volume",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "Playback speed",
   "player.speedDefault": "Speed",
   "player.pipEnter": "Picture in Picture (I)",

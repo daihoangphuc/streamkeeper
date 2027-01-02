@@ -102,8 +102,13 @@ class SignedUrlMixin:
         exp: int,
         seg_range: str | None = None,
         manifest_name: str | None = None,
+        master: bool = False,
     ) -> str:
-        if seg_range and manifest_name:
+        if master:
+            # ABR master grant: bound to the recording base prefix; verify
+            # allowlists master/index/segments + low/ subtree only.
+            msg = f"prefix:{prefix}:{exp}:master:master.m3u8".encode()
+        elif seg_range and manifest_name:
             msg = f"prefix:{prefix}:{exp}:{seg_range}:{manifest_name}".encode()
         elif seg_range:
             msg = f"prefix:{prefix}:{exp}:{seg_range}".encode()
@@ -163,6 +168,24 @@ class SignedUrlMixin:
         # Non-manifest key: fall back to a single-key grant.
         return await self.presign_download(clean_key)
 
+    async def presign_master(
+        self, key: str, expires_in: int | None = None
+    ) -> str:
+        """Signed master.m3u8 URL authorizing both ABR variants under the base.
+
+        Query carries p=1&v=1&m=master.m3u8; verify_prefix(master=True)
+        allowlists only master.m3u8, index.m3u8, seg_*/init siblings and the
+        low/ subtree -- never clips, storyboards or thumbnails.
+        """
+        clean_key = key.lstrip("/")
+        prefix = self.prefix_of(clean_key)
+        exp = _bucketed_exp(expires_in or self.HLS_PREFIX_EXPIRY_SECONDS)
+        sig = self._sign_prefix(prefix, exp, master=True)
+        return (
+            f"/media/{quote(clean_key)}?exp={exp}&sig={sig}"
+            f"&p=1&v=1&m=master.m3u8"
+        )
+
     def verify_prefix(
         self,
         key: str,
@@ -172,6 +195,7 @@ class SignedUrlMixin:
         seg_range: str | None = None,
         manifest_name: str | None = None,
         is_download: bool = False,
+        master: bool = False,
     ) -> bool:
         if is_download or not _is_valid_media_key(key):
             return False
@@ -182,6 +206,31 @@ class SignedUrlMixin:
             return False
         if exp_i < int(time.time()):
             return False
+        if master:
+            if seg_range:
+                return False
+            # Resolve the recording base: low/* keys sit one level deeper.
+            if "/low/" in clean_key:
+                base, rel = clean_key.rsplit("/low/", 1)
+                rel = f"low/{rel}"
+            else:
+                base = self.prefix_of(clean_key)
+                rel = clean_key.rsplit("/", 1)[-1]
+            if not base:
+                return False
+            filename = rel.rsplit("/", 1)[-1]
+            allowed = rel in ("master.m3u8", "index.m3u8", "low/index.m3u8") or (
+                rel.count("/") <= 1
+                and (
+                    _ts_segment_index(rel) is not None
+                    or bool(_INIT_FILE_RE.fullmatch(filename))
+                )
+                and ("/" not in rel or rel.startswith("low/"))
+            )
+            if not allowed:
+                return False
+            expected = self._sign_prefix(base, exp_i, master=True)
+            return hmac.compare_digest(expected, sig or "")
         if seg_range is not None and seg_range.strip():
             parsed = _parse_seg_range(seg_range)
             if parsed is None:

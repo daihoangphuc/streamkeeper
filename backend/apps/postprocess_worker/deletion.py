@@ -253,6 +253,13 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                             protected_keys.add(f"{prefix}/{shared_asset}")
                 if session_still_live:
                     protected_intervals.append((0, None))
+                if prefix and (
+                    session_still_live
+                    or open_windows
+                    or any(of.start_seg_idx is None for of in other_files)
+                ):
+                    protected_keys.add(f"{prefix}/master.m3u8")
+                    protected_keys.add(f"{prefix}/low/index.m3u8")
 
             def _is_seg_protected(seg_idx: int) -> bool:
                 for lo, hi in protected_intervals:
@@ -291,6 +298,7 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                                 obj_key == storage_key
                                 or (thumbnail_key and obj_key == thumbnail_key)
                                 or (storyboard_key and obj_key == storyboard_key)
+                                or obj_key in (f"{prefix}/master.m3u8", f"{prefix}/low/index.m3u8")
                             ):
                                 tg_objects.append((obj_id, obj_key))
                                 exact_shared_keys.append(obj_key)
@@ -307,7 +315,13 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                                 exact_shared_keys.append(obj_key)
                     elif getattr(settings, "storage_backend", "telegram") != "telegram":
                         # Local / S3 reference-safe shared GC without TelegramObject rows.
-                        for asset_key in (storage_key, thumbnail_key, storyboard_key):
+                        for asset_key in (
+                            storage_key,
+                            thumbnail_key,
+                            storyboard_key,
+                            f"{prefix}/master.m3u8",
+                            f"{prefix}/low/index.m3u8",
+                        ):
                             if asset_key and asset_key not in protected_keys:
                                 exact_shared_keys.append(asset_key)
                         parsed_segments: list[str] = []
@@ -329,6 +343,8 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                                 seg_idx = parse_seg_index(fname)
                                 if seg_idx is not None and not _is_seg_protected(seg_idx):
                                     exact_shared_keys.append(f"{prefix}/{fname}")
+                                    if row_start_seg is None:
+                                        exact_shared_keys.append(f"{prefix}/low/{fname}")
                         elif row_start_seg is not None and row_end_seg is not None and (row_end_seg - row_start_seg) <= 50_000:
                             for seg_idx in range(row_start_seg, row_end_seg + 1):
                                 if not _is_seg_protected(seg_idx):
@@ -744,6 +760,13 @@ async def _delete_recordings_batch_locked(
                         protected_keys.add(f"{prefix}/{shared_asset}")
                 if session_still_live:
                     protected_intervals.append((0, None))
+                if prefix and (
+                    session_still_live
+                    or open_windows
+                    or any(of.start_seg_idx is None for of in other_files)
+                ):
+                    protected_keys.add(f"{prefix}/master.m3u8")
+                    protected_keys.add(f"{prefix}/low/index.m3u8")
 
             def _is_seg_protected(seg_idx: int) -> bool:
                 for lo, hi in protected_intervals:
@@ -766,6 +789,7 @@ async def _delete_recordings_batch_locked(
                                 obj_key == storage_key
                                 or (thumbnail_key and obj_key == thumbnail_key)
                                 or (storyboard_key and obj_key == storyboard_key)
+                                or obj_key in (f"{prefix}/master.m3u8", f"{prefix}/low/index.m3u8")
                             ):
                                 tg_objects.append((obj_id, obj_key))
                                 exact_shared_keys.append(obj_key)
@@ -781,7 +805,13 @@ async def _delete_recordings_batch_locked(
                                 tg_objects.append((obj_id, obj_key))
                                 exact_shared_keys.append(obj_key)
                     elif getattr(settings, "storage_backend", "telegram") != "telegram":
-                        for asset_key in (storage_key, thumbnail_key, storyboard_key):
+                        for asset_key in (
+                            storage_key,
+                            thumbnail_key,
+                            storyboard_key,
+                            f"{prefix}/master.m3u8",
+                            f"{prefix}/low/index.m3u8",
+                        ):
                             if asset_key and asset_key not in protected_keys:
                                 exact_shared_keys.append(asset_key)
                         parsed_segments: list[str] = []
@@ -803,6 +833,8 @@ async def _delete_recordings_batch_locked(
                                 seg_idx = parse_seg_index(fname)
                                 if seg_idx is not None and not _is_seg_protected(seg_idx):
                                     exact_shared_keys.append(f"{prefix}/{fname}")
+                                    if row_start_seg is None:
+                                        exact_shared_keys.append(f"{prefix}/low/{fname}")
                         elif (
                             row_start_seg is not None
                             and row_end_seg is not None

@@ -418,6 +418,8 @@ const jaCore: CoreDict = {
   "player.mutedFeedback": "ミュート",
   "player.unmutedFeedback": "ミュート解除",
   "player.volume": "音量",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "再生速度",
   "player.speedDefault": "速度",
   "player.pipEnter": "ピクチャーインピクチャー (I)",

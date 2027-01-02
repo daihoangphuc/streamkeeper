@@ -311,6 +311,10 @@ class RecordingFile(Base):
     # shared RecordingSession. NULL means full-session legacy recording.
     start_seg_idx: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_seg_idx: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Low ABR rendition: NULL = legacy/not queued, pending/ready/failed/
+    # skipped. Only full-session HLS rows; master.m3u8 served when ready.
+    low_variant_state: Mapped[str | None] = mapped_column(Text, nullable=True)
+    low_variant_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     checksum: Mapped[str | None] = mapped_column(Text)
     state: Mapped[str] = mapped_column(Text, nullable=False, default="active", server_default="active")
     delete_progress_done: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -331,6 +335,7 @@ class RecordingFile(Base):
         # (WHERE state='active') + SSE deleting snapshot.
         Index("idx_recording_files_state", "state"),
         Index("idx_recording_files_created_at", "created_at"),
+        Index("idx_recording_files_low_variant_state", "low_variant_state"),
         Index("idx_recording_files_state_created_at", "state", "created_at"),
     )
 

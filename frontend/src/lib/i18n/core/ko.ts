@@ -414,6 +414,8 @@ const koCore: CoreDict = {
   "player.mutedFeedback": "음소거됨",
   "player.unmutedFeedback": "음소거 해제됨",
   "player.volume": "볼륨",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "재생 속도",
   "player.speedDefault": "속도",
   "player.pipEnter": "화면 속 화면 (I)",

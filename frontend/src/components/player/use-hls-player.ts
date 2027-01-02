@@ -164,6 +164,12 @@ export function useHlsPlayer({
   const [bufferedPct, setBufferedPct] = useState(0);
   const [playedPct, setPlayedPct] = useState(0);
   const [ttffMs, setTtffMs] = useState<number | null>(null);
+  const [qualityLevels, setQualityLevels] = useState<
+    Array<{ bitrate: number; width: number; height: number }>
+  >([]);
+  const [qualityChoice, setQualityChoice] = useState(-1); // -1 = Auto (ABR)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const hlsRef = useRef<any>(null);
   const [story, setStory] = useState<StoryData | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [canSkipFailedSegment, setCanSkipFailedSegment] = useState(false);
@@ -290,6 +296,8 @@ export function useHlsPlayer({
     playedRef.current = 0;
     bufferedRef.current = 0;
     setTtffMs(null);
+    setQualityLevels([]);
+    setQualityChoice(-1);
     ttffDoneRef.current = false;
     playRequestedAtRef.current = null;
     initialSeekResetRef.current = false;
@@ -1285,13 +1293,16 @@ export function useHlsPlayer({
               capLevelToPlayerSize: true,
               startLevel: -1,
               startPosition: mountStartPos > 0 ? mountStartPos : -1,
-              abrEwmaDefaultEstimate: 5_000_000,
+              // Start ABR from a weak-network-friendly estimate; EWMA
+              // adapts up within a few fragments on fast links.
+              abrEwmaDefaultEstimate: 2_500_000,
               maxBufferHole: 0.8,
               maxFragLookUpTolerance: 0.25,
               nudgeOffset: 0.2,
               nudgeMaxRetry: 8,
             });
             hls = instance;
+            hlsRef.current = instance;
 
             let netErrors = 0;
             type HlsErrorPayload = {
@@ -1343,7 +1354,14 @@ export function useHlsPlayer({
               ) => {
                 if (instance !== hls) return;
                 qoeRef.current?.recordReady(performance.now());
-                const levels = data?.levels ?? instance.levels ?? [];
+                const levels = (data?.levels ?? instance.levels ?? []).map(
+                  (l: { bitrate?: number; width?: number; height?: number }) => ({
+                    bitrate: l.bitrate ?? 0,
+                    width: l.width ?? 0,
+                    height: l.height ?? 0,
+                  }),
+                );
+                setQualityLevels(levels);
                 if (qoeRef.current) {
                   qoeRef.current.levelsCount = levels.length;
                   const cur = levels[instance.currentLevel] ?? levels[0];
@@ -1351,6 +1369,23 @@ export function useHlsPlayer({
                     qoeRef.current.levelBitrateBps = cur.bitrate ?? 0;
                     qoeRef.current.levelWidth = cur.width ?? 0;
                     qoeRef.current.levelHeight = cur.height ?? 0;
+                  }
+                }
+                if (levels.length > 1) {
+                  // Restore saved preference: auto | low | source.
+                  let pref = "auto";
+                  try {
+                    pref = window.localStorage.getItem("sk-quality-pref") ?? "auto";
+                  } catch {
+                    /* private mode */
+                  }
+                  if (pref === "low" || pref === "source") {
+                    const sorted = levels
+                      .map((l, i) => ({ ...l, i }))
+                      .sort((a, b) => a.bitrate - b.bitrate);
+                    const idx = pref === "low" ? sorted[0]!.i : sorted[sorted.length - 1]!.i;
+                    instance.nextLevel = idx;
+                    setQualityChoice(idx);
                   }
                 }
                 isSwitchingTrackMode = false;
@@ -2152,6 +2187,34 @@ export function useHlsPlayer({
     savePlayerPrefs({ playbackRate: nextRate });
   }, []);
 
+  const applyQualityLevel = useCallback(
+    (choice: number) => {
+      setQualityChoice(choice);
+      const inst = hlsRef.current;
+      if (inst) {
+        // nextLevel switches at the next fragment boundary without flushing
+        // the buffer (currentLevel would stall); -1 re-enables ABR.
+        inst.nextLevel = choice;
+      }
+      try {
+        const pref =
+          choice < 0
+            ? "auto"
+            : qualityLevels.length > 1 &&
+                choice ===
+                  qualityLevels.indexOf(
+                    [...qualityLevels].sort((a, b) => a.bitrate - b.bitrate)[0]!,
+                  )
+              ? "low"
+              : "source";
+        window.localStorage.setItem("sk-quality-pref", pref);
+      } catch {
+        /* private mode */
+      }
+    },
+    [qualityLevels],
+  );
+
   const seekBy = useCallback(
     (deltaSec: number) => {
       const video = videoRef.current;
@@ -2391,6 +2454,9 @@ export function useHlsPlayer({
     applyVolume,
     applyMuted,
     applyPlaybackRate,
+    qualityLevels,
+    qualityChoice,
+    applyQualityLevel,
     seekBy,
     togglePlay,
     retryPlayback,

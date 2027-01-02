@@ -422,6 +422,8 @@ const msCore: CoreDict = {
   "player.mutedFeedback": "Disenyapkan",
   "player.unmutedFeedback": "Bunyi diaktifkan",
   "player.volume": "Kelantangan",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "Kelajuan main balik",
   "player.speedDefault": "Kelajuan",
   "player.pipEnter": "Gambar dalam Gambar (I)",

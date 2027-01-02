@@ -389,6 +389,18 @@ class Settings(BaseSettings):
     #                       smaller payload, native MSE playback, improved HEVC support.
     hls_container: str = "ts"
 
+    # --- Low rendition + ABR (mang yeu) -----------------------------------
+    # Transcode async 1 rung thap (~480p, ~0.95 Mbps) sau finalize, gated
+    # MAC DINH TAT: chi bat sau khi benchmark tren VPS that (2 vCPU/1 GB).
+    # Serve-flag la kill-switch rollback tuc thi ve index.m3u8 don rung.
+    low_rendition_enabled: bool = False
+    low_rendition_serve_enabled: bool = True
+    low_rendition_max_duration_seconds: int = 10800
+    low_rendition_maxrate_kbps: int = 850
+    low_rendition_require_idle: bool = True
+    low_rendition_backfill_per_day: int = 0
+    low_rendition_interval_seconds: float = 120.0
+
     # --- Streaming upload: cat dinh dung luong scratch ---------------------
     # Truoc day toan bo stream nam tren dia cho den khi live tat moi upload:
     # dinh dung luong = (do dai live) x (so phien) -> stream 3h x 3 phien

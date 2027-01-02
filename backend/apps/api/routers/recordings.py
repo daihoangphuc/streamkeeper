@@ -837,8 +837,19 @@ async def playback_recording(
             )
         seg_start = getattr(row, "start_seg_idx", None)
         seg_end = getattr(row, "end_seg_idx", None)
+        # ABR: serve master only when the low rung is ready and the serve
+        # kill-switch is on; clips/legacy rows keep the single-rendition URL.
+        use_master = (
+            seg_start is None
+            and getattr(row, "low_variant_state", None) == "ready"
+            and getattr(get_settings(), "low_rendition_serve_enabled", True)
+            and hasattr(storage, "presign_master")
+        )
         if seg_start is not None and seg_end is not None and seg_end >= seg_start:
             url = await storage.presign_prefix(row.storage_key, seg_range=(seg_start, seg_end))
+        elif use_master:
+            base = row.storage_key.rsplit("/", 1)[0]
+            url = await storage.presign_master(f"{base}/master.m3u8")
         else:
             url = await storage.presign_prefix(row.storage_key)
         if getattr(storage, "cache_dir", None):
@@ -942,6 +953,13 @@ async def playback_recording(
                         ),
                     )
                 )
+                if use_master:
+                    low_key = row.storage_key.rsplit("/", 1)[0] + "/low/index.m3u8"
+                    _spawn_background_task(
+                        warm_playback_cache(
+                            storage, low_key, storage.settings, max_segments=6
+                        )
+                    )
     else:
         url = await storage.presign_download(row.storage_key)
     settings = get_settings()
@@ -1135,6 +1153,19 @@ async def seek_hint(
             storage, row.storage_key, int(segment), warm_window, warm_factory
         )
     )
+    # ABR: warm the aligned low-rung window too so a level switch at the seek
+    # target does not cold-start. Same segment index (alignment validated).
+    if (
+        not has_clip_range
+        and getattr(row, "low_variant_state", None) == "ready"
+        and getattr(get_settings(), "low_rendition_serve_enabled", True)
+    ):
+        low_key = row.storage_key.rsplit("/", 1)[0] + "/low/index.m3u8"
+        _spawn_background_task(
+            warm_seek_cache(
+                storage, low_key, storage.settings, int(segment), window=warm_window
+            )
+        )
     return Response(status_code=202)
 
 

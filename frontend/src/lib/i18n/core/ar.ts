@@ -413,6 +413,8 @@ const arCore: CoreDict = {
   "player.mutedFeedback": "تم الكتم",
   "player.unmutedFeedback": "تم تفعيل الصوت",
   "player.volume": "مستوى الصوت",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "سرعة التشغيل",
   "player.speedDefault": "السرعة",
   "player.pipEnter": "صورة داخل صورة (I)",
