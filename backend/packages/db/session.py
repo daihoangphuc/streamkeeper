@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from typing import TypeVar
 
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -41,7 +42,7 @@ if _is_sqlite:
         _engine_options.update(
             pool_size=_sqlite_pool,
             max_overflow=_sqlite_overflow,
-            pool_timeout=10,
+            pool_timeout=5,
             pool_recycle=1800,
         )
 else:
@@ -122,6 +123,16 @@ async def write_session_scope() -> AsyncIterator[AsyncSession]:
         raise
     finally:
         await session.close()
+
+
+def is_pool_timeout_error(exc: BaseException) -> bool:
+    """True when the bounded QueuePool could not hand out a connection in time.
+
+    Distinct from SQLite lock contention: no statement ran, so callers may
+    safely degrade (503 + Retry-After, or drop best-effort work) and node
+    uploads may retry the same segment idempotently.
+    """
+    return isinstance(exc, SATimeoutError)
 
 
 def is_sqlite_busy_error(exc: BaseException) -> bool:

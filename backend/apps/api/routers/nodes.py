@@ -25,6 +25,7 @@ from fastapi import (
     status,
 )
 from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy.exc import TimeoutError as _SATimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
@@ -1400,6 +1401,14 @@ async def upload_segment(
                 tmp_path, storage_key, content_type=detected_type, chat_id=chat_id, bot_token=bot_token
             )
             return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
+        except _SATimeoutError:
+            # Pool exhausted before any DB statement completed; node retries
+            # the same segment idempotently (unique storage_key).
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Database busy, retry shortly",
+                headers={"Retry-After": "3"},
+            ) from None
         except TelegramCircuitOpenError as exc:
             if exc.reason != "flood_429":
                 raise HTTPException(
