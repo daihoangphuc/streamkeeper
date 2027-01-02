@@ -22,6 +22,7 @@ from apps.postprocess_worker import (
     botapi_gc,
     deletion,
     finalize,
+    low_rendition,
     maintenance,
     progress,
     r2_mirror,
@@ -58,6 +59,9 @@ _update_progress = progress.update_progress
 # --- reconcile ---
 telegram_reconcile_loop = reconcile.telegram_reconcile_loop
 sweep_finalize_retries_once = reconcile.sweep_finalize_retries_once
+
+# --- low ABR rendition ---
+low_rendition_loop = low_rendition.low_rendition_loop
 
 # --- r2 segment mirror / backfill ---
 r2_mirror_loop = r2_mirror.r2_mirror_loop

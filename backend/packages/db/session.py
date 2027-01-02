@@ -327,6 +327,12 @@ async def ensure_schema_compatibility() -> None:
                     # Durable finalize retry (migration 0036); bootstrap keeps
                     # older DB files working before Alembic runs.
                     sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN next_retry_at TIMESTAMP WITH TIME ZONE"))
+            if "recording_files" in tables:
+                rf_cols = [c["name"] for c in inspector.get_columns("recording_files")]
+                if "low_variant_state" not in rf_cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_files ADD COLUMN low_variant_state TEXT"))
+                if "low_variant_bytes" not in rf_cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_files ADD COLUMN low_variant_bytes BIGINT"))
             if "worker_nodes" not in tables:
                 from packages.db.models import WorkerNode
                 WorkerNode.__table__.create(sync_conn, checkfirst=True)

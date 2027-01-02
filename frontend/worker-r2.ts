@@ -173,8 +173,26 @@ export async function verifySignedMediaAtEdge(
     const filename = slash >= 0 ? cleanKey.slice(slash + 1) : cleanKey;
     const rawRange = (url.searchParams.get("r") ?? "").trim();
     const rawManifest = (url.searchParams.get("m") ?? "").trim();
+    const isMaster = (url.searchParams.get("v") ?? "").trim() === "1";
 
-    if (rawRange) {
+    if (isMaster) {
+      // ABR master grant parity with signing.py verify_prefix(master=True).
+      if (rawRange) return false;
+      const lowIdx = cleanKey.lastIndexOf("/low/");
+      const base = lowIdx >= 0 ? cleanKey.slice(0, lowIdx) : prefix;
+      const rel = lowIdx >= 0 ? `low/${cleanKey.slice(lowIdx + 5)}` : filename;
+      if (!base) return false;
+      const relName = rel.slice(rel.lastIndexOf("/") + 1);
+      const allowed =
+        rel === "master.m3u8" ||
+        rel === "index.m3u8" ||
+        rel === "low/index.m3u8" ||
+        ((rel.match(/\//g) ?? []).length <= 1 &&
+          (parseSegmentIndex(rel) !== null || INIT_FILE_RE.test(relName)) &&
+          (!rel.includes("/") || rel.startsWith("low/")));
+      if (!allowed) return false;
+      message = `prefix:${base}:${expNum}:master:master.m3u8`;
+    } else if (rawRange) {
       const rm = rawRange.match(SEG_RANGE_RE);
       if (!rm) return false;
       const startIdx = Number.parseInt(rm[1]!, 10);

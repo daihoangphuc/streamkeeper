@@ -421,6 +421,8 @@ const esCore: CoreDict = {
   "player.mutedFeedback": "Silenciado",
   "player.unmutedFeedback": "Sonido activado",
   "player.volume": "Volumen",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "Velocidad de reproducción",
   "player.speedDefault": "Velocidad",
   "player.pipEnter": "Imagen en imagen (I)",

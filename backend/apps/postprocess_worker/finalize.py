@@ -1278,6 +1278,15 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             segments=segment_count,
         )
 
+        # Best-effort low ABR rendition enqueue (gated off by default).
+        try:
+            from apps.postprocess_worker.low_rendition import enqueue_low_rendition
+
+            for rf in created_files:
+                await enqueue_low_rendition(rf.id, settings)
+        except Exception as low_exc:  # noqa: BLE001
+            log.warning("finalize.low_rendition_enqueue_error", err=str(low_exc))
+
         # Best-effort open-standard S3 BYOS archive mirror (before scratch cleanup so
         # any locally cached segments/manifests upload directly with zero re-download).
         try:

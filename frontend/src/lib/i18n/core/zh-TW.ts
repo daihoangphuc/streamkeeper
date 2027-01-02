@@ -402,6 +402,8 @@ const zhTWCore: CoreDict = {
   "player.mutedFeedback": "已靜音",
   "player.unmutedFeedback": "已開啟聲音",
   "player.volume": "音量",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "播放速度",
   "player.speedDefault": "倍速",
   "player.pipEnter": "子母畫面 (I)",

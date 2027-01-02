@@ -13,6 +13,7 @@ from apps.poller.main import run as poller_run
 from apps.postprocess_worker.jobs import (
     botapi_gc_loop,
     delete_sweeper_loop,
+    low_rendition_loop,
     postprocess_loop,
     r2_mirror_loop,
     retention_loop,
@@ -128,6 +129,7 @@ async def main() -> None:
             _supervised_loop("scratch_sweeper", scratch_sweeper_loop),
             _supervised_loop("telegram_reconcile", telegram_reconcile_loop),
             _supervised_loop("r2_mirror", r2_mirror_loop),
+            _supervised_loop("low_rendition", low_rendition_loop),
             _supervised_loop("storage_hygiene", storage_hygiene_loop),
             _supervised_loop("sqlite_backup", sqlite_backup_loop),
             _supervised_loop("sqlite_maintenance", sqlite_maintenance_loop),

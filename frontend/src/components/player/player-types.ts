@@ -34,6 +34,8 @@ export function getPlayerLabels(tr: (key: I18nKey) => string) {
     unmutedFeedback: tr("player.unmutedFeedback"),
     volume: tr("player.volume"),
     speed: tr("player.speed"),
+    quality: tr("player.quality"),
+    qualityAuto: tr("player.qualityAuto"),
     speedDefault: tr("player.speedDefault"),
     pipEnter: tr("player.pipEnter"),
     pipExit: tr("player.pipExit"),

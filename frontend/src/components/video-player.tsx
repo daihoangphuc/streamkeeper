@@ -264,6 +264,9 @@ export function RecordingPlayer({
               isMuted={player.isMuted}
               volume={player.volume}
               playbackRate={player.playbackRate}
+              qualityLevels={player.qualityLevels}
+              qualityChoice={player.qualityChoice}
+              onApplyQualityLevel={player.applyQualityLevel}
               pipSupported={ui.pipSupported}
               isAudioOnly={player.isAudioOnly}
               isPip={player.isPip}

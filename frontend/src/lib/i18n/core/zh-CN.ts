@@ -401,6 +401,8 @@ const zhCNCore: CoreDict = {
   "player.mutedFeedback": "已静音",
   "player.unmutedFeedback": "已取消静音",
   "player.volume": "音量",
+  "player.quality": "Quality",
+  "player.qualityAuto": "Auto",
   "player.speed": "播放速度",
   "player.speedDefault": "倍速",
   "player.pipEnter": "画中画 (I)",
