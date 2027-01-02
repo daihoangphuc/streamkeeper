@@ -15,7 +15,12 @@ from packages.core.hls import is_safe_hls_init
 from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import Settings
 from packages.db.models import TelegramObject
-from packages.db.session import session_scope, storage_key_prefix_filter, write_session_scope
+from packages.db.session import (
+    retry_on_sqlite_busy,
+    session_scope,
+    storage_key_prefix_filter,
+    write_session_scope,
+)
 from packages.media_errors import SubprocessFailedError, SubprocessTimeoutError
 from packages.storage import cache_accounting
 from packages.storage.base import UploadResult
@@ -52,15 +57,19 @@ async def _resolve_after_upload(
                     file_id, token, file_path, file_size=size
                 )
             expires = datetime.now(UTC) + timedelta(hours=1)
-            async with session_scope() as session:
-                res = await session.execute(
-                    select(TelegramObject).where(TelegramObject.storage_key == key)
-                )
-                obj = res.scalar_one_or_none()
-                if obj is not None and not obj.file_path_cache:
-                    obj.file_path_cache = file_path
-                    obj.file_path_expires_at = expires
-                    session.add(obj)
+
+            async def _persist() -> None:
+                async with write_session_scope() as session:
+                    await session.execute(
+                        update(TelegramObject)
+                        .where(
+                            TelegramObject.storage_key == key,
+                            TelegramObject.file_path_cache.is_(None),
+                        )
+                        .values(file_path_cache=file_path, file_path_expires_at=expires)
+                    )
+
+            await retry_on_sqlite_busy(_persist, attempts=3, base_delay_seconds=0.15)
         except Exception as exc:  # noqa: BLE001 - warming must never break upload
             log.debug("telegram.upload_resolve_skipped", key=key, error=str(exc))
 
@@ -210,6 +219,38 @@ class TelegramStorage(SignedUrlMixin):
     async def ensure_bucket(self) -> None:
         await asyncio.to_thread(os.makedirs, self.cache_dir, exist_ok=True)
 
+    async def _write_telegram_object(self, key, mutate, *, create=None):
+        """Idempotent upsert of one telegram_objects row under contention.
+
+        BEGIN IMMEDIATE (write_session_scope) takes the reserved lock up
+        front so busy_timeout applies; a DEFERRED select-then-write instead
+        fails instantly with SQLITE_BUSY_SNAPSHOT when another writer commits
+        between the SELECT and the INSERT/UPDATE (prod 2027-01-02: segment
+        uploads 500ing with 'database is locked' despite busy_timeout=10s).
+        The whole unit retries with jitter; storage_key is unique so replay
+        after rollback cannot duplicate the row. ``mutate(obj)`` returns
+        False to abort without writing. Returns True when a row was written.
+        """
+        async def _once() -> bool:
+            async with write_session_scope() as session:
+                obj = (
+                    await session.execute(
+                        select(TelegramObject).where(TelegramObject.storage_key == key)
+                    )
+                ).scalar_one_or_none()
+                if obj is None:
+                    if create is None:
+                        return False
+                    obj = TelegramObject(storage_key=key, **create)
+                if mutate(obj) is False:
+                    return False
+                session.add(obj)
+                return True
+
+        return await retry_on_sqlite_busy(
+            _once, attempts=5, base_delay_seconds=0.15, max_delay_seconds=2.0
+        )
+
     async def _record_upload_failure(
         self,
         key: str,
@@ -225,24 +266,21 @@ class TelegramStorage(SignedUrlMixin):
             # per-segment DB failure here turns one systemic outage into a
             # write storm across every queued segment.
             return
+        def _mutate(obj) -> None:
+            obj.state = "failed"
+            obj.attempts = (obj.attempts or 0) + 1
+            obj.last_error = _mask_string(str(error))[:500]
+
         try:
-            async with session_scope() as session:
-                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-                res = await session.execute(stmt)
-                obj = res.scalar_one_or_none()
-                if obj is None:
-                    if not content_type:
-                        return
-                    obj = TelegramObject(
-                        storage_key=key,
-                        size_bytes=size or 0,
-                        content_type=content_type,
-                        sha256=sha,
-                    )
-                obj.state = "failed"
-                obj.attempts = (obj.attempts or 0) + 1
-                obj.last_error = _mask_string(str(error))[:500]
-                session.add(obj)
+            await self._write_telegram_object(
+                key,
+                _mutate,
+                create=(
+                    {"size_bytes": size or 0, "content_type": content_type, "sha256": sha}
+                    if content_type
+                    else None
+                ),
+            )
         except Exception as exc:  # noqa: BLE001 - failure accounting must not mask original error
             log.warning("telegram.record_failure_failed", key=key, error=str(exc))
 
@@ -255,22 +293,18 @@ class TelegramStorage(SignedUrlMixin):
         increment_attempt: bool = False,
     ) -> None:
         """Persist R2 segment mirror bookkeeping without ever failing the upload."""
+        def _mutate(obj) -> None:
+            obj.r2_state = state
+            if state == "mirrored":
+                obj.r2_mirrored_at = datetime.now(UTC)
+                obj.r2_last_error = None
+            elif err:
+                obj.r2_last_error = _mask_string(err)[:500]
+            if increment_attempt:
+                obj.r2_attempts = int(obj.r2_attempts or 0) + 1
+
         try:
-            now = datetime.now(UTC)
-            async with session_scope() as session:
-                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-                obj = (await session.execute(stmt)).scalar_one_or_none()
-                if obj is None:
-                    return
-                obj.r2_state = state
-                if state == "mirrored":
-                    obj.r2_mirrored_at = now
-                    obj.r2_last_error = None
-                elif err:
-                    obj.r2_last_error = _mask_string(err)[:500]
-                if increment_attempt:
-                    obj.r2_attempts = int(obj.r2_attempts or 0) + 1
-                session.add(obj)
+            await self._write_telegram_object(key, _mutate)
         except Exception as exc:  # noqa: BLE001 - bookkeeping must not break upload
             log.debug("telegram.r2_state_update_failed", key=key, state=state, error=str(exc))
 
@@ -302,17 +336,15 @@ class TelegramStorage(SignedUrlMixin):
             sha = None if is_media_seg else await asyncio.to_thread(_calc_sha256_sync, path)
 
         if not is_media_seg:
-            async with session_scope() as session:
-                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-                res = await session.execute(stmt)
-                obj = res.scalar_one_or_none()
-                if not obj:
-                    obj = TelegramObject(storage_key=key)
+            def _mark_uploading(obj) -> None:
                 obj.size_bytes = size
                 obj.sha256 = sha
                 obj.content_type = content_type
                 obj.state = "uploading"
-                session.add(obj)
+
+            await self._write_telegram_object(
+                key, _mark_uploading, create={"content_type": content_type}
+            )
 
         try:
             send_kwargs: dict[str, str] = {}
@@ -328,12 +360,10 @@ class TelegramStorage(SignedUrlMixin):
                 path, filename, content_type, **send_kwargs
             )
 
-            async with session_scope() as session:
-                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-                res = await session.execute(stmt)
-                obj = res.scalar_one_or_none()
-                if not obj:
-                    obj = TelegramObject(storage_key=key)
+            # The segment is already on Telegram here: losing this row to a
+            # lock error orphans the footage, so the upsert retries under
+            # contention instead of failing the upload (see helper).
+            def _mark_uploaded(obj) -> None:
                 obj.size_bytes = size
                 obj.sha256 = sha
                 obj.content_type = content_type
@@ -347,7 +377,10 @@ class TelegramStorage(SignedUrlMixin):
                 if r2_mode == "full" and r2_configured and is_r2_segment_key(key):
                     obj.r2_state = "pending"
                     obj.r2_last_error = None
-                session.add(obj)
+
+            await self._write_telegram_object(
+                key, _mark_uploaded, create={"content_type": content_type}
+            )
 
             # Resolve file_path once, here at upload time, so playback never pays for
             # it. Kill switch: TELEGRAM_RESOLVE_ON_UPLOAD=0.
@@ -420,15 +453,12 @@ class TelegramStorage(SignedUrlMixin):
             raise
 
     async def _mark_key_uploaded(self, key: str, size: int, sha_orig: str | None) -> None:
-        async with session_scope() as session:
-            stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-            res = await session.execute(stmt)
-            obj = res.scalar_one_or_none()
-            if obj:
-                obj.state = "uploaded"
-                obj.size_bytes = size
-                obj.sha256 = sha_orig
-                session.add(obj)
+        def _mutate(obj) -> None:
+            obj.state = "uploaded"
+            obj.size_bytes = size
+            obj.sha256 = sha_orig
+
+        await self._write_telegram_object(key, _mutate)
 
     async def upload_file(
         self,
@@ -451,50 +481,46 @@ class TelegramStorage(SignedUrlMixin):
                 if len(archive_chats) > 1
                 else getattr(self.client, "_chat_id", None)
             )
+            dedup_filters = [
+                TelegramObject.sha256 == sha,
+                TelegramObject.size_bytes == size,
+                TelegramObject.state == "uploaded",
+                TelegramObject.file_id.isnot(None),
+            ]
+            if target_chat_id:
+                dedup_filters.append(TelegramObject.chat_id == target_chat_id)
             async with session_scope() as session:
-                dedup_filters = [
-                    TelegramObject.sha256 == sha,
-                    TelegramObject.size_bytes == size,
-                    TelegramObject.state == "uploaded",
-                    TelegramObject.file_id.isnot(None),
-                ]
-                if target_chat_id:
-                    dedup_filters.append(TelegramObject.chat_id == target_chat_id)
                 stmt = select(TelegramObject).where(*dedup_filters).limit(1)
-                res = await session.execute(stmt)
-                existing = res.scalar_one_or_none()
-                if existing:
-                    stmt2 = select(TelegramObject).where(TelegramObject.storage_key == key)
-                    res2 = await session.execute(stmt2)
-                    obj = res2.scalar_one_or_none()
-                    if not obj:
-                        obj = TelegramObject(storage_key=key)
-
-                    obj.file_id = existing.file_id
-                    obj.message_id = existing.message_id
-                    obj.chat_id = existing.chat_id
-                    obj.bot_id = existing.bot_id
+                existing = (await session.execute(stmt)).scalar_one_or_none()
+                existing_values = (
+                    (existing.file_id, existing.message_id, existing.chat_id, existing.bot_id)
+                    if existing
+                    else None
+                )
+            if existing_values:
+                def _dedup(obj) -> None:
+                    obj.file_id, obj.message_id, obj.chat_id, obj.bot_id = existing_values
                     obj.size_bytes = size
                     obj.sha256 = sha
                     obj.content_type = content_type
                     obj.state = "uploaded"
-                    session.add(obj)
 
-                    log.info("telegram.deduplicated", key=key, sha256=sha)
-                    return UploadResult(key=key, size_bytes=size)
+                await self._write_telegram_object(
+                    key, _dedup, create={"content_type": content_type}
+                )
+                log.info("telegram.deduplicated", key=key, sha256=sha)
+                return UploadResult(key=key, size_bytes=size)
 
         if size > self.MAX_OBJECT_BYTES and key.endswith(".ts"):
-            async with session_scope() as session:
-                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-                res = await session.execute(stmt)
-                obj = res.scalar_one_or_none()
-                if not obj:
-                    obj = TelegramObject(storage_key=key)
+            def _mark_uploading(obj) -> None:
                 obj.size_bytes = size
                 obj.sha256 = sha
                 obj.content_type = content_type
                 obj.state = "uploading"
-                session.add(obj)
+
+            await self._write_telegram_object(
+                key, _mark_uploading, create={"content_type": content_type}
+            )
 
             try:
                 return await self._split_oversized_segment(

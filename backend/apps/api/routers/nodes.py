@@ -107,8 +107,11 @@ from packages.db.models import (
 from packages.db.session import (
     SessionFactory,
     get_session,
+    is_sqlite_busy_error,
+    retry_on_sqlite_busy,
     session_scope,
     storage_key_prefix_filter,
+    write_session_scope,
 )
 from packages.storage.telegram_client import (
     TelegramAPIError,
@@ -354,15 +357,50 @@ async def require_node_auth(
         last_used = as_utc(token_row.last_used_at)
         flush_after = float(get_settings().node_token_last_used_flush_seconds)
         if last_used is None or flush_after <= 0 or (now_utc - last_used).total_seconds() >= flush_after:
+            # Bookkeeping only: write it in a fresh BEGIN IMMEDIATE unit.
+            # Committing the read transaction above upgrades DEFERRED ->
+            # write and dies instantly with SQLITE_BUSY_SNAPSHOT under
+            # contention (prod 2027-01-02), 500ing the real request for a
+            # last_used_at stamp. On busy, skip: last_used_at stays stale
+            # so the next request retries the flush (incl. expiry slide).
+            slid = _maybe_slide_node_token_expiry(token_row, now_utc)
             token_row.last_used_at = now_utc
-            if _maybe_slide_node_token_expiry(token_row, now_utc):
-                log.info(
-                    "edge_node.token_auto_renewed",
-                    node_id=str(node.id),
-                    node_name=node.node_name,
-                    expires_at=token_row.expires_at.isoformat(),
+            token_values: dict[str, Any] = {"last_used_at": now_utc}
+            if slid:
+                token_values["expires_at"] = token_row.expires_at
+            token_id = token_row.id
+            # Detach loaded rows first: rollback would expire every attribute
+            # of the node the handler still needs after auth returns.
+            db.expunge_all()
+            await db.rollback()
+
+            async def _flush_once() -> None:
+                async with write_session_scope() as wdb:
+                    await wdb.execute(
+                        update(EdgeNodeToken)
+                        .where(EdgeNodeToken.id == token_id)
+                        .values(**token_values)
+                    )
+
+            try:
+                await retry_on_sqlite_busy(
+                    _flush_once, attempts=3, base_delay_seconds=0.1, max_delay_seconds=0.5
                 )
-            await db.commit()
+                if slid:
+                    log.info(
+                        "edge_node.token_auto_renewed",
+                        node_id=str(node.id),
+                        node_name=node.node_name,
+                        expires_at=token_row.expires_at.isoformat(),
+                    )
+            except Exception as exc:  # noqa: BLE001 - bookkeeping must not fail auth
+                if not is_sqlite_busy_error(exc):
+                    raise
+                log.warning(
+                    "edge_node.token_flush_busy_skipped",
+                    node_id=str(node.id),
+                    error=str(exc),
+                )
     finally:
         await db.close()
 
@@ -654,7 +692,6 @@ async def heartbeat_node(
         node_values["system_info"] = req.system_info
     if new_status != node.status:
         node_values["status"] = new_status
-    await db.execute(update(WorkerNode).where(WorkerNode.id == node.id).values(**node_values))
     node.status = new_status
 
     valid_uuids: list[uuid.UUID] = []
@@ -674,19 +711,40 @@ async def heartbeat_node(
         except (ValueError, AttributeError, TypeError):
             continue
     touch_uuids = list(dict.fromkeys([*valid_uuids, *retained_uuids]))
-    if touch_uuids:
-        try:
-            await db.execute(
-                update(RecordingSession)
-                .where(
-                    RecordingSession.id.in_(touch_uuids),
-                    RecordingSession.worker_id == node_name,
-                    RecordingSession.status.in_(("claimed", "recording", "finalizing")),
-                )
-                .values(heartbeat_at=now)
+
+    # One short BEGIN IMMEDIATE unit, retried whole on lock contention.
+    # The old shape (updates + orphan SELECT in one DEFERRED session, commit
+    # at the end) held a write transaction across reads and died with
+    # 'database is locked' under load, 500ing heartbeats (prod 2027-01-02).
+    async def _heartbeat_write_once() -> None:
+        async with write_session_scope() as wdb:
+            await wdb.execute(
+                update(WorkerNode).where(WorkerNode.id == node.id).values(**node_values)
             )
-        except Exception as exc:
-            log.warning("heartbeat.touch_sessions_failed", node_name=req.node_name, error=str(exc))
+            if touch_uuids:
+                await wdb.execute(
+                    update(RecordingSession)
+                    .where(
+                        RecordingSession.id.in_(touch_uuids),
+                        RecordingSession.worker_id == node_name,
+                        RecordingSession.status.in_(("claimed", "recording", "finalizing")),
+                    )
+                    .values(heartbeat_at=now)
+                )
+
+    try:
+        await retry_on_sqlite_busy(
+            _heartbeat_write_once, attempts=4, base_delay_seconds=0.15, max_delay_seconds=1.5
+        )
+    except Exception as exc:
+        if not is_sqlite_busy_error(exc):
+            raise
+        log.warning("heartbeat.write_busy", node_name=node_name, error=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database busy; retry heartbeat",
+            headers={"Retry-After": "2"},
+        ) from None
 
     dropped_for_salvage: list[tuple[uuid.UUID, bool]] = []
     try:
@@ -704,7 +762,8 @@ async def heartbeat_node(
                 RecordingSession.heartbeat_at < claim_grace,
             ),
         )
-        orphans = (await db.execute(reconcile_query)).scalars().all()
+        async with session_scope() as rdb:
+            orphans = (await rdb.execute(reconcile_query)).scalars().all()
         for orphaned_sess in orphans:
             if orphaned_sess.id not in touch_uuids:
                 dropped_for_salvage.append(
@@ -712,8 +771,6 @@ async def heartbeat_node(
                 )
     except Exception as exc:
         log.warning("heartbeat.reconcile_orphans_failed", error=str(exc))
-
-    await db.commit()
 
     if dropped_for_salvage:
         background_tasks.add_task(
@@ -1383,6 +1440,23 @@ async def upload_segment(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Telegram storage temporarily unavailable",
                 headers={"Retry-After": "2"},
+            ) from None
+        except Exception as exc:
+            # SQLite lock contention that outlived the storage-layer retries:
+            # tell the node to retry the same segment (upsert is idempotent
+            # by storage_key) instead of a bare 500 it may treat as fatal.
+            if not is_sqlite_busy_error(exc):
+                raise
+            log.warning(
+                "upload_segment.db_busy",
+                session_id=session_id,
+                filename=filename,
+                error=str(exc),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Database busy; retry segment upload",
+                headers={"Retry-After": "3"},
             ) from None
     finally:
         if tmp_path and await asyncio.to_thread(os.path.exists, tmp_path):
