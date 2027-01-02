@@ -6,7 +6,9 @@ import gc
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import TimeoutError as _SATimeoutError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from apps.api.middleware import (
@@ -165,6 +167,19 @@ app = FastAPI(
     openapi_url=None if is_prod else "/openapi.json",
     lifespan=lifespan,
 )
+@app.exception_handler(_SATimeoutError)
+async def _pool_timeout_handler(_request: Request, _exc: _SATimeoutError) -> JSONResponse:
+    # Bounded SQLite pool exhausted: no statement ran, so this is transient
+    # backpressure, not a server bug. 503 + Retry-After lets clients/nodes
+    # retry instead of surfacing a 500 (prod 2027-01-02 QueuePool incident).
+    log.warning("api.pool_timeout")
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database busy, retry shortly"},
+        headers={"Retry-After": "2"},
+    )
+
+
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(GeoBlockMiddleware)
 app.add_middleware(ContextMiddleware)

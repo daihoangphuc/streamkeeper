@@ -85,7 +85,7 @@ from packages.db.models import (
     UserTarget,
     WorkerNode,
 )
-from packages.db.session import get_session
+from packages.db.session import get_session, is_pool_timeout_error
 from packages.storage import get_storage
 
 router = APIRouter(prefix="/api/v1/recordings", tags=["recordings"])
@@ -544,6 +544,25 @@ def _inspected_user_recordings_stmt(target_user_id: UUID):
     )
 
 
+
+async def _release_pool_connection(session: AsyncSession, *rows: object) -> None:
+    """Return the QueuePool connection before any network/file IO.
+
+    The get_session dependency lives for the whole request; without this,
+    handlers that then wait on Telegram (seek-hint manifest resolve,
+    storyboard load, presign) pin one of the few pool slots for seconds.
+    Under concurrent playback + node uploads that exhausted the 4+4 pool
+    on prod (2027-01-02). Rows are expunged first so commit cannot expire
+    attributes the handler still reads.
+    """
+    if session is None:
+        return
+    for row in rows:
+        if row is not None:
+            session.expunge(row)
+    await session.commit()
+
+
 async def _owned_recording(
     session: AsyncSession,
     user: User,
@@ -806,6 +825,7 @@ async def get_recording(
         )
     ).first()
     s_title, s_target_id, s_started_at = s_row if s_row is not None else (None, None, None)
+    await _release_pool_connection(session, row)
     return await RecordingOut.from_model_async(
         row,
         title=s_title,
@@ -828,6 +848,7 @@ async def playback_recording(
     row = await _owned_recording(
         session, user, recording_id, request.state.lang, allow_admin_inspect=True
     )
+    await _release_pool_connection(session, row)
     storage = get_storage()
     if row.format == "hls":
         if not hasattr(storage, "presign_prefix"):
@@ -991,9 +1012,15 @@ async def playback_qoe(
     settings = get_settings()
     if not getattr(settings, "playback_qoe_enabled", True):
         return Response(status_code=204)
-    await _owned_recording(
-        session, user, recording_id, request.state.lang, allow_admin_inspect=True
-    )
+    try:
+        await _owned_recording(
+            session, user, recording_id, request.state.lang, allow_admin_inspect=True
+        )
+    except Exception as exc:  # noqa: BLE001 - beacon is best-effort telemetry
+        if is_pool_timeout_error(exc):
+            return Response(status_code=204)
+        raise
+    await _release_pool_connection(session)
     content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if content_type != "application/json":
         raise HTTPException(status_code=415, detail="expected application/json")
@@ -1087,9 +1114,15 @@ async def seek_hint(
     user: User = Depends(get_current_user),
 ):
     ensure_not_suspended(user, request.state.lang)
-    row = await _owned_recording(
-        session, user, recording_id, request.state.lang, allow_admin_inspect=True
-    )
+    try:
+        row = await _owned_recording(
+            session, user, recording_id, request.state.lang, allow_admin_inspect=True
+        )
+    except Exception as exc:  # noqa: BLE001 - seek warm is best-effort
+        if is_pool_timeout_error(exc):
+            return Response(status_code=204)
+        raise
+    await _release_pool_connection(session, row)
     storage = get_storage()
     if row.format != "hls" or not getattr(storage, "cache_dir", None):
         return Response(status_code=204)
@@ -1206,6 +1239,7 @@ async def download_recording(
     row = await _owned_recording(
         session, user, recording_id, request.state.lang, allow_admin_inspect=True
     )
+    await _release_pool_connection(session, row)
     if row.format == "hls":
         raise HTTPException(
             status_code=409,
@@ -1229,6 +1263,7 @@ async def thumbnail_recording(
     row = await _owned_recording(
         session, user, recording_id, request.state.lang, allow_admin_inspect=True
     )
+    await _release_pool_connection(session, row)
     if not row.thumbnail_key:
         raise HTTPException(
             status_code=404, detail=t("error.thumbnail_not_found", request.state.lang)
@@ -1409,6 +1444,7 @@ async def create_export_job(
     row = await _owned_recording(
         session, user, recording_id, request.state.lang, allow_admin_inspect=True
     )
+    await _release_pool_connection(session, row)
     if row.format != "hls":
         raise HTTPException(status_code=400, detail="only HLS recordings need export")
 
