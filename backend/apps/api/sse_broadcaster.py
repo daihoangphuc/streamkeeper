@@ -887,6 +887,9 @@ class SSEBroadcaster:
                         shared = await fetch_shared_poll_snapshot(active_users)
                     except Exception as exc:  # noqa: BLE001
                         log.warning("sse.shared_snapshot_failed", err=str(exc))
+                        # Back off under pool pressure instead of adding a
+                        # checkout every 2s to an already starved pool.
+                        await asyncio.sleep(5.0)
 
                 active_scope_keys: set[tuple[UUID, str]] = set()
                 if shared is not None:

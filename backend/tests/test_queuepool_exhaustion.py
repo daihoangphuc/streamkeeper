@@ -122,3 +122,83 @@ async def test_concurrent_checkouts_after_release_do_not_starve(tmp_path) -> Non
         )
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_seek_scenario_three_recordings_pool8_no_starvation(
+    tmp_path, monkeypatch
+) -> None:
+    """Round-2 prod scenario: seek across 3 recordings at once.
+
+    Each recording fires storyboard (slow cold manifest load), segment
+    metadata lookups and node-upload writes concurrently against a
+    4+4 pool. Storyboard must not pin its pool connection during the
+    manifest IO, or the segment lookups starve and frags 503.
+    """
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from apps.api.routers import _telegram_media, recordings
+
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path}/scenario.db",
+        pool_size=4,
+        max_overflow=4,
+        pool_timeout=0.5,
+    )
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async def _owned(session, *_args, **_kwargs):
+            # Real checkout, like the ownership join in prod.
+            await session.execute(text("SELECT 1"))
+            return SimpleNamespace(
+                format="hls",
+                thumbnail_key=None,
+                storyboard_key=None,
+                duration_seconds=60.0,
+                storage_key="sess/index.m3u8",
+                start_seg_idx=None,
+                end_seg_idx=None,
+            )
+
+        async def _slow_manifest(*_args, **_kwargs):
+            await asyncio.sleep(0.6)  # cold Telegram manifest fetch
+            return "#EXTM3U\n#EXTINF:8.0,\nseg_00000.m4s\n#EXT-X-ENDLIST\n"
+
+        monkeypatch.setattr(recordings, "_owned_recording", _owned)
+        monkeypatch.setattr(
+            recordings,
+            "get_storage",
+            lambda: SimpleNamespace(supports_local_path=False, settings=object()),
+        )
+        monkeypatch.setattr(_telegram_media, "_load_clean_manifest_body", _slow_manifest)
+
+        request = SimpleNamespace(state=SimpleNamespace(lang="en"))
+        user = SimpleNamespace(is_suspended=False)
+
+        async def storyboard() -> int:
+            async with factory() as session:
+                resp = await recordings.storyboard_vtt(
+                    uuid4(), request, session=session, user=user
+                )
+                return resp.status_code
+
+        async def segment_lookup() -> None:
+            async with factory() as session:
+                await session.execute(text("SELECT 1"))
+                await session.commit()
+
+        async def node_upload_write() -> None:
+            async with factory() as session:
+                await session.execute(text("SELECT 1"))
+                await session.commit()
+
+        # 3 recordings x storyboard retries + segment lookups + uploads.
+        tasks = (
+            [storyboard() for _ in range(8)]
+            + [segment_lookup() for _ in range(6)]
+            + [node_upload_write() for _ in range(4)]
+        )
+        results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=10)
+        assert results[:8] == [200] * 8
+    finally:
+        await engine.dispose()

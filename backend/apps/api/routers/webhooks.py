@@ -110,6 +110,8 @@ async def test_webhook(
     if webhook is None:
         raise HTTPException(status_code=404, detail=t("error.webhook_not_found", request.state.lang))
 
+    session.expunge(webhook)
+    await session.commit()  # release pool slot before webhook HTTP IO
     if not await asyncio.to_thread(_is_safe_url, webhook.url):
         raise HTTPException(
             status_code=422,

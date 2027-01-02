@@ -38,7 +38,7 @@ from packages.core.hls import (
 from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import Settings
 from packages.db.models import RecordingFile, RecordingSession, TelegramObject
-from packages.db.session import session_scope, storage_key_prefix_filter
+from packages.db.session import is_pool_timeout_error, session_scope, storage_key_prefix_filter
 from packages.db.storage_routing import get_session_storage_credentials
 from packages.storage import cache_accounting
 from packages.storage.r2_offload import (
@@ -83,6 +83,10 @@ _last_baseline_at = 0.0
 _BASELINE_REFRESH_SECONDS = 3600.0
 _PREFETCH_TASKS: set[asyncio.Task] = set()
 _PREFETCH_TASKS_BY_PREFIX: dict[str, set[asyncio.Task]] = {}
+# In-flight _prefetch_next spawns keyed by segment key: every segment
+# request (incl. hls.js retries) used to spawn a fresh DB query +
+# per-target lookups, multiplying pool checkouts during seek bursts.
+_PREFETCH_NEXT_INFLIGHT: set[str] = set()
 _PLAYBACK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _PLAYBACK_WARM_TARGETS: dict[str, int] = {}
 _SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
@@ -130,7 +134,7 @@ def _get_bg_media_semaphore() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
     sem = _BG_MEDIA_SEMS.get(loop)
     if sem is None:
-        sem = asyncio.Semaphore(2)
+        sem = asyncio.Semaphore(1)
         _BG_MEDIA_SEMS[loop] = sem
     return sem
 
@@ -140,7 +144,7 @@ def _get_seek_warm_semaphore() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
     sem = _SEEK_WARM_SEMS.get(loop)
     if sem is None:
-        sem = asyncio.Semaphore(2)
+        sem = asyncio.Semaphore(1)
         _SEEK_WARM_SEMS[loop] = sem
     return sem
 
@@ -2015,6 +2019,9 @@ async def warm_playback_cache(
     async def _runner() -> None:
         try:
             async with session_scope() as session:
+                # Only the opening window is selected below; fetching every
+                # segment row of a multi-hour recording on each open held a
+                # pool connection for a thousands-row scan (round-2 audit).
                 objects = (
                     await session.execute(
                         select(TelegramObject)
@@ -2023,6 +2030,7 @@ async def warm_playback_cache(
                             TelegramObject.state == "uploaded",
                         )
                         .order_by(TelegramObject.storage_key)
+                        .limit(max(effective_target * 2, effective_target + 8))
                     )
                 ).scalars().all()
                 init_candidates = (
@@ -3238,6 +3246,9 @@ def _spawn_prefetch_next(
     *,
     seg_range: str | tuple[int, int] | None = None,
 ) -> None:
+    if key in _PREFETCH_NEXT_INFLIGHT:
+        return
+    _PREFETCH_NEXT_INFLIGHT.add(key)
     prefix = store.prefix_of(key)
     bounds = _parse_range_bounds(seg_range)
     if bounds is not None:
@@ -3248,6 +3259,7 @@ def _spawn_prefetch_next(
         task = asyncio.create_task(
             _prefetch_next(key, settings.telegram_prefetch_segments, store, settings)
         )
+    task.add_done_callback(lambda _t, k=key: _PREFETCH_NEXT_INFLIGHT.discard(k))
     _track_prefetch_task(prefix, task)
 
 
@@ -3838,6 +3850,31 @@ async def _serve_cold_hls_cut_through(
             await key_lock.__aexit__(None, None, None)
 
 
+async def _lookup_tg_obj_with_pool_retry(store: TelegramStorage, key: str):
+    """Segment metadata lookup with one retry on pool exhaustion.
+
+    A checkout that waits a beat and succeeds beats a 503 frag error,
+    which makes hls.js retry and multiply load (round-2 incident).
+    """
+    for attempt in range(2):
+        try:
+            async with session_scope() as session:
+                obj = (
+                    await session.execute(
+                        select(TelegramObject).where(TelegramObject.storage_key == key)
+                    )
+                ).scalar_one_or_none()
+            if obj is not None:
+                _remember_tg_obj(store, obj)
+            return obj
+        except Exception as exc:  # noqa: BLE001
+            if attempt == 0 and is_pool_timeout_error(exc):
+                await asyncio.sleep(0.3)
+                continue
+            raise
+    return None  # pragma: no cover
+
+
 async def serve_media_telegram(
     store: TelegramStorage, key: str, exp: str, sig: str, dl: int, p: int,
     request: Request | None = None,
@@ -3964,13 +4001,9 @@ async def serve_media_telegram(
 
     obj = _get_cached_tg_obj(store, key)
     if obj is None:
-        async with session_scope() as session:
-            stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-            res = await session.execute(stmt)
-            obj = res.scalar_one_or_none()
-            if not obj or not obj.file_id:
-                raise HTTPException(status_code=404, detail="File not found")
-        _remember_tg_obj(store, obj)
+        obj = await _lookup_tg_obj_with_pool_retry(store, key)
+        if not obj or not obj.file_id:
+            raise HTTPException(status_code=404, detail="File not found")
 
     range_header = ((request.headers.get("range") if request is not None else "") or "").strip()
     if is_hls_seg or is_init_mp4 or (range_header and ext == ".mp4"):

@@ -559,7 +559,10 @@ async def _release_pool_connection(session: AsyncSession, *rows: object) -> None
         return
     for row in rows:
         if row is not None:
-            session.expunge(row)
+            try:
+                session.expunge(row)
+            except Exception:  # noqa: BLE001 - already detached / snapshot row
+                pass
     await session.commit()
 
 
@@ -734,6 +737,23 @@ async def list_recordings(
     response.headers["X-Total-Count"] = str(total_count)
     response.headers["Access-Control-Expose-Headers"] = "X-Has-More, X-Total-Count"
 
+    # Release before thumbnail prewarm checks + per-row presign gather so a
+    # list refresh during playback cannot pin a pool slot (round-2 audit).
+    session_ids = list({f.session_id for f in rows})
+    session_meta = {
+        sid: (s_title, s_target_id, s_started_at)
+        for sid, s_title, s_target_id, s_started_at in (
+            await session.execute(
+                select(
+                    RecordingSession.id,
+                    RecordingSession.title,
+                    RecordingSession.target_id,
+                    RecordingSession.started_at,
+                ).where(RecordingSession.id.in_(session_ids))
+            )
+        ).all()
+    } if rows else {}
+    await _release_pool_connection(session, *rows)
     storage = get_storage()
     if getattr(storage, "cache_dir", None):
         from apps.api.routers._telegram_media import (
@@ -776,20 +796,6 @@ async def list_recordings(
     if not rows:
         return []
 
-    session_ids = list({f.session_id for f in rows})
-    session_meta = {
-        sid: (s_title, s_target_id, s_started_at)
-        for sid, s_title, s_target_id, s_started_at in (
-            await session.execute(
-                select(
-                    RecordingSession.id,
-                    RecordingSession.title,
-                    RecordingSession.target_id,
-                    RecordingSession.started_at,
-                ).where(RecordingSession.id.in_(session_ids))
-            )
-        ).all()
-    }
     include_internal = is_admin_user(user)
     return await asyncio.gather(
         *(
@@ -1604,6 +1610,10 @@ async def storyboard_vtt(
     row = await _owned_recording(
         session, user, recording_id, request.state.lang, allow_admin_inspect=True
     )
+    # Round-2 incident: storyboard pinned its pool connection through the
+    # cold manifest load (seconds), starving segment lookups on the 4+4
+    # pool. Release before any storage IO, like playback/seek-hint.
+    await _release_pool_connection(session, row)
     if row.format != "hls":
         raise HTTPException(status_code=400, detail="only HLS recordings have a storyboard")
     storage = get_storage()
